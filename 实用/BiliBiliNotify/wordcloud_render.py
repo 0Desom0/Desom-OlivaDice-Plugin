@@ -3,6 +3,7 @@
 import re
 import warnings
 from collections import Counter, defaultdict
+from collections.abc import Sized
 from datetime import datetime
 from functools import cache
 from math import fsum, log1p, sqrt
@@ -21,7 +22,7 @@ try:
 except ImportError:
     jieba = None
 
-# 参考 StarBot：清洗直播表情与拉长语，按单观众的词频衰减刷屏权重。
+# 参考 StarBot：清洗直播表情与拉长语，按单观众的刷屏程度对并列词排序。
 _CJK = '\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002ee5f\U0002f800-\U0002fa1f\U00030000-\U000323af'
 _CHUNKS = re.compile(fr'[{_CJK}]+|[a-z0-9]+')
 _NOISE = re.compile(fr'[^a-z0-9{_CJK}]+')
@@ -104,7 +105,7 @@ def _builtin_terms(text, excluded):
 
 def _viewer(row):
     uid = str(row.get('uid') or '')
-    # 匿名弹幕合用一个保守的刷屏权重桶；不猜测人数，原始词频仍完整计数。
+    # 匿名弹幕共用一个反刷屏权重桶，不影响命中条数。
     return uid.lstrip('0') if uid.isascii() and uid.isdigit() else ''
 
 
@@ -113,7 +114,7 @@ def _weight(count):
 
 
 def extract_terms(danmu_rows, *, stopwords=(), custom_words=()):
-    """返回 (按加权分数降序的词/原始次数/分数, 清洗后非空弹幕数, 分词引擎)。"""
+    """返回 (按命中条数排序的词/命中条数/并列权重, 清洗后非空弹幕数, 分词引擎)。"""
     excluded = _STOPWORDS | _dictionary(stopwords)
     custom = _dictionary(custom_words)
     tokenizer = jieba.Tokenizer() if jieba is not None else None
@@ -137,6 +138,7 @@ def extract_terms(danmu_rows, *, stopwords=(), custom_words=()):
             continue
         analyzed += 1
         viewer = _viewer(row)
+        present = set()
         for part, explicit in _parts(text, matcher):
             if part.strip() in excluded:
                 continue
@@ -149,9 +151,12 @@ def extract_terms(danmu_rows, *, stopwords=(), custom_words=()):
             for word, exact in candidates:
                 if word in excluded:
                     continue
-                by_word[word][viewer] += 1
+                present.add(word)
                 if exact:
                     exact_words.add(word)
+        # 同一条弹幕重复出现只算一次；观众桶只用于相同命中数的反刷屏排序。
+        for word in present:
+            by_word[word][viewer] += 1
 
     raw = {word: sum(viewers.values()) for word, viewers in by_word.items()}
     phrases = {word for word, count in raw.items() if count >= 2 and word not in exact_words}
@@ -167,7 +172,8 @@ def extract_terms(danmu_rows, *, stopwords=(), custom_words=()):
                     redundant.add(shorter)
     terms = [(word, raw[word], fsum(_weight(count) for count in by_word[word].values()))
              for word in exact_words | (phrases - redundant)]
-    terms.sort(key=lambda item: (-item[2], -item[1], item[0]))
+    # 原始命中条数决定优先级；反刷屏权重仅用于并列时排序。
+    terms.sort(key=lambda item: (-item[1], -item[2], item[0]))
     return terms, analyzed, 'builtin' if tokenizer is None else 'jieba'
 
 
@@ -180,7 +186,10 @@ _MUTED = '#536781'
 _PLOT_BG = '#f4f7fb'
 _OUTLINE = '#d9e4ef'
 _COLORS = ('#aa315a', '#17668d', '#6e4b9d', '#146b62', '#315995', '#984723', '#254768')
-_FILLED = b'\x01' * _COLS
+_OPAQUE = (0,) + (255,) * 255
+# 最大的几个词先撑开横向版面；其余词再从版面中心向外寻找空隙。
+_FOCI = ((50, 50), (25, 42), (75, 58), (76, 29), (24, 71), (45, 25), (55, 75))
+_TURNS = (0, 0, 0, -90, 90, 0, 0)
 
 
 def _glyph_checker(font):
@@ -204,73 +213,115 @@ def _glyph_checker(font):
     return supported
 
 
-@cache
-def _spiral():
-    """从中心向外按四像素网格作方形螺旋。"""
-    x, y = _COLS // 2, _ROWS // 2
-    points = [(x, y)]
-    for side in range(1, max(_COLS, _ROWS) + 1):
-        step = 1 if side % 2 else -1
-        for _ in range(side):
-            x += step
-            if 0 <= x < _COLS and 0 <= y < _ROWS:
-                points.append((x, y))
-        for _ in range(side):
-            y += step
-            if 0 <= x < _COLS and 0 <= y < _ROWS:
-                points.append((x, y))
-    return points
-
-
-def _reserve(grid, cursors, cols, rows):
-    if cols > _COLS or rows > _ROWS:
+def _word_mask(word, size):
+    font = rb.get_font(size, bold=True)
+    x0, y0, x1, y1 = font.getbbox(word)
+    width, height = x1 - x0, y1 - y0
+    if min(width, height) <= 0 or max(width, height) > _COLS * _CELL or min(width, height) > _ROWS * _CELL:
         return None
-    key = (cols, rows)
-    points = _spiral()
-    first = cursors.get(key, 0)
-    half_cols, half_rows = cols // 2, rows // 2
-    left_limit, top_limit = _COLS - cols, _ROWS - rows
-    for index in range(first, len(points)):
-        cx, cy = points[index]
-        x, y = cx - half_cols, cy - half_rows
-        if not (0 <= x <= left_limit and 0 <= y <= top_limit):
-            continue
-        offsets = range(y * _COLS + x, (y + rows) * _COLS + x, _COLS)
-        for offset in offsets:
-            if grid.find(b'\x01', offset, offset + cols) >= 0:
-                break
-        else:
-            cells = _FILLED[:cols]
-            for offset in offsets:
-                grid[offset:offset + cols] = cells
-            # 已试过的位置对相同尺寸只会越来越拥挤。
-            cursors[key] = index + 1
-            return x, y
-    cursors[key] = len(points)
-    return None
+    mask = rb.Image.new('L', (width, height))
+    rb.draw_text(rb.ImageDraw.Draw(mask), (-x0, -y0), word, font, 255)
+    bounds = mask.getbbox()
+    return mask.crop(bounds) if bounds else None
 
 
-def _draw_words(draw, terms, word_limit):
-    grid = bytearray(_COLS * _ROWS)
-    cursors = {}
-    lead = terms[0][2]
-    spread = 28 + 52 / sqrt(max(1, min(word_limit, len(terms)) / 8))
+def _free_columns(grid, top, strokes, columns):
+    # 位 n 表示允许从列 n 起笔：每个笔画像素格并行淘汰与它相撞的起点。
+    for y, offsets, _ in strokes:
+        if taken := grid[top + y]:
+            for x in offsets:
+                columns &= ~(taken >> x)
+                if not columns:
+                    return 0
+    return columns
+
+
+def _reserve(grid, mask, focus):
+    # 先将非零 alpha 转为 255，再缩成占用网格，保证最细的抗锯齿边缘也参与碰撞检测。
+    width, height = ((side + _CELL - 1) // _CELL for side in mask.size)
+    limit_x, limit_y = _COLS - width, _ROWS - height
+    if limit_x < 0 or limit_y < 0:
+        return None
+    cells = mask.point(_OPAQUE).reduce(_CELL).tobytes()
+    strokes = []
+    for y in range(height):
+        offsets = tuple(x for x, cell in enumerate(cells[y * width:(y + 1) * width]) if cell)
+        if offsets:
+            strokes.append((y, offsets, sum(1 << x for x in offsets)))
+    strokes.sort(key=lambda row: -len(row[1]))
+
+    cx = min(limit_x, max(0, _COLS * focus[0] // 100 - width // 2))
+    cy = min(limit_y, max(0, _ROWS * focus[1] // 100 - height // 2))
+    all_columns = (1 << (limit_x + 1)) - 1
+    left_columns = (1 << (cx + 1)) - 1
+    best, slot = float('inf'), None
+    for distance in range(max(cy, limit_y - cy) + 1):
+        # 距离按版面宽高归一化，横向和纵向都有相同比例的延展空间。
+        dy = (distance * _COLS) ** 2
+        if dy >= best:
+            break
+        for y in (cy - distance, cy + distance) if distance else (cy,):
+            if not 0 <= y <= limit_y:
+                continue
+            if not (available := _free_columns(grid, y, strokes, all_columns)):
+                continue
+            left = (available & left_columns).bit_length() - 1
+            right_bits = available >> cx
+            right = cx + (right_bits & -right_bits).bit_length() - 1 if right_bits else None
+            x = left if right is None or (left >= 0 and cx - left <= right - cx) else right
+            score = ((x - cx) * _ROWS) ** 2 + dy
+            if score < best:
+                best, slot = score, (x, y)
+
+    if slot is not None:
+        x, y = slot
+        for offset, _, bits in strokes:
+            bits <<= x + 1
+            padded = bits | (bits >> 1) | (bits >> 2)
+            # 相邻三个网格行各留一格呼吸空间，空白不按整块矩形占用。
+            for row in range(max(0, y + offset - 1), min(_ROWS, y + offset + 2)):
+                grid[row] |= padded
+    return slot
+
+
+def _word_sizes(terms, word_limit, denominator):
+    # 优先使用高频词；放不下时，只从紧随其后的词里找补位，不扫描全部词表。
+    terms = terms[:word_limit * 2]
+    lead_share = terms[0][1] / denominator
+    # 头部大小随本场占比变化，不能因词多而把全场统一缩小、抵消占比。
+    spread = min(96, 20 + 100 * sqrt(lead_share))
+    for word, hits, _ in terms:
+        yield word, round(16 + spread * (hits / denominator / lead_share) ** 0.75)
+
+
+def _draw_words(image, terms, word_limit, denominator):
+    grid = [0] * _ROWS
     placed = 0
-    for word, _, score in terms:
-        desired = round(16 + spread * (score / lead) ** 0.58)
-        for size in sorted({desired, max(16, desired * 3 // 4), max(16, desired * 4 // 7), 16}, reverse=True):
-            font = rb.get_font(size, bold=True)
-            x0, y0, x1, y1 = font.getbbox(word)
-            width, height = x1 - x0, y1 - y0
-            cols, rows = (width + _CELL - 1) // _CELL + 2, (height + _CELL - 1) // _CELL + 2
-            slot = _reserve(grid, cursors, cols, rows)
-            if slot is None:
+    last_size = None
+    for index, (word, desired) in enumerate(_word_sizes(terms, word_limit, denominator)):
+        if last_size is not None:
+            desired = min(desired, last_size)
+        focus = _FOCI[index] if index < len(_FOCI) else _FOCI[0]
+        turn = _TURNS[index % len(_TURNS)]
+        vertical = turn or (90 if index % 2 else -90)
+        turns = (turn, 0, -turn) if turn else (0, vertical, -vertical)
+        for size in dict.fromkeys((desired, max(16, desired * 7 // 8), max(16, desired * 3 // 4),
+                                  max(16, desired * 4 // 7), 16)):
+            if (mask := _word_mask(word, size)) is None:
+                continue
+            for angle in turns:
+                oriented = mask.rotate(angle, expand=True) if angle else mask
+                if (slot := _reserve(grid, oriented, focus)) is not None:
+                    break
+            else:
                 continue
             x, y = slot
-            left = _PLOT_LEFT + x * _CELL + (cols * _CELL - width) // 2 - x0
-            top = _PLOT_TOP + y * _CELL + (rows * _CELL - height) // 2 - y0
-            rb.draw_text(draw, (left, top), word, font, _COLORS[placed % len(_COLORS)])
+            left, top = _PLOT_LEFT + x * _CELL, _PLOT_TOP + y * _CELL
+            box = (left, top, left + oriented.width, top + oriented.height)
+            image.paste(_COLORS[placed % len(_COLORS)], box, oriented)
             placed += 1
+            # 放不下的大词可以缩小，但不能让后续低命中词反超。
+            last_size = size
             if placed >= word_limit:
                 return placed
             break
@@ -314,19 +365,19 @@ def _draw_header(draw, detail, analyzed, engine, supports, chinese):
     rb.draw_text(draw, (800, 73), engine_title, medium, _INK)
 
 
-def _draw_footer(draw, terms, chinese):
+def _draw_footer(draw, terms, denominator, chinese):
     font = rb.get_font(17, bold=True)
-    title = 'TOP 5 热词' if chinese else 'TOP 5  /  RAW FREQUENCY'
+    title = 'TOP 5 热词' if chinese else 'TOP 5  /  MESSAGE HITS'
     rb.draw_text(draw, (48, 595), title, font, _INK)
-    note = '字号按防刷屏权重' if chinese else 'SIZE WEIGHTED FOR REPEATS'
+    note = (f'字号按弹幕占比 · 基数 {denominator:,} 条' if chinese
+            else f'SIZE BY MESSAGE SHARE  /  BASE {denominator:,}')
     small = rb.get_font(14, bold=True)
     rb.draw_text(draw, (912 - rb.text_width(draw, note, small), 597), note, small, _MUTED)
-    top = sorted(terms, key=lambda item: (-item[1], item[0]))[:5]
-    for index, (word, count, _) in enumerate(top):
+    for index, (word, count, _) in enumerate(terms[:5]):
         left = 48 + 174 * index
         right = left + 166
         rb.draw_rounded_rect(draw, (left, 627, right, 660), radius=16, fill=_PLOT_BG, outline=_OUTLINE)
-        raw = f'{count:,}'
+        raw = f'{count:,} 条' if chinese else f'{count:,} msgs'
         count_x = right - 12 - rb.text_width(draw, raw, small)
         label = rb.wrap_text(draw, word, font, count_x - left - 22, max_lines=1)
         if label:
@@ -338,17 +389,21 @@ def render_wordcloud(detail, *, word_limit=80, stopwords=(), custom_words=(), ar
     """生成 960 × 700 弹幕词云；没有可展示的词时返回 None。"""
     if rb.Image is None or not capabilities.can('wordcloud') or not isinstance(detail, dict) or word_limit < 1:
         return None
-    terms, analyzed, engine = extract_terms(
-        detail.get('danmu_rows', ()), stopwords=stopwords, custom_words=custom_words,
-    )
+    rows = detail.get('danmu_rows', ())
+    if not isinstance(rows, Sized):
+        rows = tuple(rows)
+    terms, analyzed, engine = extract_terms(rows, stopwords=stopwords, custom_words=custom_words)
     if not terms:
         return None
+    total = detail.get('danmu')
+    # 留存语料可能少于总弹幕；若总数缺失或小于语料，按完整语料条数计。
+    denominator = max(len(rows), total) if isinstance(total, int) else len(rows)
     try:
         supports = _glyph_checker(rb.get_font(24, bold=True))
         visible = [term for term in terms if all(supports(char) for char in term[0])]
         if not visible:
             return None
-        chinese = all(supports(char) for char in '弹幕词云至今分析分词引擎内置原始频字号按防刷屏权重')
+        chinese = all(supports(char) for char in '弹幕词云至今分析分词引擎内置热字号按占比基数条')
         with rb.Image.new('RGB', (_WIDTH, _HEIGHT), '#ecf2f8') as image:
             draw = rb.ImageDraw.Draw(image)
             rb.draw_rounded_rect(draw, (20, 20, 939, 679), radius=28, fill='#ffffff')
@@ -357,9 +412,9 @@ def render_wordcloud(detail, *, word_limit=80, stopwords=(), custom_words=(), ar
             for y in range(192, 558, 36):
                 for x in range(73, 902, 36):
                     draw.ellipse((x, y, x + 1, y + 1), fill='#dce6f1')
-            if not _draw_words(draw, visible, word_limit):
+            if not _draw_words(image, visible, word_limit, denominator):
                 return None
-            _draw_footer(draw, visible, chinese)
+            _draw_footer(draw, visible, denominator, chinese)
             return rb.save_generated_png(image, subdir='generated', prefix='wordcloud', archive_dir=archive_dir)
     except (OSError, ValueError) as error:
         store.log(None, f'弹幕词云绘制失败：{type(error).__name__}', level=3)

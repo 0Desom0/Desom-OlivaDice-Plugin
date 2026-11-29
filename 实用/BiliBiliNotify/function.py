@@ -47,8 +47,12 @@ def ensure_group(data, settings, target):
 def render_session_image(kind, detail, settings, *, archive_dir=None):
     """群命令、下播推送与面板预览共用同一套图像配置。"""
     if kind == 'report':
+        if detail.get('status') == 'live' and detail.get('room_id') and detail.get('uid'):
+            count = bili_api.guard_count(detail['room_id'], detail['uid'])
+            if count is not None:
+                detail = {**detail, 'fleet_count': count, 'fleet_count_source': 'live'}
         return report_render.render_live_report(
-            detail, hide_revenue=settings['hide_revenue'], avatar_url=detail.get('avatar_url', ''),
+            detail, gift_display=settings['gift_display'], avatar_url=detail.get('avatar_url', ''),
             archive_dir=archive_dir,
         )
     return wordcloud_render.render_wordcloud(

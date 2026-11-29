@@ -637,8 +637,20 @@
                             aria-describedby="live-stats-help live-stats-hint" disabled>
                             <div class="row">
                                 <label class="switch"><input type="checkbox" id="live-stats-enabled"> 启用直播统计与查询</label>
-                                <label class="switch"><input type="checkbox" id="live-stats-hide-revenue"> 隐藏营收金额与付费排行</label>
                             </div>
+                            <div class="field">
+                                <label class="switch"><input type="checkbox" id="save-live-logs" aria-describedby="save-live-logs-help"> 默认保存场次日志</label>
+                                <small id="save-live-logs-help">仅当前 Bot。可在「群订阅」对每个主播单独覆盖；日志只存本机，不发送到群。</small>
+                            </div>
+                            <label class="field">
+                                <span class="field-label">礼物与营收显示</span>
+                                <select id="live-stats-gift-display" aria-describedby="live-stats-gift-display-help">
+                                    <option value="full">完整展示（礼物与付费金额）</option>
+                                    <option value="counts">仅礼物与数量（不显示金额）</option>
+                                    <option value="hidden">隐藏礼物与付费数据</option>
+                                </select>
+                                <small id="live-stats-gift-display-help">仅当前 Bot。三个档位的战报都显示大航海人数与变动，不影响后台日志。</small>
+                            </label>
                             <div class="fields">
                                 <div class="field">
                                     <label for="live-stats-grace">断流续接宽限（秒）</label>
@@ -651,9 +663,9 @@
                                     <small id="live-stats-cooldown-help">同一群再次查询前的等待时间；设为 0 时可连续查询。</small>
                                 </div>
                                 <div class="field">
-                                    <label for="live-stats-retention">弹幕原文保留（天）</label>
+                                    <label for="live-stats-retention">弹幕原文与场次日志保留（天）</label>
                                     <input type="number" id="live-stats-retention" min="1" step="1" aria-describedby="live-stats-retention-help" required>
-                                    <small id="live-stats-retention-help">到期清理弹幕原文，保留统计汇总。</small>
+                                    <small id="live-stats-retention-help">本账号的场次日志从下播起计时，到期清理；统计汇总不受影响。</small>
                                 </div>
                             </div>
                             <fieldset id="report-settings" class="stack">
@@ -2088,7 +2100,8 @@
             $('live-stats-grace').value = settings.live_stats.reconnect_grace_seconds;
             $('live-stats-cooldown').value = settings.live_stats.query_cooldown_seconds;
             $('live-stats-retention').value = settings.live_stats.danmu_retention_days;
-            $('live-stats-hide-revenue').checked = settings.live_stats.hide_revenue;
+            $('live-stats-gift-display').value = settings.live_stats.gift_display;
+            $('save-live-logs').checked = settings.live_stats.save_live_logs;
             $('auto-report').checked = settings.live_stats.auto_report;
             $('auto-wordcloud').checked = settings.live_stats.auto_wordcloud;
             $('save-report-image').checked = settings.live_stats.save_report_image;
@@ -2148,7 +2161,8 @@
                     reconnect_grace_seconds: value('live-stats-grace'),
                     query_cooldown_seconds: value('live-stats-cooldown'),
                     danmu_retention_days: value('live-stats-retention'),
-                    hide_revenue: $('live-stats-hide-revenue').checked,
+                    gift_display: $('live-stats-gift-display').value,
+                    save_live_logs: $('save-live-logs').checked,
                 };
                 for (const { setting } of Object.values(sessionImages)) {
                     const input = $(setting.replace('_', '-'));
@@ -2372,7 +2386,6 @@
                 kind, title, previewLabel, hint: featureHint(feature), hintId: `session-${kind}-hint-${room.uid}`,
             }));
             const statusNames = { live: '直播中', pending_end: '结算中', ended: '已下播' };
-            const hideRevenue = state.bot.live_stats.hide_revenue;
             for (const session of sessions) {
                 const item = el('li', 'session-item');
                 const title = el('div', 'row');
@@ -2388,7 +2401,8 @@
                 ].filter(([count]) => count).map(([count, unit]) => count + unit).join(' ') || '0 秒';
                 const metrics = [period, duration, `弹幕 ${session.danmu} 条`,
                     `互动 ${session.interactors} 人`, `峰值高能 ${session.online_peak}`];
-                if (!hideRevenue && typeof session.gold === 'number') {
+                if (typeof session.gift_count === 'number') metrics.push(`礼物 ${session.gift_count} 件`);
+                if (typeof session.gold === 'number') {
                     metrics.push(`营收 ¥${(session.gold / 1000).toLocaleString('zh-CN', {
                         minimumFractionDigits: 2, maximumFractionDigits: 3,
                     })}`);
@@ -2527,6 +2541,24 @@
             for (const [kind, name] of Object.entries(kinds)) {
                 flags.append(immediateFlag(name, target[kind], `target:${sid}:${room.uid}:${kind}`,
                     (value) => ({ action: 'toggle_up', uid: room.uid, sid, kind, value })));
+            }
+            if (!featureHint('live_stats')) {
+                const log = el('label', 'field');
+                const select = el('select', 'group-image-mode');
+                select.dataset.focusKey = `target:${sid}:${room.uid}:live-log`;
+                for (const [value, label] of [['inherit', '跟随本账号'], ['on', '开启'], ['off', '关闭']]) {
+                    const option = el('option', '', label);
+                    option.value = value;
+                    select.append(option);
+                }
+                select.value = target.live_log;
+                select.addEventListener('change', async () => {
+                    const saved = await action({ action: 'save_up_log', sid, uid: room.uid, mode: select.value },
+                        '此群的主播场次日志设置已保存。');
+                    if (!saved) select.value = target.live_log;
+                });
+                log.append(el('span', 'field-label', '场次日志'), select);
+                flags.append(log);
             }
             const subscribers = el('ul', 'chips');
             for (const userId of target.subscribers) {

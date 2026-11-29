@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from heapq import nsmallest
 from math import ceil
 from pathlib import Path
 
@@ -29,8 +28,6 @@ _PALE = '#bcd5e6'
 _ACCENT = '#087b89'
 _ORCHID = '#7860b9'
 _LOSS = '#ad3b56'
-_TIERS = ((3, '舰长', '#176784'), (2, '提督', '#6746aa'), (1, '总督', '#986713'))
-_TIER_STYLE = {level: (label, color) for level, label, color in _TIERS}
 
 
 def _inline(text):
@@ -334,7 +331,7 @@ def _danmu(canvas, draw, x, y, w, h, *, detail, trend, rank):
         _danmu_ratio(canvas, draw, left, top, width, panels_h, detail)
 
 
-def _popular(gifts):
+def _gift_totals(gifts):
     totals, names = {}, {}
     for gift in gifts:
         name, identifier = _inline(gift.get('gift_name')), gift.get('gift_id', '')
@@ -342,82 +339,93 @@ def _popular(gifts):
         totals[key] = totals.get(key, 0) + gift.get('count', 0)
         if name:
             names.setdefault(key, name)
-    top = nsmallest(_TOP, totals, key=lambda key: (-totals[key], names.get(key, ''), key))
-    return tuple((names.get(key) or key[1] or '未命名礼物', f'{totals[key]:,} 件') for key in top)
+
+    def order(key):
+        return -totals[key], names.get(key, ''), key
+
+    keys = sorted(totals, key=order)
+    return tuple((names.get(key) or key[1] or '未命名礼物', f'{totals[key]:,} 件') for key in keys)
 
 
-def _commerce(detail, private):
-    boxes, gifts, sc = None, None, None
-    if not private and (count := detail.get('box_count', 0)) > 0:
+def _gift_panels(detail, full):
+    paid, free = [], []
+    for gift in detail.get('gifts', ()):
+        (paid if gift.get('coin_type') == 'gold' else free).append(gift)
+    free_count = detail.get('free_count', 0)
+    paid_count = max(0, detail.get('gift_count', 0) - free_count)
+    paid_metrics = [('送出件数', f'{paid_count:,} 件')]
+    if full:
+        paid_metrics.append(('礼物金额', _money(detail.get('gift_gold', 0))))
+    paid_metrics.extend(_gift_totals(paid))
+    free_metrics = [('送出件数', f'{free_count:,} 件'), *_gift_totals(free)]
+    entries = _rankings(detail, 'gift', _money) if full else ()
+    return (_Section('付费礼物', tuple(paid_metrics), 2, (('礼物贡献榜', entries),) if entries else ()),
+            _Section('免费礼物', tuple(free_metrics), 2))
+
+
+def _commerce(detail, gift_display):
+    if gift_display == 'hidden':
+        return []
+    gifts = _gift_panels(detail, gift_display == 'full')
+    if gift_display == 'counts':
+        return [gifts]
+    boxes, sc = None, None
+    if (count := detail.get('box_count', 0)) > 0:
         metrics = [('盲盒数量', f'{count:,} 个')]
         metrics.extend((label, _money(detail.get(key, 0), signed=key == 'box_profit')) for label, key in (
             ('盲盒投入', 'box_cost'), ('爆出价值', 'box_payout'), ('净盈亏', 'box_profit'),
         ))
         entries = _rankings(detail, 'box', partial(_money, signed=True))
         boxes = _Section('盲盒分析', tuple(metrics), 2, (('盲盒盈亏榜', entries),) if entries else ())
-    if count := detail.get('gift_count', 0):
-        free = detail.get('free_count', 0)
-        metrics = [('付费礼物', f'{max(0, count - free):,} 件'), ('免费礼物', f'{free:,} 件')]
-        ranks = ()
-        if not private:
-            metrics.append(('礼物金额', _money(detail.get('gift_gold', 0))))
-            ranks = tuple((label, items) for label, items in (
-                ('热门礼物', _popular(detail.get('gifts', ()))),
-                ('礼物贡献榜', _rankings(detail, 'gift', _money)),
-            ) if items)
-        gifts = _Section('礼物分析', tuple(metrics), 2 if private else 3, ranks)
-    if not private and (count := detail.get('sc_count', 0)) > 0:
+    if (count := detail.get('sc_count', 0)) > 0:
         metrics = (('留言条数', f'{count:,} 条'), ('SC 总额', _money(detail.get('sc_gold', 0))))
         entries = _rankings(detail, 'sc', _money)
         sc = _Section('醒目留言分析', metrics, 2, (('SC 贡献榜', entries),) if entries else ())
     if boxes is not None and sc is None:
         boxes.columns = 4
-    return [tuple(section for section in (boxes, sc) if section is not None), (gifts,) if gifts is not None else ()]
+    return [tuple(section for section in (boxes, sc) if section is not None), gifts]
 
 
-_GUARD_ROW = 40
-_GUARD_TOP = 153
+def _fleet(detail):
+    count = detail.get('fleet_count')
+    source = detail.get('fleet_count_source')
+    added = detail.get('fleet_added_count')
+    removed = detail.get('fleet_removed_count')
+    count_label = {'start': '采集开始时在籍人数', 'end': '结算时在籍人数'}.get(source, '当前在籍人数')
+    metrics = [(count_label, '暂无快照' if count is None else f'{count:,} 人')]
+    if added is None or removed is None:
+        label = '待下播结算' if detail.get('status') in ('live', 'pending_end') else '缺少完整快照'
+        metrics.append(('本场变动', label))
+    else:
+        if added:
+            metrics.append(('新增', f'+{added:,} 人'))
+        if removed:
+            metrics.append(('减少', f'-{removed:,} 人'))
+    names = tuple(name for raw in detail.get('fleet_added_names', ()) if (name := _inline(raw)))
+    columns = len(metrics)
+    base = _PANEL_TOP + _TILE + _PAD
+    height = base + 38 + ceil(len(names) / 3) * _RANK_ROW if names else base
+    panel = _Section('大航海', tuple(metrics), columns)
+    return height, partial(_paint_fleet, panel=panel, names=names)
 
 
-_MAX_GUARD_ROWS = 30
-
-
-def _guards(canvas, draw, x, y, w, h, *, guards, levels, private, columns):
-    _rect(draw, x, y, w, h, _PAPER, radius=22, outline=_BORDER)
+def _paint_fleet(canvas, draw, x, y, w, h, *, panel, names):
+    panel.paint(canvas, draw, x, y, w, h)
+    if not names:
+        return
     left, width = x + _PAD, w - 2 * _PAD
-    _text(draw, left, y + 15, '大航海分析', 27, bold=True)
-    total = sum(levels.values())
-    rb.draw_ratio_bar(canvas, (left, y + 59, left + width, y + 73),
-                      ((levels.get(level, 0), color) for level, _, color in _TIERS))
-    for (level, label, color), (cell_x, cell_w) in zip(_TIERS, _cells(left, width, len(_TIERS))):
-        count = levels.get(level, 0)
-        draw.ellipse((cell_x, y + 89, cell_x + 9, y + 98), fill=color)
-        _line(draw, cell_x + 17, y + 81, cell_w - 17, f'{label}  {count:,} 月 · {_percent(count, total)}', 17,
-              color=_MUTED)
-    _text(draw, left, y + 116, '本场上舰名单', 20, bold=True)
-    font = rb.get_font(16, bold=True)
-    cells = tuple(_cells(left, width, columns))
-    visible = guards[:_MAX_GUARD_ROWS]
-    for i, guard in enumerate(visible):
-        row, col = divmod(i, columns)
-        cell_x, cell_w = cells[col]
-        top = y + _GUARD_TOP + row * _GUARD_ROW
-        title, color = _TIER_STYLE.get(guard.get('guard_level'), ('大航海', _ACCENT))
-        meta = f"{title} · {guard.get('months', 0):,} 月"
-        if not private:
-            meta += f"  {_money(guard.get('gold', 0))}"
-        meta_width = min(cell_w * 2 // 3, ceil(rb.text_width(draw, meta, font)))
-        _rect(draw, cell_x, top, cell_w, _GUARD_ROW - 5, _INSET, radius=9)
-        _line(draw, cell_x + 10, top + 6, cell_w - meta_width - 31, _person(guard), 17)
-        _line(draw, cell_x + cell_w - meta_width - 10, top + 6, meta_width, meta, 16, color=color,
-              bold=True, align='right', min_size=14)
-    if len(guards) > _MAX_GUARD_ROWS:
-        extra = len(guards) - _MAX_GUARD_ROWS
-        note_y = y + _GUARD_TOP + ceil(len(visible) / columns) * _GUARD_ROW + 4
-        _line(draw, left, note_y, width, f'另有 {extra:,} 条上舰记录（总计 {len(guards):,} 条）', 16, color=_MUTED)
+    top = y + _PANEL_TOP + _TILE + _GAP
+    _text(draw, left, top, '新增名单', 20, bold=True)
+    cells = tuple(_cells(left, width, 3))
+    for index, name in enumerate(names):
+        row, col = divmod(index, 3)
+        cell, cell_width = cells[col]
+        pos = top + 32 + row * _RANK_ROW
+        _rect(draw, cell, pos, cell_width, _RANK_ROW - 4, _INSET, radius=9)
+        _line(draw, cell + 10, pos + 3, cell_width - 20, name, 17)
 
 
-def render_live_report(detail, *, hide_revenue=False, avatar_url='', archive_dir=None) -> Path | None:
+def render_live_report(detail, *, gift_display='full', avatar_url='', archive_dir=None) -> Path | None:
     """从统计快照生成发送用 PNG；不查询快照之外的直播数据。"""
     if rb.Image is None or not capabilities.can('live_report') or not isinstance(detail, dict) or not detail:
         return None
@@ -434,7 +442,7 @@ def render_live_report(detail, *, hide_revenue=False, avatar_url='', archive_dir
         with rb.Image.new('RGB', (1, 1)) as measure:
             title = rb.wrap_text(rb.ImageDraw.Draw(measure), _inline(detail.get('title')) or '未命名直播',
                                  rb.get_font(36, bold=True), title_w, max_lines=2)
-        overview = _overview(detail, hide_revenue)
+        overview = _overview(detail, gift_display != 'full')
         rows = [((222 + 46 * (len(title) - 1), partial(_header, detail=detail, name=name, title=title, stop=stop,
                                                        avatar_url=avatar_url)),),
                 ((overview.height, overview.paint),)]
@@ -443,16 +451,10 @@ def render_live_report(detail, *, hide_revenue=False, avatar_url='', archive_dir
             rank = _rankings(detail, 'danmu', lambda value: f'{value:,} 条')
             h = _PANEL_TOP + max(116, _rank_height(rank)) + _PAD + (221 if trend is not None else 0)
             rows.append(((h, partial(_danmu, detail=detail, trend=trend, rank=rank)),))
-        for sections in _commerce(detail, hide_revenue):
+        for sections in _commerce(detail, gift_display):
             if sections:
                 rows.append(tuple((section.height, section.paint) for section in sections))
-        if guards := detail.get('guards'):
-            shown = min(len(guards), _MAX_GUARD_ROWS)
-            columns = min(shown, 3 if hide_revenue else 2)
-            overflow = 28 if len(guards) > _MAX_GUARD_ROWS else 0
-            h = _GUARD_TOP + ceil(shown / columns) * _GUARD_ROW + overflow + _PAD - 5
-            rows.append(((h, partial(_guards, guards=guards, levels=detail.get('guard_levels', {}),
-                                     private=hide_revenue, columns=columns)),))
+        rows.append((_fleet(detail),))
         heights = [max(h for h, _ in row) for row in rows]
         anonymous = detail.get('all_anonymous', False)
         height = 2 * _MARGIN + sum(heights) + _GAP * len(rows) + (53 if anonymous else 24)

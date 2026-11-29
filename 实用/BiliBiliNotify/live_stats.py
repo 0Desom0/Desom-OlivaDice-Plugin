@@ -18,12 +18,14 @@ _BATCH_SIZE = 50
 _BATCH_SECONDS = 5
 _NAME_CACHE_SIZE = 4096
 _MAX_EVENT_NUMBER = (1 << 53) - 1
+_FLEET_END_MAX_DELAY = 5 * 60
 _LOG = logging.getLogger(__name__)
 _COMMANDS = {
-    'DANMU_MSG', 'SEND_GIFT', 'SUPER_CHAT_MESSAGE', 'GUARD_BUY',
+    'DANMU_MSG', 'SEND_GIFT', 'SEND_GIFT_V2', 'SUPER_CHAT_MESSAGE', 'GUARD_BUY',
     'INTERACT_WORD', 'INTERACT_WORD_V2', 'ENTRY_EFFECT', 'LIKE_INFO_V3_CLICK',
     'LIKE_INFO_V3_UPDATE', 'ONLINE_RANK_COUNT', 'WATCHED_CHANGE',
 }
+_LOG_COMMANDS = {'DANMU_MSG', 'SEND_GIFT', 'SEND_GIFT_V2', 'SUPER_CHAT_MESSAGE', 'GUARD_BUY'}
 _METRICS = (
     'danmu', 'text_danmu', 'emoticon_danmu', 'gold', 'gift_gold', 'gift_count', 'free_count',
     'box_count', 'box_cost', 'box_payout', 'box_profit', 'sc_gold', 'sc_count',
@@ -33,7 +35,7 @@ _RANKS = {
     'danmu': 'danmu', 'gift': 'gift_gold', 'sc': 'sc_gold', 'guard': 'guard_gold',
     'box': 'box_profit', 'entry': 'entry', 'like': 'like', 'gold': 'gold',
 }
-_RANK_FIELDS = tuple(_RANKS.values())
+_RANK_FIELDS = (*_RANKS.values(), 'gift_count')
 _METRIC_COLUMNS = ','.join(f'{field} INTEGER NOT NULL DEFAULT 0' for field in _METRICS)
 _SCHEMA = f'''
 CREATE TABLE IF NOT EXISTS live_sessions (
@@ -124,8 +126,22 @@ CREATE TABLE IF NOT EXISTS user_bindings (
 );
 PRAGMA user_version = 1;
 '''
+_FLEET_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS session_fleet (
+    session_id INTEGER PRIMARY KEY REFERENCES live_sessions(id),
+    start_count INTEGER,
+    start_uids TEXT,
+    end_claimed INTEGER NOT NULL DEFAULT 0,
+    end_count INTEGER,
+    added_count INTEGER,
+    removed_count INTEGER,
+    added_names TEXT
+);
+PRAGMA user_version = 2;
+'''
 
 _db_lock = threading.RLock()
+_finalize_lock = threading.Lock()
 _queue_lock = threading.Condition()
 _buffers = {}
 _worker = None
@@ -211,25 +227,29 @@ def _database(path):
     with closing(sqlite3.connect(path)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys = ON')
-        if db.execute('PRAGMA user_version').fetchone()[0] == 0:
+        version = db.execute('PRAGMA user_version').fetchone()[0]
+        if version == 0:
             db.execute('PRAGMA journal_mode = WAL')
-            db.executescript('BEGIN;\n' + _SCHEMA + '\nCOMMIT;')
+            db.executescript('BEGIN;\n' + _SCHEMA + _FLEET_SCHEMA + '\nCOMMIT;')
+        elif version == 1:
+            db.executescript('BEGIN;\n' + _FLEET_SCHEMA + '\nCOMMIT;')
         yield db
 
 
-def record_event(uid, room_id, msg, *, uname='', title='', area='', now=None, active=None):
+def record_event(uid, room_id, msg, *, uname='', title='', area='', now=None, active=None, log_bots=()):
     """仅入队；active=True 可在没有该房间历史时补建中途加入的场次。"""
     global _worker
     if active is False or not isinstance(msg, dict):
         return
     cmd = msg.get('cmd')
-    if not isinstance(cmd, str) or cmd.partition(':')[0] not in _COMMANDS:
+    if not isinstance(cmd, str) or (cmd := cmd.partition(':')[0]) not in _COMMANDS:
         return
     uid, room_id = _uid(uid), _uid(room_id)
     if not uid or not room_id:
         return
     path = _db_path()
-    item = (time.monotonic(), uid, room_id, msg, uname, title, area, _clock(now), active is True)
+    item = (time.monotonic(), uid, room_id, msg, uname, title, area, _clock(now), active is True,
+            log_bots if cmd in _LOG_COMMANDS else ())
     with _queue_lock:
         queue = _buffers.get(path)
         if queue is None:
@@ -293,16 +313,81 @@ def _drain(path, db=None, *, limit=None):
         size = min(_BATCH_SIZE, remaining)
         with _queue_lock:
             batch = tuple(islice(queue, size))
+        logs = {}
         with db:
             rooms = {}
             for event in batch:
-                _apply_event(db, path, rooms, event)
+                _apply_event(db, path, rooms, event, logs)
         with _queue_lock:
             for _ in batch:
                 queue.popleft()
             if not queue:
                 del _buffers[path]
+        # SQLite 成功提交后才追加；JSONL 写入失败不回滚统计或重复入账。
+        for (bot, room, sid), lines in logs.items():
+            _write_session_log(path, bot, room, sid, lines)
         remaining -= size
+
+
+def _session_log_root(path, bot):
+    return path.parent / 'accounts' / bot / 'live_logs'
+
+
+def _write_session_log(path, bot, room, sid, lines):
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', bot) or not room or not sid:
+        return
+    target = _session_log_root(path, bot) / room / f'{sid}.jsonl'
+    try:
+        if not lines and target.is_file():
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('a', encoding='utf-8', newline='\n') as file:
+            file.writelines(lines)
+    except OSError as error:
+        store.log(None, f'场次日志写入失败：Bot {bot} / 房间 {room} / 场次 {sid}（{type(error).__name__}）', 3)
+
+
+def ensure_session_log(bot, room_id, session_id):
+    """确认开播后建文件；没有互动的场次也有独立日志。"""
+    with _db_lock:
+        _write_session_log(_db_path(), bot, _uid(room_id), session_id, ())
+
+
+def cleanup_session_logs(retention_by_bot, *, now=None):
+    """按各 Bot 的弹幕保留期清理已封账的归档，不清理正在采集或等待续接的文件。"""
+    if not retention_by_bot:
+        return
+    path = _db_path()
+    now = _clock(now)
+    cutoffs = {bot: now - days * 86400 for bot, days in retention_by_bot.items()}
+    with _db_lock, _database(path) as db:
+        ended = {(row['room_id'], str(row['id'])): row['end_at'] for row in db.execute(
+            "SELECT room_id, id, end_at FROM live_sessions WHERE status = 'ended' AND end_at < ?",
+            (max(cutoffs.values()),),
+        )}
+        if not ended:
+            return
+        for bot, cutoff in cutoffs.items():
+            root = _session_log_root(path, bot)
+            try:
+                if not root.is_dir() or root.is_symlink():
+                    continue
+                for folder in root.iterdir():
+                    if not _uid(folder.name) or not folder.is_dir() or folder.is_symlink():
+                        continue
+                    for file in folder.glob('*.jsonl'):
+                        if ended.get((folder.name, file.stem), now) < cutoff and not file.is_symlink():
+                            file.unlink(missing_ok=True)
+            except OSError as error:
+                store.log(None, f'过期场次日志清理失败：Bot {bot}（{type(error).__name__}）', 3)
+
+
+def _log_event(logs, bots, room, sid, ts, command, user, detail):
+    uid, name = user
+    line = json.dumps({'received_at': ts, 'command': command, 'uid': uid, 'uname': name, **detail},
+                      ensure_ascii=False, separators=(',', ':')) + '\n'
+    for bot in bots:
+        logs.setdefault((bot, room, sid), []).append(line)
 
 
 def flush():
@@ -349,43 +434,95 @@ def _wire_varint(raw, pos):
     raise ValueError('invalid varint')
 
 
+def _wire_fields(raw):
+    pos = 0
+    while pos < len(raw):
+        tag, pos = _wire_varint(raw, pos)
+        field, wire = divmod(tag, 8)
+        if not field:
+            raise ValueError('invalid field number')
+        if wire == 0:
+            value, pos = _wire_varint(raw, pos)
+            yield (field, wire), value
+            continue
+        if wire == 2:
+            size, pos = _wire_varint(raw, pos)
+        elif wire in (1, 5):
+            size = 8 if wire == 1 else 4
+        else:
+            raise ValueError('unsupported wire type')
+        end = pos + size
+        if end > len(raw):
+            raise ValueError('truncated field')
+        if wire == 2:
+            yield (field, wire), raw[pos:end]
+        pos = end
+
+
+def _wire_payload(payload):
+    if not isinstance(payload, (str, bytes)) or len(payload) > 65536:
+        return b''
+    return base64.b64decode(payload, validate=True)
+
+
 def decode_interact_v2(payload):
     """从 data.pb 提取 uid、uname、msg_type；无效载荷返回空字典。"""
-    # 参考 StarBot（兼容思路）；字段号 1 / 2 / 5 来自 BAC 公开的 V2 包样本：
-    # https://goooler.github.io/bilibili-API-collect/docs/live/message_stream.html#用户交互消息v2-interact-word-v2
-    if not isinstance(payload, (str, bytes)) or len(payload) > 65536:
-        return {}
+    # 字段号 1 / 2 / 5 来自 BAC 公开的 V2 包样本。
     try:
-        raw = base64.b64decode(payload, validate=True)
-        pos = 0
-        out = {'uid': 0, 'uname': '', 'msg_type': 0}
-        while pos < len(raw):
-            tag, pos = _wire_varint(raw, pos)
-            field, wire = divmod(tag, 8)
-            if not field:
-                return {}
-            if wire == 0:
-                value, pos = _wire_varint(raw, pos)
-                if field == 1:
-                    out['uid'] = value
-                elif field == 5:
-                    out['msg_type'] = value
-                continue
-            if wire == 2:
-                size, pos = _wire_varint(raw, pos)
-            elif wire in (1, 5):
-                size = 8 if wire == 1 else 4
-            else:
-                return {}
-            end = pos + size
-            if end > len(raw):
-                return {}
-            if field == 2 and wire == 2:
-                out['uname'] = raw[pos:end].decode('utf-8')
-            pos = end
-        return out if out['msg_type'] in (1, 2, 3) else {}
+        uid, uname, kind = 0, '', 0
+        for key, value in _wire_fields(_wire_payload(payload)):
+            if key == (1, 0):
+                uid = value
+            elif key == (2, 2):
+                uname = value.decode('utf-8')
+            elif key == (5, 0):
+                kind = value
+        return {'uid': uid, 'uname': uname, 'msg_type': kind} if kind in (1, 2, 3) else {}
     except ValueError:
         return {}
+
+
+def _decode_gifts_v2(payload):
+    # B 站网页端 SendGiftBroadcast：字段 10 是重复的礼物明细，11 是展示开关。
+    # https://github.com/xfgryujk/blivedm/pull/86#issuecomment-5104705486
+    empty = ('', ''), []
+    try:
+        broadcast, items = {}, []
+        for key, value in _wire_fields(_wire_payload(payload)):
+            if key == (10, 2):
+                items.append(dict(_wire_fields(value)))
+            else:
+                broadcast[key] = value
+        if not broadcast.get((11, 0)) or not items:
+            return empty
+
+        sender = dict(_wire_fields(broadcast.get((15, 2), b'')))
+        base = dict(_wire_fields(sender.get((2, 2), b'')))
+        user = _identity({
+            'uid': sender.get((1, 0)) or broadcast.get((1, 0)),
+            'uname': (base.get((1, 2)) or broadcast.get((2, 2), b'')).decode('utf-8'),
+            'is_mystery': base.get((4, 0)),
+        })
+        blind = dict(_wire_fields(broadcast.get((9, 2), b'')))
+        box_id, box_name = blind.get((2, 0)), blind.get((3, 2), b'').decode('utf-8')
+        box = {'original_gift_id': box_id, 'original_gift_name': box_name,
+               'original_gift_price': blind.get((6, 0))} if box_id or box_name or blind.get((1, 0)) else None
+
+        gifts = []
+        for item in items:
+            gift_id, name = item.get((1, 0)), item.get((2, 2), b'').decode('utf-8')
+            if not gift_id and not name:
+                continue
+            num, price = item.get((3, 0)) or 1, item.get((5, 0), 0)
+            gift = {'gift_id': gift_id, 'gift_name': name, 'num': num, 'price': price,
+                    'coin_type': item.get((8, 2), b'').decode('utf-8'), 'total_coin': item.get((7, 0))}
+            if box:
+                # V2 的 total_coin 是购买盲盒的支出；爆出价值按该结果的单价乘件数。
+                gift.update(blind_gift=box, total_coin=(item.get((36, 0)) or price) * num)
+            gifts.append(gift)
+        return user, gifts
+    except ValueError:
+        return empty
 
 
 def _create_session(db, uid, room_id, name, title, area, start_at, observed_at, fans_start=None):
@@ -467,6 +604,59 @@ def set_fans_start(session_id, count):
                    (count, session_id))
 
 
+def claim_fleet_start(session_id):
+    """仅对仍在采集的场次领取一次开播名单抓取，即使接口失败也不重复抓取。"""
+    with _access() as db:
+        row = db.execute("SELECT revision, room_id, uid FROM live_sessions WHERE id = ? AND status = 'live'",
+                         (session_id,)).fetchone()
+        if row is not None and db.execute('INSERT OR IGNORE INTO session_fleet (session_id) VALUES (?)',
+                                          (session_id,)).rowcount:
+            return session_id, row['revision'], row['room_id'], row['uid']
+    return None
+
+
+def set_fleet_start(session_id, revision, snapshot):
+    """保留采集开始时的总人数与可确认的 UID，昵称仅在计算新增时保留。"""
+    count, roster = snapshot
+    if count is None:
+        return
+    start_uids = json.dumps(list(roster)) if roster is not None and len(roster) == count else None
+    with _access() as db:
+        db.execute('''UPDATE session_fleet SET start_count = ?, start_uids = ? WHERE session_id = ?
+                      AND EXISTS (SELECT 1 FROM live_sessions WHERE id = ? AND status = 'live' AND revision = ?)''',
+                   (count, start_uids, session_id, session_id, revision))
+
+
+def _finish_fleet(db, session_id, snapshot):
+    count, roster = snapshot
+    start = db.execute('SELECT start_uids FROM session_fleet WHERE session_id = ?', (session_id,)).fetchone()
+    if start is None and count is None:
+        return
+    added_count = removed_count = added_names = None
+    if start and start['start_uids'] is not None and roster is not None and len(roster) == count:
+        start_uids = set(json.loads(start['start_uids']))
+        added = [uid for uid in roster if uid not in start_uids]
+        added_count = len(added)
+        removed_count = len(start_uids - roster.keys())
+        added_names = json.dumps([roster[uid][0] for uid in added if roster[uid][0]], ensure_ascii=False)
+    # 封账只保留差额和新增昵称，不长期保存整份名单或退出昵称。
+    db.execute('''INSERT INTO session_fleet (session_id, end_count, added_count, removed_count, added_names)
+                  VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET start_uids = NULL,
+                  end_count = excluded.end_count, added_count = excluded.added_count,
+                  removed_count = excluded.removed_count, added_names = excluded.added_names''',
+               (session_id, count, added_count, removed_count, added_names))
+
+
+def _claim_fleet_end(db, row):
+    return bool(db.execute(
+        '''INSERT INTO session_fleet (session_id, end_claimed)
+           SELECT s.id, 1 FROM live_sessions s WHERE s.id = ? AND s.status = 'pending_end' AND s.revision = ?
+             AND NOT EXISTS (SELECT 1 FROM live_sessions newer WHERE newer.room_id = s.room_id AND newer.id > s.id)
+           ON CONFLICT(session_id) DO UPDATE SET end_claimed = 1 WHERE session_fleet.end_claimed = 0''',
+        (row['id'], row['revision']),
+    ).rowcount)
+
+
 def on_live_end(room_id, *, end_at=None, grace_seconds=120):
     """停止当前场次采集并进入待封账；重复下播保持原来的截止时间。"""
     ended = _clock(end_at)
@@ -479,36 +669,57 @@ def on_live_end(room_id, *, end_at=None, grace_seconds=120):
         )
 
 
-def finalize_due(now=None, *, fans_fetcher=None):
-    """返回本次新封账的场次 ID；可选 fans_fetcher(uid) -> (count, error)。"""
-    now = _clock(now)
+def finalize_due(now=None, *, fans_fetcher=None, fleet_fetcher=None):
+    """返回本次新封账的场次 ID；名单抓取接收 (房间 ID, 主播 UID)。"""
+    observed = _clock(now)
     path = _db_path()
-    with _access(path) as db:
-        due = db.execute(
-            '''SELECT id, uid, revision FROM live_sessions
-               WHERE status = 'pending_end' AND finalize_at < ? ORDER BY finalize_at, id''', (now,),
-        ).fetchall()
-    count_by_uid = {}
-    if fans_fetcher is not None:
-        # 抓取期间允许续场；写回时用 revision 验证是同一轮待封账。
-        for row in due:
-            uid = row['uid']
-            if uid not in count_by_uid:
-                count, error = fans_fetcher(uid)
-                count_by_uid[uid] = _integer(count, None) if error is None else None
-    finalized = []
-    if due:
+    # 热重载时旧维护线程可能尚在抓取；同一轮只允许一个线程领取封账。
+    if not _finalize_lock.acquire(blocking=False):
+        return []
+    try:
         with _access(path) as db:
+            due = db.execute(
+                '''SELECT id, uid, room_id, revision, finalize_at FROM live_sessions
+                   WHERE status = 'pending_end' AND finalize_at < ? ORDER BY finalize_at, id''',
+                (observed,),
+            ).fetchall()
+        fleet_by_session = {}
+        if fleet_fetcher is not None:
             for row in due:
-                sid = row['id']
-                changed = db.execute(
-                    '''UPDATE live_sessions SET status = 'ended', fans_end = ?, pending_end_at = NULL,
-                       finalize_at = NULL WHERE id = ? AND status = 'pending_end' AND revision = ?''',
-                    (count_by_uid.get(row['uid']), sid, row['revision']),
-                ).rowcount
-                if changed:
-                    finalized.append(sid)
-    return finalized
+                # 错过封账窗口或已有下一场时，当下榜单不能回填为旧场的结算名单。
+                if _clock(now) - row['finalize_at'] > _FLEET_END_MAX_DELAY:
+                    continue
+                with _access(path) as db:
+                    claimed = _claim_fleet_end(db, row)
+                if claimed:
+                    fleet_by_session[row['id']] = fleet_fetcher(row['room_id'], row['uid'])
+        count_by_uid = {}
+        if fans_fetcher is not None:
+            for row in due:
+                uid = row['uid']
+                if uid not in count_by_uid:
+                    count, error = fans_fetcher(uid)
+                    count_by_uid[uid] = _integer(count, None) if error is None else None
+        finalized = []
+        if due:
+            with _access(path) as db:
+                for row in due:
+                    sid = row['id']
+                    # 请求期间允许续场；写回时验证是同一轮待封账。
+                    changed = db.execute(
+                        '''UPDATE live_sessions SET status = 'ended', fans_end = ?, pending_end_at = NULL,
+                           finalize_at = NULL WHERE id = ? AND status = 'pending_end' AND revision = ?''',
+                        (count_by_uid.get(row['uid']), sid, row['revision']),
+                    ).rowcount
+                    if changed:
+                        snapshot = fleet_by_session.get(sid)
+                        if snapshot is None or _latest_room(db, row['room_id'])['id'] != sid:
+                            snapshot = (None, None)
+                        _finish_fleet(db, sid, snapshot)
+                        finalized.append(sid)
+        return finalized
+    finally:
+        _finalize_lock.release()
 
 
 def cleanup_danmu(retention_days, *, now=None):
@@ -552,14 +763,52 @@ def _credit(db, sid, ts, user, metrics):
         _add(db, 'session_minutes', {'session_id': sid, 'minute': int(ts // 60) * 60}, trend)
 
 
-def _danmu(db, sid, ts, msg):
+def _danmu_v2_user(payload):
+    # B 站网页端 Dm.user (20) → User.uid (1) / User.name (2)。
+    # https://s1.hdslb.com/bfs/static/blive/blfe-live-room/static/js/app.1c20d0d7c91b3897539a.js
+    try:
+        uid, name = None, ''
+        for key, sender in _wire_fields(_wire_payload(payload)):
+            if key == (20, 2):
+                for field, value in _wire_fields(sender):
+                    if field == (1, 0):
+                        uid = value if value < 1 << 63 else None
+                    elif field == (2, 2):
+                        name = value.decode('utf-8')
+        return uid, name
+    except ValueError:
+        return None, ''
+
+
+def _danmu_user(candidates):
+    # 网页端优先使用新版发送者，旧版优先用结构化 user，最后才使用 info[2]。
+    uid = ''
+    for _, raw_uid, raw_name in candidates:
+        candidate_uid = _uid(raw_uid)
+        if not candidate_uid:
+            continue
+        uid = uid or candidate_uid
+        if candidate_uid == uid and isinstance(raw_name, str) and raw_name.strip():
+            # 仅向同 UID 的后备记录补空昵称；不替换服务端已遮蔽的昵称。
+            return uid, _name(raw_name)
+    return uid, ''
+
+
+def _danmu(db, sid, ts, msg, audit):
     info = _seq(msg.get('info'))
     if len(info) < 3:
         return ('', ''), {}
     head, author = _seq(info[0]), _seq(info[2])
     detail = _map(_at(head, 15))
-    public_user = _map(detail.get('user'))
-    uid, name = _identity({'uinfo': public_user}, _at(author, 0), _at(author, 1))
+    public = _map(detail.get('user'))
+    base = _map(public.get('base'))
+    mystery = bool(base.get('is_mystery'))
+    candidates = []
+    if not mystery:
+        if payload := msg.get('dm_v2'):
+            candidates.append(('dm_v2', *_danmu_v2_user(payload)))
+        candidates.extend((('user', public.get('uid'), base.get('name')), ('info', _at(author, 0), _at(author, 1))))
+    uid, name = _danmu_user(candidates)
     extra = detail.get('extra')
     if isinstance(extra, str):
         try:
@@ -573,10 +822,17 @@ def _danmu(db, sid, ts, msg):
     if text.strip() and not emoticon:
         db.execute('INSERT INTO session_danmu (session_id, uid, text, happened_at) VALUES (?, ?, ?, ?)',
                    (sid, uid, text, ts))
+    if audit is not None:
+        audit.update(text=text, kind='emoticon' if emoticon else 'text', mystery=mystery,
+                     sent_at_ms=_integer(_at(head, 4), None), message_id=_text(extra.get('id_str')),
+                     source_room_id=_uid(_at(author, 11)), is_mirror=bool(extra.get('is_mirror')))
+        if uid:
+            audit['sender_sources'] = {source: {'uid': _uid(raw_uid), 'uname': _name(raw_name)}
+                                       for source, raw_uid, raw_name in candidates if _uid(raw_uid)}
     return (uid, name), {'danmu': 1, 'emoticon_danmu' if emoticon else 'text_danmu': 1}
 
 
-def _gift(db, sid, data):
+def _gift(db, sid, data, audit=None):
     num = _integer(data.get('num'))
     if not num:
         return {}
@@ -595,6 +851,9 @@ def _gift(db, sid, data):
          {'session_id': sid, 'gift_id': gift_id, 'gift_name': gift_name, 'coin_type': coin_type,
           'box_id': box_id, 'box_name': box_name},
          {'count': num, 'gold': gold, 'box_cost': cost, 'box_payout': payout, 'box_profit': payout - cost})
+    if audit is not None:
+        audit.append({'gift_id': gift_id, 'gift_name': gift_name, 'coin_type': coin_type, 'count': num,
+                      'gold': gold, 'box_id': box_id, 'box_name': box_name, 'box_cost': cost, 'box_payout': payout})
     return {'gift_count': num, 'gift_gold': gold, 'gold': gold, 'free_count': num if coin_type != 'gold' else 0,
             'box_count': num if blind else 0, 'box_cost': cost, 'box_payout': payout, 'box_profit': payout - cost}
 
@@ -642,8 +901,8 @@ def _like(db, sid, *, clicks=None, counter=None):
                           WHERE id = ? AND like_high < ?''', (counter, counter, sid, counter))
 
 
-def _apply_event(db, path, rooms, event):
-    _, streamer, room, msg, name, title, area, ts, warm = event
+def _apply_event(db, path, rooms, event, logs):
+    _, streamer, room, msg, name, title, area, ts, warm, log_bots = event
     cmd = msg['cmd'].partition(':')[0]
     if room not in rooms:
         row = _latest_room(db, room)
@@ -661,16 +920,29 @@ def _apply_event(db, path, rooms, event):
     data = _map(msg.get('data'))
     user = _identity(data)
     metrics = {}
+    audit = {} if log_bots else None
     if cmd == 'DANMU_MSG':
-        user, metrics = _danmu(db, sid, ts, msg)
+        user, metrics = _danmu(db, sid, ts, msg, audit)
     elif cmd == 'SEND_GIFT':
-        metrics = _gift(db, sid, data)
+        metrics = _gift(db, sid, data, audit.setdefault('gifts', []) if audit is not None else None)
+    elif cmd == 'SEND_GIFT_V2':
+        user, gifts = _decode_gifts_v2(data.get('pb') or _map(data.get('data')).get('pb'))
+        gift_log = audit.setdefault('gifts', []) if audit is not None else None
+        for gift in gifts:
+            gift_metrics = _gift(db, sid, gift, gift_log)
+            if gift_metrics:
+                _credit(db, sid, ts, user, gift_metrics)
     elif cmd == 'SUPER_CHAT_MESSAGE':
         user = _identity(data, name=_map(data.get('user_info')).get('uname'))
         gold = _sc_gold(data.get('price'))
         metrics = {'sc_count': 1, 'sc_gold': gold, 'gold': gold}
+        if audit is not None:
+            audit.update(gold=gold, text=_text(data.get('message')))
     elif cmd == 'GUARD_BUY':
         metrics = _guard(db, sid, user, ts, data)
+        if audit is not None and metrics:
+            audit.update(gold=metrics['guard_gold'], months=metrics['guard_months'],
+                         guard_level=_integer(data.get('guard_level')))
     elif cmd in ('INTERACT_WORD', 'INTERACT_WORD_V2'):
         if cmd == 'INTERACT_WORD_V2':
             data = decode_interact_v2(data.get('pb'))
@@ -702,6 +974,10 @@ def _apply_event(db, path, rooms, event):
     _cache_name(path, *user)
     if metrics:
         _credit(db, sid, ts, user, metrics)
+    if audit:
+        if 'gifts' in audit:
+            audit['counted'] = bool(audit['gifts'])
+        _log_event(logs, log_bots, room, sid, ts, cmd, user, audit)
 
 
 def _scope_session(db, uid, room_id=''):
@@ -747,7 +1023,7 @@ def list_sessions(uid, limit=10):
         return [dict(row) for row in db.execute(
             '''SELECT s.id, s.room_id, s.uname, s.title, s.area, s.status, s.start_at, s.end_at,
                       CAST(MAX(0, COALESCE(s.end_at, ?) - s.start_at) AS INTEGER) AS duration,
-                      s.danmu, s.gold, s.online_peak,
+                      s.danmu, s.gold, s.gift_count, s.online_peak,
                       (SELECT COUNT(*) FROM session_users u WHERE u.session_id = s.id) AS interactors
                FROM live_sessions s WHERE s.uid = ? ORDER BY s.start_at DESC, s.id DESC LIMIT ?''',
             (now, uid, limit),
@@ -880,6 +1156,21 @@ def _danmu_rows(db, session_id):
     )]
 
 
+def _fleet_detail(db, session_id):
+    fleet = db.execute('''SELECT start_count, end_count, added_count, removed_count, added_names
+                          FROM session_fleet WHERE session_id = ?''', (session_id,)).fetchone()
+    count = source = None
+    if fleet:
+        if fleet['end_count'] is not None:
+            count, source = fleet['end_count'], 'end'
+        elif fleet['start_count'] is not None:
+            count, source = fleet['start_count'], 'start'
+    return {'fleet_count': count, 'fleet_count_source': source,
+            'fleet_added_count': fleet['added_count'] if fleet else None,
+            'fleet_removed_count': fleet['removed_count'] if fleet else None,
+            'fleet_added_names': json.loads(fleet['added_names']) if fleet and fleet['added_names'] else []}
+
+
 def finalized_danmu_rows(session_id):
     """读已封账场次的语料，长查询经 WAL 快照读取，独立于采集写锁。"""
     with _database(_db_path()) as db:
@@ -893,6 +1184,7 @@ def session_detail(session_id, *, uid=None, now=None, include_danmu=True):
         if row is None or (uid is not None and row['uid'] != _uid(uid)):
             return None
         result = _session_dict(db, row, _clock(now))
+        result.update(_fleet_detail(db, session_id))
         for key, fields, order in (
             ('minutes', 'minute, danmu, gold, online_peak, entry', 'minute'),
             ('gifts', '*', 'count DESC, gift_id, gift_name'),

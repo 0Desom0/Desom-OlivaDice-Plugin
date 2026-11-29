@@ -305,7 +305,20 @@ def _revenue(data):
     })
 
 
-def _room_stats(uid, room_id, name, hide_revenue):
+def _gift_counts(data):
+    return TEXT['stats_gift_counts'].format(total=data['gift_count'], free=data['free_count'],
+                                           paid=max(0, data['gift_count'] - data['free_count']))
+
+
+def _gift_rank_field(dimension, gift_display):
+    if dimension == 'gift' and gift_display == 'counts':
+        return 'gift_count'
+    if dimension in PAID_RANKS and gift_display != 'full':
+        return None
+    return RANK_FIELDS[dimension]
+
+
+def _room_stats(uid, room_id, name, gift_display):
     summary = live_stats.room_summary(uid, room_id)
     session, total = summary['session'], summary['total']
     identity = _identity(uid, room_id, name or (session['uname'] if session else ''))
@@ -318,19 +331,23 @@ def _room_stats(uid, room_id, name, hide_revenue):
         if session[key]:
             lines.append(TEXT[f'stats_{key}'].format(**{key: _safe_text(session[key])}))
     lines.extend(TEXT[key].format(**session) for key in ('stats_danmu', 'stats_interactions', 'stats_peaks'))
-    if not hide_revenue:
+    if gift_display == 'counts':
+        lines.append(_gift_counts(session))
+    elif gift_display == 'full':
         lines.append(_revenue(session))
     average = f"{total['avg_danmu']:.2f}".rstrip('0').rstrip('.')
     lines.extend((
         TEXT['stats_total_duration'].format(sessions=total['sessions'], duration=_duration(total['duration'])),
         TEXT['stats_room_total'].format(danmu=total['danmu'], avg_danmu=average),
     ))
-    if not hide_revenue:
+    if gift_display == 'counts':
+        lines.append(_gift_counts(total))
+    elif gift_display == 'full':
         lines.append(_revenue(total))
     return True, '\n'.join(lines)
 
 
-def _user_stats(uid, viewer, identity, hide_revenue):
+def _user_stats(uid, viewer, identity, gift_display):
     viewer_uid = function.extract_uid(viewer)
     summary = live_stats.user_summary(uid, user_uid=viewer_uid, user_name='' if viewer_uid else viewer)
     if summary is None:
@@ -345,30 +362,35 @@ def _user_stats(uid, viewer, identity, hide_revenue):
         lines.append(TEXT['stats_user_activity'].format(
             scope=scope, danmu=data.get('danmu', 0), entry=data.get('entry', 0), like=data.get('like', 0),
         ))
-        if data and not hide_revenue:
+        if data and gift_display == 'counts':
+            lines.append(_gift_counts(data))
+        elif data and gift_display == 'full':
             lines.extend((_revenue(data), TEXT['stats_box_profit'].format(profit=_gold(data['box_profit']))))
         ranks = summary['ranks'][key]
         positions = []
-        for dimension, field in RANK_FIELDS.items():
-            if hide_revenue and dimension in PAID_RANKS:
-                continue
-            if rank := ranks.get(field):
-                positions.append(TEXT['stats_user_rank'].format(label=TEXT[f'stats_rank_{dimension}'], position=rank))
+        for dimension in RANK_FIELDS:
+            field = _gift_rank_field(dimension, gift_display)
+            if field and (rank := ranks.get(field)):
+                label = 'gift_count' if field == 'gift_count' else dimension
+                positions.append(TEXT['stats_user_rank'].format(label=TEXT[f'stats_rank_{label}'], position=rank))
         if positions:
             lines.append(TEXT['stats_user_ranks'].format(ranks=' · '.join(positions)))
     return True, '\n'.join(lines)
 
 
-def _rank_stats(uid, dimension, scope, identity):
-    rows = live_stats.room_ranking(uid, dimension, scope=scope, limit=10)
+def _rank_stats(uid, dimension, scope, identity, gift_display):
+    field = _gift_rank_field(dimension, gift_display)
+    rows = live_stats.room_ranking(uid, field, scope=scope, limit=10)
+    label = 'gift_count' if field == 'gift_count' else dimension
     lines = [TEXT['stats_rank_head'].format(
-        identity=identity, scope=TEXT[f'stats_rank_{scope}'], label=TEXT[f'stats_rank_{dimension}'],
+        identity=identity, scope=TEXT[f'stats_rank_{scope}'], label=TEXT[f'stats_rank_{label}'],
     )]
     if not rows:
         return False, '\n'.join([*lines, TEXT['stats_empty_rank']])
     lines.extend(TEXT['stats_rank_item'].format(
         index=index, identity=_identity(row['uid'], '', row['uname']),
-        value=_gold(row['value']) if dimension in PAID_RANKS else row['value'],
+        value=(f"{row['value']} 件" if field == 'gift_count' else
+               _gold(row['value']) if dimension in PAID_RANKS else row['value']),
     ) for index, row in enumerate(rows, 1))
     return True, '\n'.join(lines)
 
@@ -398,7 +420,7 @@ def _image_stats(kind, uid, room, settings, Proc, bot_hash, target):
 def _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Proc):
     sid = function.sid_for(target)
     local = {uid: room for uid, room in store.rooms(bot_hash)['rooms'].items() if sid in room['targets']}
-    hide_revenue = settings['hide_revenue']
+    gift_display = settings['gift_display']
     if not local:
         return False, TEXT['list_empty'].format(prefix=prefix)
     selector = args[-1]
@@ -432,12 +454,12 @@ def _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Pro
         return _image_stats(action, uid, local[uid], settings, Proc, bot_hash, target)
     name = _streamer_name(bot_hash, uid)
     if action == 'room':
-        return _room_stats(uid, room_id, name, hide_revenue)
+        return _room_stats(uid, room_id, name, gift_display)
     identity = _identity(uid, room_id, name)
     if action == 'me':
-        return _user_stats(uid, viewer, identity, hide_revenue)
+        return _user_stats(uid, viewer, identity, gift_display)
     dimension, scope, _ = args
-    return _rank_stats(uid, dimension, scope, identity)
+    return _rank_stats(uid, dimension, scope, identity, gift_display)
 
 
 def _stats_command(action, args, bot_hash, target, user_id, settings, prefix, Proc):
@@ -451,8 +473,7 @@ def _stats_command(action, args, bot_hash, target, user_id, settings, prefix, Pr
             return TEXT['stats_bind_uid'].format(prefix=prefix)
         live_stats.bind_user(target['platform'], user_id, uid)
         return TEXT['stats_bound'].format(uid=uid, prefix=prefix)
-    hide_revenue = settings['hide_revenue']
-    if action == 'rank' and hide_revenue and args[0] in PAID_RANKS:
+    if action == 'rank' and _gift_rank_field(args[0], settings['gift_display']) is None:
         return TEXT['stats_private_revenue']
     key = bot_hash, function.sid_for(target)
     with _stats_lock:

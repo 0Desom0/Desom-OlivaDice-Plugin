@@ -468,7 +468,7 @@ def _send_notice(proc, job, sid, target, group, settings, notice, cards, *, stil
 
 def _session_image_key(kind, stats):
     if kind == 'report':
-        return kind, stats['hide_revenue']
+        return kind, stats['gift_display']
     return kind, stats['wordcloud_limit'], tuple(stats['wordcloud_stopwords']), tuple(stats['wordcloud_words'])
 
 
@@ -487,6 +487,8 @@ class _Engine:
         self.watch_routes = {}
         self.stats_ingest_lock = Lock()
         self.stats_fan_jobs = {}
+        self.stats_fleet_sessions = {}
+        self.stats_fleet_jobs = {}
         self.stats_cleanup_day = None
         self.finalized_sessions = deque()
         self.finalizing = False
@@ -578,6 +580,20 @@ class _Engine:
         # 快照请求与封账均在后台进行，维护期间仍可接收事件和派发轮询。
         while not self.closed.is_set():
             with self.write_lock:
+                if not self.stats_fleet_jobs or self.closed.is_set():
+                    break
+                room_id = next(iter(self.stats_fleet_jobs))
+                session_id = self.stats_fleet_jobs[room_id]
+                claim = live_stats.claim_fleet_start(session_id)
+                self.stats_fleet_jobs.pop(room_id)
+            if claim is not None:
+                _, revision, room_id, uid = claim
+                snapshot = bili_api.guard_roster(room_id, uid)
+                with self.write_lock:
+                    if not self.closed.is_set():
+                        live_stats.set_fleet_start(session_id, revision, snapshot)
+        while not self.closed.is_set():
+            with self.write_lock:
                 if not self.stats_fan_jobs or self.closed.is_set():
                     break
                 session_id = next(iter(self.stats_fan_jobs))
@@ -589,7 +605,7 @@ class _Engine:
                         live_stats.set_fans_start(session_id, count)
         if self.closed.is_set():
             return
-        finalized = live_stats.finalize_due(fans_fetcher=bili_api.fans_count)
+        finalized = live_stats.finalize_due(fans_fetcher=bili_api.fans_count, fleet_fetcher=bili_api.guard_roster)
         if finalized:
             with self.condition:
                 if not self.closed.is_set():
@@ -597,13 +613,16 @@ class _Engine:
                     self.condition.notify()
         today = date.today()
         if self.stats_cleanup_day != today and not self.closed.is_set():
-            retention = max((settings['live_stats']['danmu_retention_days'] for bot in self.accounts
-                             if _stats_enabled(settings := store.bot_config(bot))), default=0)
-            if retention:
-                with self.stats_ingest_lock:
-                    if not self.closed.is_set():
-                        live_stats.cleanup_danmu(retention)
-                        self.stats_cleanup_day = today
+            retentions = {bot: store.bot_config(bot)['live_stats']['danmu_retention_days'] for bot in self.accounts}
+            with self.stats_ingest_lock:
+                if not self.closed.is_set():
+                    if retentions:
+                        enabled_retention = max((days for bot, days in retentions.items()
+                                                 if _stats_enabled(store.bot_config(bot))), default=0)
+                        if enabled_retention:
+                            live_stats.cleanup_danmu(enabled_retention)
+                        live_stats.cleanup_session_logs(retentions)
+                    self.stats_cleanup_day = today
 
     def _run_finalized(self, session_id):
         try:
@@ -764,29 +783,29 @@ class _Engine:
             self._trigger(bot, uid, 'live')
 
     def _watch_message(self, room_id, msg):
-        # 全 Bot 共用一个房间流；同一礼物、弹幕和观众事件只入队一次，优先选择已确认开播的路由。
+        # 房间统计只入队一次；同一条互动分别归档到订阅此房间的分号。
         chosen = None
+        log_bots = []
         for bot, uid in self.watch_routes.get(room_id, ((), ()))[1]:
-            if not _stats_enabled(store.bot_config(bot)):
+            settings = store.bot_config(bot)
+            if not _stats_enabled(settings):
                 continue
             room = store.rooms(bot)['rooms'].get(uid)
             if room is None or str(room['room_id']) != room_id or not room['live']['enabled']:
                 continue
-            runtime = room['runtime']
-            active = runtime.get('live_status') == 1
-            if chosen is None or active:
-                chosen = (bot, uid, runtime, active)
-                if active:
-                    break
+            if _live_log_enabled(settings, room):
+                log_bots.append((bot, uid))
+            if chosen is None and room['runtime'].get('live_status') == 1:
+                chosen = (bot, uid, room['runtime'])
         if chosen is None:
             return
-        bot, uid, runtime, active = chosen
+        bot, uid, runtime = chosen
         with self.stats_ingest_lock:
             if not self.closed.is_set():
                 live_stats.record_event(
                     uid, room_id, msg, uname=function.names.get((bot, uid), ''),
                     title=runtime.get('last_title', ''), area=runtime.get('last_area_v2_name', ''),
-                    active=active,
+                    active=True, log_bots=tuple(bot_hash for bot_hash, streamer in log_bots if streamer == uid),
                 )
 
     def _sync_follow(self, now):
@@ -994,6 +1013,8 @@ class _Engine:
         try:
             if action == 'end':
                 live_stats.on_live_end(room_id, end_at=result.checked_at, grace_seconds=grace)
+                self.stats_fleet_jobs.pop(room_id, None)
+                self.stats_fleet_sessions.pop(room_id, None)
             elif live_status == 1:
                 meta = {'uname': nickname or function.names.get((job.bot, job.uid), ''),
                         'title': str(result.payload.get('title') or ''),
@@ -1001,10 +1022,19 @@ class _Engine:
                         'observed_at': result.checked_at, 'grace_seconds': grace}
                 if action == 'start':
                     session_id, resumed = live_stats.on_live_start(job.uid, room_id, start_at=live_time, **meta)
+                    if _live_log_enabled(settings, room):
+                        live_stats.ensure_session_log(job.bot, room_id, session_id)
                     if session_id and not resumed:
                         self.stats_fan_jobs[session_id] = job.uid
-                    return resumed
-                live_stats.ensure_active_session(job.uid, room_id, start_at=live_time, **meta)
+                else:
+                    resumed = False
+                    session_id = live_stats.ensure_active_session(job.uid, room_id, start_at=live_time, **meta)
+                    if _live_log_enabled(settings, room):
+                        live_stats.ensure_session_log(job.bot, room_id, session_id)
+                if session_id and self.stats_fleet_sessions.get(room_id) != session_id:
+                    self.stats_fleet_sessions[room_id] = session_id
+                    self.stats_fleet_jobs[room_id] = session_id
+                return resumed
         except (OSError, sqlite3.Error) as error:
             store.log(self.proc, f'直播统计状态写入失败：{type(error).__name__}', 3)
         return False
@@ -1198,6 +1228,15 @@ def _record_feed(state, result):
 
 def _stats_enabled(settings):
     return settings['enable'] and settings['live_stats']['enabled']
+
+
+def _live_log_enabled(settings, room):
+    # 日志是分号本地文件，不随群推送；多个群要求留档也只写一份。
+    default = settings['live_stats']['save_live_logs']
+    return any(
+        (default if (override := target.get('save_log')) is None else override) and _group_allowed(settings, target)
+        for target in room['targets'].values()
+    )
 
 
 _lifecycle = Lock()

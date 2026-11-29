@@ -14,6 +14,7 @@ LIVE_IMAGES = {
     'report': ('live_report', 'auto_report', '直播报告'),
     'cloud': ('wordcloud', 'auto_wordcloud', '弹幕词云'),
 }
+GIFT_DISPLAY_MODES = ('full', 'counts', 'hidden')
 COMMAND_NAME = 'bpush'
 allowed_prefix_list = ('.', '。', '/', '／')
 HTTP_TIMEOUT = 10
@@ -58,7 +59,8 @@ BOT_DEFAULT = {
         'reconnect_grace_seconds': 120,
         'query_cooldown_seconds': 10,
         'danmu_retention_days': 30,
-        'hide_revenue': False,
+        'gift_display': 'full',
+        'save_live_logs': True,
         'auto_report': True,
         'auto_wordcloud': True,
         'min_report_minutes': 3,

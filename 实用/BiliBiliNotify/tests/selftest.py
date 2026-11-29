@@ -1275,6 +1275,117 @@ class PhaseTwoSuite(Suite):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM session_danmu').fetchone(), (0,))
         self.assertEqual(live_stats.room_summary('2')['total']['danmu'], 2)
 
+    def test_stats_danmu_sender_precedence(self):
+        sid, _ = live_stats.on_live_start('2', '1024', start_at=1000)
+
+        def emit(text, uid=8, name='结构化观众', *, mystery=False, pb=None):
+            detail = {'user': {'uid': uid, 'base': {'name': name, 'is_mystery': mystery}}} if uid else {}
+            msg = {'cmd': 'DANMU_MSG', 'info': [[0] * 15 + [detail], text, [7, '旧版观众']]}
+            if pb is not None:
+                msg['dm_v2'] = pb
+            live_stats.record_event('2', '1024', msg, now=1061)
+
+        def v2(name=''):
+            raw = name.encode()
+            user = b'\x08\x09\x12' + bytes([len(raw)]) + raw
+            return base64.b64encode(b'\xa2\x01' + bytes([len(user)]) + user).decode()
+
+        emit('legacy shape', None)
+        emit('structured wins')
+        emit('invalid v2', pb='!')
+        emit('v2 wins', pb=v2('新版观众'))
+        emit('mystery', mystery=True, pb=v2('新版观众'))
+        detail = live_stats.session_detail(sid)
+        self.assertEqual((detail['danmu'], detail['text_danmu']), (5, 5))
+        self.assertEqual([row['uid'] for row in detail['danmu_rows']], ['7', '8', '8', '9', ''])
+        self.assertEqual([(row['uid'], row['uname'], row['value']) for row in detail['rankings']['danmu']], [
+            ('8', '结构化观众', 2), ('7', '旧版观众', 1), ('9', '新版观众', 1),
+        ])
+
+    def test_stats_danmu_does_not_borrow_mismatched_nickname(self):
+        sid, _ = live_stats.on_live_start('2', '1024', start_at=1000)
+        for public_uid, new_uid, suffix in ((8, 9, b''), (10, 10, b''), (11, 11, b'\x12\x03x**')):
+            public = {'uid': public_uid, 'base': {'name': '结构化观众'}}
+            user = b'\x08' + bytes([new_uid]) + suffix
+            live_stats.record_event('2', '1024', {
+                'cmd': 'DANMU_MSG', 'info': [[0] * 15 + [{'user': public}], '消息', [7, '旧版观众']],
+                'dm_v2': base64.b64encode(b'\xa2\x01' + bytes([len(user)]) + user).decode(),
+            }, now=1061)
+        ranks = live_stats.session_detail(sid)['rankings']['danmu']
+        self.assertEqual({row['uid']: row['uname'] for row in ranks}, {'9': '', '10': '结构化观众', '11': ''})
+
+    def test_stats_gift_v2_broadcast(self):
+        def varint(value):
+            encoded = bytearray()
+            while value >= 128:
+                encoded.append((value & 127) | 128)
+                value >>= 7
+            encoded.append(value)
+            return bytes(encoded)
+
+        def field(number, value):
+            if isinstance(value, int):
+                return varint(number << 3) + varint(value)
+            if isinstance(value, str):
+                value = value.encode()
+            return varint((number << 3) | 2) + varint(len(value)) + value
+
+        def item(gift_id, name, count, price, total, coin_type):
+            return b''.join(field(number, value) for number, value in (
+                (1, gift_id), (2, name), (3, count), (5, price), (7, total), (8, coin_type),
+            ))
+
+        def frame(cmd, data):
+            body = json.dumps({'cmd': cmd, 'data': data}).encode()
+            return struct.pack('>IHHII', 16 + len(body), 16, 0, 5, 1) + body
+
+        def broadcast(data, *, nested=False):
+            payload = {'pb': base64.b64encode(data).decode()}
+            return frame('SEND_GIFT_V2', {'data': payload} if nested else payload)
+
+        sid, _ = live_stats.on_live_start('2', '1024', start_at=1000)
+        watcher = livesocket.LiveWatcher('1024', lambda _: None, on_message=lambda msg: live_stats.record_event(
+            '2', '1024', msg, now=1061, log_bots=(BOT,),
+        ))
+        paid = item(100, '付费花束', 2, 500, 800, 'gold')
+        free = item(101, '免费辣条', 3, 100, 300, 'silver')
+        anonymous = field(1, 8) + field(2, field(1, '匿名昵称') + field(4, 1))
+        box = field(2, 200) + field(3, '心动盲盒') + field(6, 1500)
+        box_first = item(201, '箱内礼物甲', 2, 1500, 3000, 'gold') + field(36, 1600)
+        box_second = item(202, '箱内礼物乙', 1, 200, 1500, 'gold')
+        sender = field(1, 7) + field(2, '观众')
+        packets = (
+            broadcast(sender + field(10, paid) + field(10, free) + field(11, 1)),
+            broadcast(field(9, box) + field(10, box_first) + field(10, box_second)
+                      + field(11, 1) + field(15, anonymous), nested=True),
+            broadcast(sender + field(10, paid) + field(11, 0)),
+            broadcast(sender + field(10, paid) + field(11, 1) + b'\x52\x01\x80'),
+            frame('SEND_GIFT_V2', {'pb': '!'}),
+            frame('COMBO_SEND', {'uid': 7, 'gift_id': 100, 'total_num': 2, 'combo_total_coin': 800}),
+            frame('SEND_GIFT', {'uid': 7, 'uname': '观众', 'giftId': 102, 'giftName': '旧版礼物', 'num': 1,
+                                'coin_type': 'gold', 'total_coin': 50}),
+        )
+        watcher._dispatch_messages(livesocket.parse_packet(b''.join(packets)))
+
+        detail = live_stats.session_detail(sid)
+        self.assertEqual((detail['gift_count'], detail['free_count'], detail['gift_gold']), (9, 3, 5350))
+        self.assertEqual((detail['box_count'], detail['box_cost'], detail['box_payout'], detail['box_profit']),
+                         (3, 4500, 3400, -1100))
+        self.assertEqual({row['gift_name']: (row['count'], row['box_id']) for row in detail['gifts']}, {
+            '付费花束': (2, ''), '免费辣条': (3, ''), '旧版礼物': (1, ''),
+            '箱内礼物甲': (2, '200'), '箱内礼物乙': (1, '200'),
+        })
+        self.assertEqual(detail['rankings']['gift'], [{'uid': '7', 'uname': '观众', 'value': 850}])
+        self.assertIsNone(live_stats.user_summary('2', '8'))
+        path = store.ROOT / 'accounts' / BOT / 'live_logs' / '1024' / f'{sid}.jsonl'
+        rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+        counted = [row for row in rows if row['counted']]
+        self.assertEqual([(row['command'], [gift['count'] for gift in row['gifts']]) for row in counted], [
+            ('SEND_GIFT_V2', [2, 3]), ('SEND_GIFT_V2', [2, 1]), ('SEND_GIFT', [1]),
+        ])
+        self.assertEqual((counted[1]['uid'], counted[1]['uname']), ('', ''))
+        self.assertTrue(all('pb' not in row for row in rows))
+
     def test_stats_resume_and_scoped_likes(self):
         first, _ = live_stats.on_live_start('2', '1024', start_at=1000)
         live_stats.on_live_end('1024', end_at=1100, grace_seconds=120)
@@ -1339,6 +1450,11 @@ class PhaseTwoSuite(Suite):
             'data': {'uid': 7, 'uname': '小粉丝', 'giftId': 1, 'giftName': '礼物',
                      'coin_type': 'gold', 'num': 1, 'total_coin': 1234},
         })
+        live_stats.record_event('2', '1024', {
+            'cmd': 'SEND_GIFT',
+            'data': {'uid': 8, 'uname': '免费礼物观众', 'giftId': 2, 'giftName': '免费礼物',
+                     'coin_type': 'silver', 'num': 5, 'total_coin': 500},
+        })
         live_stats.record_event('2', '1024', {'cmd': 'DANMU_MSG', 'info': [[0], '好', [7, '小粉丝']]})
         clock = Mock(return_value=time.monotonic())
         with patch.object(message, 'time', SimpleNamespace(monotonic=clock, time=time.time)):
@@ -1362,12 +1478,28 @@ class PhaseTwoSuite(Suite):
             self.assertIn('小粉丝', self.command('.bpush 个人统计 小粉丝 2')[0])
 
             with store.edit_bot(BOT) as settings:
-                settings['live_stats']['hide_revenue'] = True
+                settings['live_stats']['gift_display'] = 'counts'
+            for command, count in (('room 2', 6), ('me 7 2', 1)):
+                clock.return_value += 10
+                reply, = self.command(f'.bpush {command}')
+                self.assertIn(f'礼物 {count} 件', reply)
+                self.assertNotIn('¥', reply)
+            clock.return_value += 10
+            rank, = self.command('.bpush rank 礼物 本场 2')
+            self.assertIn('礼物件数排行', rank)
+            self.assertRegex(rank, r'1\. 免费礼物观众[^\n]* · 5 件')
+            self.assertNotIn('¥', rank)
+            for dimension in ('SC', '盲盒'):
+                self.assertIn('隐私', self.command(f'.bpush rank {dimension} 本场 2')[0])
+
+            with store.edit_bot(BOT) as settings:
+                settings['live_stats']['gift_display'] = 'hidden'
             for command in ('room 2', 'me 7 2'):
                 clock.return_value += 10
                 reply, = self.command(f'.bpush {command}')
                 self.assertNotIn('1.234', reply)
                 self.assertNotIn('¥', reply)
+                self.assertNotIn('礼物', reply)
             clock.return_value += 10
             self.assertIn('隐私', self.command('.bpush rank 礼物 本场 2')[0])
 
@@ -1376,6 +1508,51 @@ class PhaseTwoSuite(Suite):
             for command in ('room 2', 'me 7 2', 'rank 弹幕', '绑定 7', 'help 统计'):
                 self.assertIsNone(message.parse_action(command)[0])
                 self.assertFalse(self.command(f'.bpush {command}'))
+
+    def test_guard_roster_completeness(self):
+        def row(uid, name):
+            return {'uinfo': {'uid': uid, 'base': {'name': name}, 'guard': {'level': 3}}}
+
+        head = [row(1, '观众甲')]
+        first = {'info': {'num': 3, 'page': 2, 'now': 1}, 'top3': head, 'list': [row(2, '观众乙')]}
+        second = {'info': {'num': 3, 'page': 2, 'now': 2}, 'top3': head, 'list': [row(3, '观众丙')]}
+        cases = [((second, None), (3, {'1': ('观众甲', 3), '2': ('观众乙', 3), '3': ('观众丙', 3)})),
+                 ((None, (-1, 'offline')), (3, None)),
+                 (({**second, 'list': first['list']}, None), (3, None))]
+        for tail, expected in cases:
+            with self.subTest(expected=expected), patch.object(bili_api, 'request_json', side_effect=[
+                (first, None), tail,
+            ]):
+                self.assertEqual(bili_api.guard_roster('1024', '2'), expected)
+        with patch.object(bili_api, 'request_json', return_value=(None, (-1, 'offline'))):
+            self.assertEqual(bili_api.guard_roster('1024', '2'), (None, None))
+
+    def test_fleet_snapshots_keep_unknown_deltas_distinct_from_zero(self):
+        # 模拟升级前已存在的统计库及旧场次。
+        with closing(sqlite3.connect(store.ROOT / 'stats.db')) as db, db:
+            db.executescript(live_stats._SCHEMA)
+            db.execute('''INSERT INTO live_sessions (id, uid, room_id, status, start_at, transition_at, end_at,
+                                                    danmu, uname, title, area)
+                          VALUES (1, '2', '1024', 'ended', 100, 200, 200, 17, '', '', '')''')
+        legacy = live_stats.session_detail(1)
+        self.assertEqual((legacy['danmu'], legacy['fleet_count'], legacy['fleet_added_count']), (17, None, None))
+
+        sid, _ = live_stats.on_live_start('2', '1024', start_at=1000)
+        claimed = live_stats.claim_fleet_start(sid)
+        self.assertEqual(claimed[2:], ('1024', '2'))
+        live_stats.set_fleet_start(*claimed[:2], (1, {'5': ('早到的舰长', 3)}))
+        live_stats.on_live_end('1024', end_at=1100, grace_seconds=0)
+        live_stats.finalize_due(now=1101, fleet_fetcher=lambda *_: (0, {}))
+        ended = live_stats.session_detail(sid)
+        self.assertEqual((ended['fleet_count'], ended['fleet_added_count'], ended['fleet_removed_count'],
+                          ended['fleet_added_names']), (0, 0, 1, []))
+
+        later, _ = live_stats.on_live_start('2', '1024', start_at=1200)
+        live_stats.on_live_end('1024', end_at=1300, grace_seconds=0)
+        live_stats.finalize_due(now=1301, fleet_fetcher=lambda *_: (3, None))
+        partial = live_stats.session_detail(later)
+        self.assertEqual((partial['fleet_count'], partial['fleet_count_source'], partial['fleet_added_count'],
+                          partial['fleet_removed_count']), (3, 'end', None, None))
 
     def test_stats_notify_lifecycle(self):
         second_bot = 'another-bot'
@@ -1390,6 +1567,11 @@ class PhaseTwoSuite(Suite):
         def on_finalized(session_id):
             finalized.append(session_id)
             finished.set()
+
+        before = (2, {'1': ('老航海', 3), '2': ('退出不应露出', 3)})
+        after = (2, {'1': ('同人改名升级', 2), '3': ('新上船', 3)})
+        fetcher = self.enterContext(patch.object(bili_api, 'guard_roster', side_effect=[before, after]))
+        self.enterContext(patch.object(bili_api, 'fans_count', side_effect=[(100, None), (103, None)]))
 
         notify.start(self.proc, on_session_finalized=on_finalized)
         engine = notify._engine
@@ -1411,37 +1593,164 @@ class PhaseTwoSuite(Suite):
                 (job.bot, notice.kind) for notice in notices
             )):
                 apply(stamp, True, stamp)
+                engine._maintain_stats()
                 watcher._dispatch_messages([{'cmd': 'DANMU_MSG', 'info': [[0], '一次', [7, '小粉丝']]}])
                 original = live_stats.room_summary('2')['session']
                 self.assertEqual(original['danmu'], 1)
+                live = live_stats.session_detail(original['id'])
+                self.assertEqual((live['fleet_count'], live['fleet_count_source'], live['fleet_added_count']),
+                                 (2, 'start', None))
                 apply(stamp + 10, False, 0)
                 apply(stamp + 15, True, stamp + 15)
                 self.assertEqual(live_stats.room_summary('2')['session']['id'], original['id'])
                 self.assertEqual([bot for bot, kind in delivered if kind == 'start'], [BOT, second_bot])
                 apply(stamp + 20, False, 0)
-            with patch.object(bili_api, 'fans_count', side_effect=[(100, None), (103, None)]):
-                engine._maintain_stats()
+            engine._maintain_stats()
             self.assertTrue(finished.wait(3))
             self.assertEqual(finalized, [original['id']])
             ended = live_stats.room_summary('2')['session']
             self.assertEqual((ended['status'], ended['fans_start'], ended['fans_end']), ('ended', 100, 103))
+            fleet = live_stats.session_detail(original['id'])
+            self.assertEqual((fleet['fleet_count'], fleet['fleet_count_source'], fleet['fleet_added_count'],
+                              fleet['fleet_removed_count'], fleet['fleet_added_names']), (2, 'end', 1, 1, ['新上船']))
+            engine._maintain_stats()
+            self.assertEqual(fetcher.call_count, 2)
+        finally:
+            notify.stop(self.proc)
+
+    def test_session_logs_account_group_and_room_routing(self):
+        second_bot = 'another-bot'
+        self.proc.Proc_data['bot_info_dict'] = {
+            bot: SimpleNamespace(name=bot, platform=GROUP) for bot in (BOT, second_bot)
+        }
+        other_group = {**GROUP, 'group_id': '123456780'}
+        first_sid, second_sid = map(function.sid_for, (GROUP, other_group))
+        for bot, group in ((BOT, GROUP), (BOT, other_group), (second_bot, GROUP)):
+            self.assertEqual(function.add_up(bot, '2', group)[0], 'added')
+            with store.edit_rooms(bot) as data:
+                data['rooms']['2']['runtime']['live_status'] = 1
+        self.assertEqual(function.add_up(BOT, '3', GROUP)[0], 'added')
+        with store.edit_rooms(BOT) as data:
+            data['rooms']['3']['room_id'] = '2048'
+            data['rooms']['3']['runtime']['live_status'] = 1
+
+        def web(bot, action, **attrs):
+            return webui.dispatch(dict(action=action, bot_hash=bot, **attrs), self.proc)['state']
+
+        web(BOT, 'save_bot', live_stats={'save_live_logs': False, 'gift_display': 'hidden'})
+        web(second_bot, 'save_bot', live_stats={'gift_display': 'counts'})
+        for uid, sid in (('2', second_sid), ('3', first_sid)):
+            web(BOT, 'save_up_log', uid=uid, sid=sid, mode='on')
+        web(BOT, 'save_up_log', uid='2', sid=first_sid, mode='off')
+        main_view = web(BOT, 'get_state')
+        self.assertEqual(main_view['rooms']['2']['targets'][first_sid]['live_log'], 'off')
+        self.assertEqual(main_view['rooms']['2']['targets'][second_sid]['live_log'], 'on')
+        self.assertEqual(web(second_bot, 'get_state')['rooms']['2']['targets'][first_sid]['live_log'], 'inherit')
+
+        def log_file(bot, room, sid):
+            return store.ROOT / 'accounts' / bot / 'live_logs' / room / f'{sid}.jsonl'
+
+        def read_log(bot, room, sid):
+            return [json.loads(line) for line in log_file(bot, room, sid).read_text(encoding='utf-8').splitlines()]
+
+        notify.start(self.proc)
+        engine = notify._engine
+        try:
+            with patch.object(livesocket.LiveWatcher, 'start'):
+                engine._sync_watchers()
+            stamp = int(time.time()) - 600
+            first, _ = live_stats.on_live_start('2', '1024', start_at=stamp)
+            other_room = store.rooms(BOT)['rooms']['3']['room_id']
+            other, _ = live_stats.on_live_start('3', other_room, start_at=stamp)
+            live_stats.ensure_session_log(BOT, other_room, other)
+            self.assertEqual(read_log(BOT, other_room, other), [])
+
+            head = [0] * 15 + [{'user': {'uid': 8, 'base': {'name': '结构化观众'}},
+                                'extra': {'id_str': 'dm-1', 'is_mirror': True}}]
+            author = [7, '旧版观众'] + [0] * 9 + [1234]
+            danmu = {'cmd': 'DANMU_MSG:4', 'info': [head, '第一条\n下一行', author]}
+            mystery = {'cmd': 'DANMU_MSG', 'info': [[0] * 12 + [1, 0, 0, {
+                'user': {'uid': 99, 'base': {'name': '隐藏昵称', 'is_mystery': True}},
+            }], '[表情]', [99, '隐藏昵称']]}
+            gift = {'cmd': 'SEND_GIFT', 'data': {'uid': 8, 'uname': '结构化观众', 'giftId': 4,
+                     'giftName': '小花', 'num': 2, 'coin_type': 'gold', 'total_coin': 300}}
+            with patch.object(live_stats, 'time', SimpleNamespace(time=lambda: stamp + 1, monotonic=time.monotonic)):
+                engine.watchers['1024']._dispatch_messages([danmu, mystery, gift])
+            live_stats.flush()
+            logged = read_log(BOT, '1024', first)
+            self.assertEqual(logged, read_log(second_bot, '1024', first))
+            self.assertEqual([row['command'] for row in logged], ['DANMU_MSG', 'DANMU_MSG', 'SEND_GIFT'])
+            self.assertEqual((logged[0]['uid'], logged[0]['message_id'], logged[0]['source_room_id'], logged[0]['text']),
+                             ('8', 'dm-1', '1234', '第一条\n下一行'))
+            self.assertEqual(logged[0]['sender_sources']['info']['uid'], '7')
+            self.assertEqual((logged[1]['uid'], logged[1]['uname'], logged[1]['kind']), ('', '', 'emoticon'))
+            self.assertNotIn('sender_sources', logged[1])
+            self.assertEqual((logged[2]['gifts'][0]['count'], logged[2]['gifts'][0]['gold']), (2, 300))
+            self.assertEqual(live_stats.session_detail(first)['gift_count'], 2)
+            self.assertNotIn('gift_count', web(BOT, 'list_sessions', uid='2')['sessions'][0])
+            counted = web(second_bot, 'list_sessions', uid='2')['sessions'][0]
+            self.assertEqual(counted['gift_count'], 2)
+            self.assertNotIn('gold', counted)
+
+            live_stats.on_live_end('1024', end_at=stamp + 2)
+            self.assertEqual(live_stats.on_live_start('2', '1024', start_at=stamp + 3), (first, True))
+            web(second_bot, 'save_up_log', uid='2', sid=first_sid, mode='off')
+            with patch.object(live_stats, 'time', SimpleNamespace(time=lambda: stamp + 4, monotonic=time.monotonic)):
+                engine.watchers['1024']._dispatch_messages([gift])
+            live_stats.flush()
+            self.assertEqual(len(read_log(BOT, '1024', first)), 4)
+            self.assertEqual(read_log(second_bot, '1024', first), logged)
+            live_stats.on_live_end('1024', end_at=stamp + 5, grace_seconds=0)
+            live_stats.finalize_due(now=stamp + 6)
+            next_sid, _ = live_stats.on_live_start('2', '1024', start_at=stamp + 7)
+            with patch.object(live_stats, 'time', SimpleNamespace(time=lambda: stamp + 8, monotonic=time.monotonic)):
+                engine.watchers['1024']._dispatch_messages([gift])
+                engine.watchers[other_room]._dispatch_messages([danmu])
+            live_stats.flush()
+            self.assertEqual([row['command'] for row in read_log(BOT, '1024', next_sid)], ['SEND_GIFT'])
+            self.assertEqual([row['command'] for row in read_log(BOT, other_room, other)], ['DANMU_MSG'])
+            self.assertFalse(log_file(second_bot, '1024', next_sid).exists())
+            live_stats.cleanup_session_logs({BOT: 1, second_bot: 2}, now=stamp + 86430)
+            self.assertFalse(log_file(BOT, '1024', first).exists())
+            self.assertTrue(log_file(second_bot, '1024', first).exists())
+            self.assertTrue(log_file(BOT, '1024', next_sid).exists())
         finally:
             notify.stop(self.proc)
 
     def test_stats_webui_validation(self):
         stats = {'enabled': True, 'reconnect_grace_seconds': 0, 'query_cooldown_seconds': 0,
-                 'danmu_retention_days': 1, 'hide_revenue': True}
+                 'danmu_retention_days': 1, 'gift_display': 'counts'}
         with patch.object(capabilities, '_has_module', return_value=True):
             webui._save_bot({'live_stats': stats}, BOT)
             expected = {**config.BOT_DEFAULT['live_stats'], **stats}
             self.assertEqual(store.bot_config(BOT)['live_stats'], expected)
             with self.assertRaises(webui._InvalidRequest):
                 webui._save_bot({'live_stats': dict(stats, danmu_retention_days=0)}, BOT)
+            with self.assertRaisesRegex(webui._InvalidRequest, '礼物与营收显示'):
+                webui._save_bot({'live_stats': dict(stats, gift_display=True)}, BOT)
         with patch.object(capabilities, '_has_module', side_effect=lambda name: name != 'websocket'):
             with self.assertRaisesRegex(webui._InvalidRequest, '安装 websocket-client 后启用'):
                 webui._save_bot({'live_stats': dict(stats, enabled=False), 'enable': False}, BOT)
             self.assertTrue(store.bot_config(BOT)['enable'])
             self.assertEqual(store.bot_config(BOT)['live_stats'], expected)
+
+    def test_legacy_gift_privacy_migration(self):
+        with patch.object(capabilities, '_has_module', return_value=True):
+            for legacy, mode in ((True, 'hidden'), (False, 'full')):
+                with self.subTest(hide_revenue=legacy):
+                    bot = f'legacy-{mode}'
+                    folder = store.ROOT / 'accounts' / bot
+                    folder.mkdir(parents=True)
+                    path = folder / config.BOT_FILE
+                    path.write_text(json.dumps({'live_stats': {'hide_revenue': legacy, 'query_cooldown_seconds': 19}}),
+                                    encoding='utf-8')
+                    before = path.read_text(encoding='utf-8')
+                    self.assertEqual(store.bot_config(bot)['live_stats']['gift_display'], mode)
+                    self.assertEqual(path.read_text(encoding='utf-8'), before)
+                    webui._save_bot({'live_stats': {'gift_display': 'counts'}}, bot)
+                    store._snapshots.clear()
+                    settings = store.bot_config(bot)['live_stats']
+                    self.assertEqual((settings['gift_display'], settings['query_cooldown_seconds']), ('counts', 19))
 
 
 class PhaseThreeSuite(PhaseOneSuite):
@@ -1498,6 +1807,8 @@ class PhaseThreeSuite(PhaseOneSuite):
         sparse = self.session(11_000, 60, words=['早安'], viewer='观***')
         live_stats.finalize_due(now=12_000, fans_fetcher=lambda _: (109, None))
         actual_text = ImageDraw.ImageDraw.text
+        roster = {'fleet_count': 134, 'fleet_count_source': 'end', 'fleet_added_count': 2,
+                  'fleet_removed_count': 1, 'fleet_added_names': ['新航海甲', '新航海乙']}
 
         def render(session_id, **kwargs):
             labels = []
@@ -1505,9 +1816,11 @@ class PhaseThreeSuite(PhaseOneSuite):
             def capture(draw, xy, text, *args, **options):
                 labels.append(text)
                 return actual_text(draw, xy, text, *args, **options)
-
+            detail = live_stats.session_detail(session_id)
+            if session_id == full:
+                detail.update(roster)
             with patch.object(ImageDraw.ImageDraw, 'text', capture):
-                path = report_render.render_live_report(live_stats.session_detail(session_id), **kwargs)
+                path = report_render.render_live_report(detail, **kwargs)
             self.assertIsNotNone(path)
             try:
                 return self.png(path), ' '.join(labels)
@@ -1520,17 +1833,39 @@ class PhaseThreeSuite(PhaseOneSuite):
             self.assertIn(marker, text)
         self.assertIn('¥', text)
         self.assertNotIn('登录', text)
-        private_height, text = render(full, hide_revenue=True)
-        for marker in ('¥', '盲盒', '醒目留言', '妙想火花', '礼物贡献榜'):
-            self.assertNotIn(marker, text)
-        for marker in ('礼物', '大航海', '观众七', '舰长'):
+        for marker in ('付费礼物', '免费礼物', '妙想火花', '羽毛', '2 件', '4 件',
+                       '134 人', '+2 人', '-1 人', '新航海甲', '新航海乙'):
             self.assertIn(marker, text)
-        sparse_height, text = render(sparse)
-        for marker in ('盲盒', '礼物分析', '醒目留言', '大航海'):
+        counts_height, text = render(full, gift_display='counts')
+        for marker in ('¥', '付费总营收', '醒目留言', '礼物贡献榜'):
+            self.assertNotIn(marker, text)
+        for marker in ('妙想火花', '羽毛', '付费礼物', '免费礼物', '观众七',
+                       '134 人', '+2 人', '-1 人', '新航海甲', '新航海乙'):
+            self.assertIn(marker, text)
+        hidden_height, text = render(full, gift_display='hidden')
+        for marker in ('¥', '礼物', '盲盒', '醒目留言', '妙想火花', '羽毛'):
+            self.assertNotIn(marker, text)
+        for marker in ('观众七', '大航海', '134 人', '+2 人', '-1 人', '新航海甲', '新航海乙'):
+            self.assertIn(marker, text)
+        _, text = render(sparse)
+        for marker in ('盲盒', '醒目留言', '新增名单'):
             self.assertNotIn(marker, text)
         self.assertIn('登录', text)
-        self.assertLess(sparse_height, private_height)
-        self.assertLess(private_height, height)
+        self.assertIn('暂无快照', text)
+        self.assertLess(hidden_height, counts_height)
+        self.assertLess(counts_height, height)
+
+    def test_wordcloud_word_size_tracks_session_share(self):
+        counts = {'卡古娅': 28, '晚上': 12, '妈妈': 10}
+        rows = [{'uid': '1', 'text': f'{term} {term} {term}'} for term, n in counts.items() for _ in range(n)]
+        terms, _, _ = wordcloud_render.extract_terms(rows, custom_words=counts)
+        self.assertEqual({word: hit for word, hit, _ in terms}, counts)
+        self.assertEqual([word for word, _, _ in terms], list(counts))
+        sizes = dict(wordcloud_render._word_sizes(terms, 80, 521))
+        self.assertGreater(sizes['卡古娅'], 1.4 * sizes['晚上'])
+        self.assertGreater(sizes['晚上'], sizes['妈妈'])
+        lower_share = dict(wordcloud_render._word_sizes(terms, 80, 1042))
+        self.assertLess(lower_share['卡古娅'], sizes['卡古娅'])
 
     def test_wordcloud_engines_and_png(self):
         rows = [{'uid': '7', 'text': '刷屏词'}] * 50
@@ -1556,7 +1891,7 @@ class PhaseThreeSuite(PhaseOneSuite):
                     terms, analyzed, used = wordcloud_render.extract_terms(rows, **options)
                     self.assertEqual(used, engine)
                     self.assertEqual(analyzed, len(rows))
-                    self.assertEqual(terms[0][:2], ('冰雪列车', 8))
+                    self.assertEqual(terms[0][:2], ('刷屏词', 50))
                     terms = {word: (raw, score) for word, raw, score in terms}
                     self.assertEqual(terms['刷屏词'][0], 50)
                     self.assertLess(terms['刷屏词'][1], terms['冰雪列车'][1])
@@ -1620,6 +1955,7 @@ class PhaseThreeSuite(PhaseOneSuite):
         engine = notify._engine
         try:
             with (patch.object(bili_api, 'fans_count', return_value=(108, None)),
+                  patch.object(bili_api, 'guard_roster', return_value=(None, None)),
                   patch.object(bili_api, 'live_detail', return_value=(None, (-1, 'offline'))),
                   patch.object(function, 'render_session_image', side_effect=gated_render),
                   patch.object(sender, 'send_local_image', side_effect=deliver)):
@@ -1651,7 +1987,7 @@ class PhaseThreeSuite(PhaseOneSuite):
                 with store.edit_bot(BOT) as settings:
                     settings['live_stats'].update(min_report_minutes=0, min_report_danmu=0)
                 with store.edit_bot(second_bot) as settings:
-                    settings['live_stats'].update(min_report_minutes=0, min_report_danmu=0, hide_revenue=True,
+                    settings['live_stats'].update(min_report_minutes=0, min_report_danmu=0, gift_display='counts',
                                                   wordcloud_limit=20)
                 deliveries.clear()
                 short = self.session(stamp + 1000, 20, words=['冰雪列车'])
@@ -1681,14 +2017,27 @@ class PhaseThreeSuite(PhaseOneSuite):
             sent.append((path, caption, self.png(path)))
             return True
 
+        from PIL import ImageDraw
+
+        actual_text = ImageDraw.ImageDraw.text
+        labels = []
+
+        def capture_text(draw, xy, text, *args, **kwargs):
+            labels.append(text)
+            return actual_text(draw, xy, text, *args, **kwargs)
+
         with (patch.object(sender, 'send_local_image', side_effect=send),
-              patch.object(message, 'time', SimpleNamespace(monotonic=clock, time=time.time))):
+              patch.object(message, 'time', SimpleNamespace(monotonic=clock, time=time.time)),
+              patch.object(bili_api, 'request_json', return_value=({'info': {'num': 134}}, None)),
+              patch.object(ImageDraw.ImageDraw, 'text', capture_text)):
             self.assertFalse(self.command('.bpush report'))
             self.assertIn('10 秒', self.command('.bpush 词云', user_id='10002')[0])
             clock.return_value += 10
             self.assertFalse(self.command('.bpush cloud 2'))
             clock.return_value += 10
             self.assertFalse(self.command('.bpush 直播报告 2'))
+        self.assertIn('当前在籍人数', labels)
+        self.assertIn('134 人', labels)
         self.assertEqual([caption for _, caption, _ in sent], ['', '', ''])
         self.assertIn('live-report-', sent[0][0].name)
         self.assertIn('wordcloud-', sent[1][0].name)
@@ -1734,6 +2083,7 @@ with offline_plugin():
         self.assertEqual([row['id'] for row in sessions], ids[:0:-1])
         self.assertEqual((sessions[0]['duration'], sessions[0]['online_peak'], sessions[0]['danmu']), (45, 93, 2))
         self.assertGreater(sessions[0]['gold'], 0)
+        self.assertEqual(sessions[0]['gift_count'], 6)
         self.assertEqual([row['id'] for row in live_stats.list_sessions('2', limit=2)], ids[:-3:-1])
         for kind in ('report', 'cloud'):
             image = self.web('preview_session_image', uid='2', session_id=ids[-1], kind=kind)['image']
@@ -1745,14 +2095,19 @@ with offline_plugin():
             self.web('list_sessions', uid='999')
         self.assertFalse(list(config.IMAGE_ROOT.parent.rglob('*.png')))
         stats = self.web('save_bot', live_stats={
-            'hide_revenue': True, 'auto_report': True, 'auto_wordcloud': True, 'save_report_image': True,
+            'gift_display': 'counts', 'auto_report': True, 'auto_wordcloud': True, 'save_report_image': True,
             'min_report_minutes': 120, 'min_report_danmu': 0, 'wordcloud_limit': 10,
             'wordcloud_stopwords': ['  一般  ', '', '一般'], 'wordcloud_words': [' 冰雪列车 ', '冰雪列车'],
         })['bot']['live_stats']
         self.assertEqual(stats['min_report_minutes'], 120)
         self.assertEqual(stats['wordcloud_stopwords'], ['一般'])
         self.assertEqual(stats['wordcloud_words'], ['冰雪列车'])
-        self.assertNotIn('gold', self.web('list_sessions', uid='2')['sessions'][0])
+        counted = self.web('list_sessions', uid='2')['sessions'][0]
+        self.assertEqual(counted['gift_count'], 6)
+        self.assertNotIn('gold', counted)
+        self.web('save_bot', live_stats={'gift_display': 'hidden'})
+        hidden = self.web('list_sessions', uid='2')['sessions'][0]
+        self.assertFalse({'gold', 'gift_count'} & hidden.keys())
         for field, value in (('min_report_minutes', 121), ('min_report_danmu', 1001), ('wordcloud_limit', 301),
                              ('wordcloud_words', '冰雪列车'), ('wordcloud_stopwords', [12]),
                              ('wordcloud_words', ['词' * 33]),
@@ -1768,7 +2123,7 @@ with offline_plugin():
         with patch.object(function, 'render_session_image', return_value=huge) as render:
             with self.assertRaisesRegex(webui._InvalidRequest, '2 MiB'):
                 self.web('preview_session_image', uid='2', session_id=ids[-1], kind='report')
-            self.assertTrue(render.call_args.args[2]['hide_revenue'])
+            self.assertEqual(render.call_args.args[2]['gift_display'], 'hidden')
         self.assertFalse(huge.exists())
         with patch.object(capabilities, '_has_module', side_effect=lambda name: name != 'PIL'):
             self.assertEqual(len(self.web('list_sessions', uid='2')['sessions']), 10)
@@ -1828,16 +2183,16 @@ with offline_plugin():
                 'uname': '碧诗', 'danmu_rows': [{'uid': '7', 'text': '冰雪列车'}],
             }))
 
-        # 4. 直播报告异常时间戳、未知大航海等级、45 条上舰上限截断与精确营收格式。
+        # 4. 直播报告异常时间戳、较长的新增名单与精确营收格式。
         self.assertEqual(report_render._stamp(-999999999999), '—')
-        many_guards = [{'uid': str(i), 'uname': f'舰长{i}', 'guard_level': 3 if i else 99,
-                        'months': 1, 'gold': 198000} for i in range(45)]
+        many_names = [f'新航海{i}' for i in range(45)]
         detail = {
             'uid': '2', 'uname': '碧诗', 'title': '审计场次', 'area': '虚拟主播', 'status': 'ended',
             'start_at': -999999999999, 'end_at': 1000, 'duration': 600,
             'danmu': 5, 'interactors': 2, 'online_peak': 10, 'watched_peak': 20,
             'entry': 3, 'like': 4, 'follow': 1, 'share': 0, 'gold': 1234560,
-            'guards': many_guards, 'guard_levels': {1: 0, 2: 0, 3: 44},
+            'fleet_count': 64, 'fleet_count_source': 'end', 'fleet_added_count': 45, 'fleet_removed_count': 0,
+            'fleet_added_names': many_names,
             'gifts': [], 'minutes': [], 'rankings': {},
         }
         texts = []
@@ -1855,7 +2210,8 @@ with offline_plugin():
             self.assertLess(height, 2600)
             joined = ' '.join(texts)
             self.assertIn('¥1,234.56', joined)
-            self.assertIn('另有 15 条上舰记录', joined)
+            self.assertIn('新航海44', joined)
+            self.assertNotIn('减少', joined)
         finally:
             sender.release_local_image(report_path)
 
@@ -2103,13 +2459,21 @@ CASES = (
     (PhaseOneSuite, 'test_dynamic_delivery_reuse_and_fallback', '群动态图片复用、存档与失败回退'),
     (PhaseTwoSuite, 'test_brotli_dispatch_and_fans', 'Brotli 弹幕帧、事件回调隔离与粉丝快照接口'),
     (PhaseTwoSuite, 'test_stats_events_and_persistence', '直播全事件计量、WAL 持久化及弹幕清理'),
+    (PhaseTwoSuite, 'test_stats_danmu_sender_precedence', '弹幕发送者优先级与匿名归属'),
+    (PhaseTwoSuite, 'test_stats_danmu_does_not_borrow_mismatched_nickname', '弹幕昵称不跨 UID 补录、不还原匿名昵称'),
+    (PhaseTwoSuite, 'test_stats_gift_v2_broadcast', '新版礼物：批量、付费/免费、盲盒金额与匿名归属'),
     (PhaseTwoSuite, 'test_stats_resume_and_scoped_likes', '断流续接、过期封账及跨场点赞增量'),
     (PhaseTwoSuite, 'test_stats_background_flush', '事件达到数量或计时阈值时后台提交、直播中途补建'),
     (PhaseTwoSuite, 'test_stats_webui_validation', 'WebUI 统计配置与缺依赖写入拦截'),
+    (PhaseTwoSuite, 'test_legacy_gift_privacy_migration', '历史营收开关兼容与礼物展示档位保存'),
     (PhaseTwoSuite, 'test_stats_group_commands', '群统计查询、昵称匹配、共享冷却及营收隐私'),
+    (PhaseTwoSuite, 'test_guard_roster_completeness', '大航海分页、去重及名单不完整时保留总人数'),
+    (PhaseTwoSuite, 'test_fleet_snapshots_keep_unknown_deltas_distinct_from_zero', '大航海在籍零人与未知变动有别'),
     (PhaseTwoSuite, 'test_stats_notify_lifecycle', '共享直播间采集、断流开播去重与封账回调'),
+    (PhaseTwoSuite, 'test_session_logs_account_group_and_room_routing', '按分号和群订阅选择场次日志、续接与保留期'),
     (PhaseThreeSuite, 'test_report_png_privacy_and_sparse', '报告 PNG：完整场次、稀疏板块与营收隐私'),
-    (PhaseThreeSuite, 'test_wordcloud_engines_and_png', '词云 PNG：双分词、清洗、热词与同观众降权'),
+    (PhaseThreeSuite, 'test_wordcloud_word_size_tracks_session_share', '词云字号按总弹幕占比及单条去重'),
+    (PhaseThreeSuite, 'test_wordcloud_engines_and_png', '词云 PNG：双分词、清洗、热词及同频排序'),
     (PhaseThreeSuite, 'test_auto_images_async_routing_and_archive', '异步封账推送：分群路由与阈值、复用及存档'),
     (PhaseThreeSuite, 'test_image_commands_and_help_gates', '群报告与词云查询、管理三态、帮助与缺依赖门控'),
     (PhaseThreeSuite, 'test_web_sessions_preview_and_settings', 'WebUI 历史、预览权限与体积、统计配置门控'),

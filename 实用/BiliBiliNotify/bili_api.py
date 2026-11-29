@@ -30,6 +30,11 @@ _SPI = f'{_API}/x/frontend/finger/spi'
 _LIVE = f'{_LIVE_API}/room/v1/Room/get_status_info_by_uids'
 _LIVE_ROOM_INFO = f'{_LIVE_API}/room/v1/Room/get_info'
 _MASTER = f'{_LIVE_API}/live_user/v1/Master/info'
+_GUARD_ROSTER = f'{_LIVE_API}/xlive/app-room/v2/guardTab/topListNew'
+_GUARD_PAGE_SIZE = 30
+_GUARD_MAX_PAGES = 20
+_GUARD_SNAPSHOT_SECONDS = 10
+_GUARD_PAGE_TIMEOUT = 3
 _DYNAMIC = f'{_API}/x/polymer/web-dynamic/v1/feed/space'
 _NAVNUM = f'{_API}/x/space/navnum'
 _NAV = f'{_API}/x/web-interface/nav'
@@ -46,8 +51,8 @@ _RELATION = f'{_API}/x/relation/modify'
 _RELATION_STAT = f'{_API}/x/relation/stat'
 _QR_GENERATE = 'https://passport.bilibili.com/x/passport-login/web/qrcode/generate'
 _QR_POLL = 'https://passport.bilibili.com/x/passport-login/web/qrcode/poll'
-_ENDPOINTS = frozenset((_SPI, _LIVE, _LIVE_ROOM_INFO, _MASTER, _DYNAMIC, _NAVNUM, _NAV, _VIDEO, _OPUS,
-                        _SEARCH, _CARD, _DANMU, _DYNAMIC_NEW, _FEED_ALL, _RELATION_STAT, _QR_GENERATE, _QR_POLL))
+_ENDPOINTS = frozenset((_SPI, _LIVE, _LIVE_ROOM_INFO, _MASTER, _GUARD_ROSTER, _DYNAMIC, _NAVNUM, _NAV, _VIDEO,
+                        _OPUS, _SEARCH, _CARD, _DANMU, _DYNAMIC_NEW, _FEED_ALL, _RELATION_STAT, _QR_GENERATE, _QR_POLL))
 # 只有风控/未登录类错误才挂冷却；未命中某 UID 绝不冷却关注流。
 _FALLBACK_CODES = (-412, -352, -403)
 _FOLLOW_COOLDOWN_CODES = (-101, -412, -352, -403)
@@ -291,7 +296,8 @@ def request_json(url, *, params=None, timeout=None, retry=None, force_buvid=Fals
         interval = (config.BOT_DEFAULT['retry']['interval_ms'] if raw_interval is None
                     else _int_field(raw_interval)) / 1000.0
         interval = max(0.0, min(60.0, interval))
-        if url == _SPI:
+        public_only = url in (_SPI, _GUARD_ROSTER)
+        if public_only:
             headers = _base_headers(settings)
         else:
             saved = settings['cookie']
@@ -306,7 +312,7 @@ def request_json(url, *, params=None, timeout=None, retry=None, force_buvid=Fals
             url, params=params, settings=settings, headers=headers, timeout=timeout, retry=retry,
             interval=interval, allowed_codes=allowed_codes,
         )
-        if error == _RISK and url != _SPI:
+        if error == _RISK and not public_only:
             fresh, _ = _refresh_buvid(previous=cache, quiet=silent)
             data, error, _ = _fetch_json(
                 url, params=params, settings=settings, headers=_request_headers(settings, fresh or cache),
@@ -483,6 +489,79 @@ def fans_count(uid, *, quiet=True):
     if (type(count) is int and count >= 0) or (isinstance(count, str) and count.isascii() and count.isdecimal()):
         return int(count), None
     return (None, _FORMAT) if _is_quiet(quiet) else _failure(_RELATION_STAT, _FORMAT)
+
+
+def _guard_member(row):
+    user = row.get('uinfo') if isinstance(row, dict) else None
+    if not isinstance(user, dict):
+        return None
+    uid = user.get('uid')
+    uid = str(uid) if type(uid) is int or isinstance(uid, str) else ''
+    if not uid.isascii() or not uid.isdecimal() or not (uid := uid.lstrip('0')):
+        return None
+    base, guard = user.get('base'), user.get('guard')
+    name = base.get('name') if isinstance(base, dict) and not base.get('is_mystery') else None
+    name = name.strip() if isinstance(name, str) else ''
+    if '*' in name or '＊' in name or not name.isprintable():
+        name = ''
+    level = guard.get('level') if isinstance(guard, dict) else None
+    return uid, (name, level if type(level) is int and level in (1, 2, 3) else None)
+
+
+def _guard_page(room_id, uid, page, timeout):
+    params = {'roomid': str(room_id), 'ruid': str(uid), 'page_size': _GUARD_PAGE_SIZE, 'typ': 0, 'page': page}
+    data, error = request_json(_GUARD_ROSTER, params=params, timeout=timeout, retry=0, quiet=True)
+    info = data.get('info') if not error and isinstance(data, dict) else None
+    count = info.get('num') if isinstance(info, dict) else None
+    return (count, info, data) if type(count) is int and 0 <= count < (1 << 63) else (None, {}, {})
+
+
+def guard_count(room_id, uid):
+    """手动查看正在直播的战报时，只取第一页的实时人数。"""
+    count, _, _ = _guard_page(room_id, uid, 1, _GUARD_PAGE_TIMEOUT)
+    return count
+
+
+def guard_roster(room_id, uid):
+    """返回 (公开总人数, 完整 UID 名单)；各自无法确认时为 None。"""
+    # top3 会在后续页重复；只有分页元数据一致且去重后的总数吻合才接受完整名单。
+    total, pages = None, None
+    members = {}
+    deadline = time.monotonic() + _GUARD_SNAPSHOT_SECONDS
+    for page in range(1, _GUARD_MAX_PAGES + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return total, None
+        count, info, data = _guard_page(room_id, uid, page, min(_GUARD_PAGE_TIMEOUT, remaining))
+        if count is None:
+            return total, None
+        last, current = info.get('page'), info.get('now')
+        if page == 1:
+            total, pages = count, last
+        if (count != total or type(last) is not int or last != pages or last > _GUARD_MAX_PAGES
+                or type(current) is not int):
+            return total, None
+        top, rest = data.get('top3'), data.get('list')
+        if top is None:
+            top = []
+        if rest is None:
+            rest = []
+        if not count:
+            empty = page == 1 and last in (0, 1) and current in (0, 1) and top == rest == []
+            return 0, {} if empty else None
+        if (current != page or last < page or not isinstance(top, list) or len(top) > 3
+                or not isinstance(rest, list) or len(rest) > _GUARD_PAGE_SIZE):
+            return total, None
+        for row in (*top, *rest):
+            item = _guard_member(row)
+            if item is None:
+                return total, None
+            member, identity = item
+            if member not in members or not members[member][0]:
+                members[member] = identity
+        if page == pages:
+            return total, members if len(members) == total else None
+    return total, None
 
 
 def live_room_info(uid, room_id='', *, quiet=False):

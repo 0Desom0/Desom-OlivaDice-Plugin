@@ -29,8 +29,8 @@ _IMAGE_MODES = {'inherit': None, 'on': True, 'off': False}
 _MODE_NAMES = {value: mode for mode, value in _IMAGE_MODES.items()}
 _STATS_BOOLS = {
     'enabled': '直播数据统计',
-    'hide_revenue': '隐藏营收金额与付费排行',
     'save_report_image': '场次图片存档',
+    'save_live_logs': '默认保存场次日志',
 }
 _STATS_LIMITS = {
     'reconnect_grace_seconds': ('断流续接宽限', 0, None),
@@ -293,7 +293,8 @@ def _view_room(bot_hash, uid, room):
         'last_errors': {kind: check.get('last_error', '') for kind, check in checks.items()},
         'last_chains': {kind: bili_api.uid_chain(uid, kind) for kind in config.KINDS},
         'targets': {
-            sid: {**{kind: target[kind] for kind in config.KINDS}, 'subscribers': target['subscribers']}
+            sid: {**{kind: target[kind] for kind in config.KINDS}, 'subscribers': target['subscribers'],
+                  'live_log': _MODE_NAMES[target.get('save_log')]}
             for sid, target in room['targets'].items()
         },
     }
@@ -573,6 +574,11 @@ def _stats_changes(value):
     _require_feature('live_stats')
     stats = _obj(value, '直播数据统计与实时查询')
     changes = {key: _bool(stats[key], label) for key, label in _STATS_BOOLS.items() if key in stats}
+    if 'gift_display' in stats:
+        mode = stats['gift_display']
+        if mode not in config.GIFT_DISPLAY_MODES:
+            raise _InvalidRequest('礼物与营收显示请选择完整展示、仅礼物与数量或隐藏。')
+        changes['gift_display'] = mode
     for key, (label, minimum, maximum) in _STATS_LIMITS.items():
         if key in stats:
             changes[key] = _int(stats[key], label, minimum, maximum)
@@ -715,6 +721,16 @@ def _up_action(action, payload, Proc, bot_hash, bot_info):
                 if group_target is None:
                     raise _InvalidRequest('此群未关联该主播，请先关联。')
                 group_target[kind] = value
+    elif action == 'save_up_log':
+        _require_feature('live_stats')
+        mode = payload.get('mode')
+        if sid is None or not isinstance(mode, str) or mode not in _IMAGE_MODES:
+            raise _InvalidRequest('请在群订阅中选择场次日志继承、开启或关闭。')
+        with store.edit_rooms(bot_hash) as data:
+            subscription = data['rooms'].get(uid, {}).get('targets', {}).get(sid)
+            if subscription is None:
+                raise _InvalidRequest('此群未关联该主播，请先关联。')
+            subscription['save_log'] = _IMAGE_MODES[mode]
     elif action in ('add_subscriber', 'remove_subscriber'):
         if target is None:
             raise _InvalidRequest('请先选择订阅者所在群。')
@@ -773,10 +789,15 @@ def _session_room(payload, bot_hash):
 def _list_sessions(payload, bot_hash):
     _require_feature('live_stats')
     uid, _ = _session_room(payload, bot_hash)
-    hide_revenue = store.bot_config(bot_hash)['live_stats']['hide_revenue']
+    mode = store.bot_config(bot_hash)['live_stats']['gift_display']
+    fields = _SESSION_FIELDS
+    if mode == 'full':
+        fields = fields | {'gold', 'gift_count'}
+    elif mode == 'counts':
+        fields = fields | {'gift_count'}
     rows = live_stats.list_sessions(uid, limit=10)
     return {'sessions': [
-        {key: value for key, value in row.items() if key in _SESSION_FIELDS or (key == 'gold' and not hide_revenue)}
+        {key: value for key, value in row.items() if key in fields}
         for row in rows
     ]}
 
@@ -984,7 +1005,7 @@ def dispatch(payload, Proc):
         _save_bot(payload, bot_hash)
     elif action == 'save_group':
         _save_group(payload, bot_hash, bots[bot_hash])
-    elif action in ('add_up', 'remove_up', 'toggle_up', 'add_subscriber', 'remove_subscriber', 'test_push'):
+    elif action in ('add_up', 'remove_up', 'toggle_up', 'save_up_log', 'add_subscriber', 'remove_subscriber', 'test_push'):
         _up_action(action, payload, Proc, bot_hash, bots[bot_hash])
     elif action == 'refresh_buvid':
         _, error = bili_api.refresh_buvid()

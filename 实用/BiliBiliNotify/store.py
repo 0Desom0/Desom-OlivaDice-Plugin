@@ -87,6 +87,11 @@ def _load(path, default):
         value = json.loads(path.read_text(encoding='utf-8'))
         if not isinstance(value, dict):
             raise ValueError('JSON 根节点必须是对象')
+        if default is config.BOT_DEFAULT and isinstance(stats := value.get('live_stats'), dict):
+            # 旧隐私开关只用于读取历史配置；保留隐私选择，下次保存写入新档位。
+            legacy = stats.pop('hide_revenue', False)
+            mode = stats.get('gift_display', 'hidden' if legacy else 'full')
+            stats['gift_display'] = mode if mode in config.GIFT_DISPLAY_MODES else 'hidden'
         return _defaults(value, default)
     except FileNotFoundError:
         value = deepcopy(default)
