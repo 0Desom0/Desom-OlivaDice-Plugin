@@ -440,12 +440,26 @@ def _make_golden_card(index, gb, anchor, *, tags_cache_only=False):
         campaign_name = ' / '.join(filter(None, (campaign_name, chinese)))
     challenges = list(records(gb, 'challenges'))
     tags = _gb_tag_groups(challenges, tags_cache_only) if challenges else {}
+
+    def foreign_name(challenge):
+        """段名：label 优先；单挑战图的 Golden Berry 之类不重复显示。"""
+        label = text(challenge.get('label'))
+        if label:
+            return label
+        objective = text(obj(challenge.get('objective')).get('name'))
+        return '' if objective in ('', 'Golden Berry') else objective
+
+    def domestic_name(challenge):
+        """国内挑战名已含段号，去掉末尾的 [C]/[FC]，纯 C/FC 不显示。"""
+        name = re.sub(r'\s*\[\s*f?c\s*\]\s*$', '', text(challenge.get('name')), flags=re.I).strip()
+        return '' if name.upper() in ('', 'C', 'FC') else name
+
     foreign = [{
         'tier': tier.format_gb_tier(obj(x.get('difficulty')).get('sort')),
         'type': 'FC' if x.get('requires_fc') else 'C',
         'count': len({player for run in records(x, 'submissions') if run.get('is_verified')
                       and (player := number(run.get('player_id')) or -(number(run.get('id')) or 0))}),
-        'name': text(obj(x.get('objective')).get('name') or x.get('label')),
+        'name': foreign_name(x),
         'likes': number(x.get('likes')),
         'tags': tags.get(text(x.get('id')), {}),
     } for x in challenges if not x.get('is_rejected')]
@@ -453,6 +467,7 @@ def _make_golden_card(index, gb, anchor, *, tags_cache_only=False):
         'tier': tier.format_gist_tier(x.get('tier')),
         'type': 'FC' if text(x.get('type')).upper() == 'FC' else 'C',
         'count': number(x.get('clearCount')) or 0,
+        'name': domestic_name(x),
     } for x in domestic_maps.get(number(gist.key), ())] if gist else []
     if not foreign and not domestic:
         return {}

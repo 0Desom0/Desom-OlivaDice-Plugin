@@ -259,6 +259,24 @@ class GoldenTests(unittest.TestCase):
             self.assertIn('\n未知地图 ｜ 房间 - ｜ oT8\n', body)
             self.assertIn('\n房间 Star_11\n', body)
 
+    def test_golden_multi_segment_card_names_each_challenge(self):
+        """多段图每行要标出是哪一段；单挑战图的 Golden Berry 不重复显示。"""
+        gb = {
+            'id': 2508, 'name': 'Final Goodbye', 'author_gb_name': 'Monika523', 'collectibles': None,
+            'golden_changes': '', 'campaign': {'id': 867, 'name': 'The D-Sides Pack',
+                                               'url': 'https://gamebanana.com/mods/150759'},
+            'challenges': [
+                {'id': 1, 'label': 'Start ~ Curiosity', 'difficulty': {'sort': 5}, 'likes': 20,
+                 'objective': {'name': 'Segment'}, 'submissions': []},
+                {'id': 2, 'label': None, 'difficulty': {'sort': 22}, 'likes': 133,
+                 'objective': {'name': 'Platinum Berry'}, 'submissions': []},
+            ],
+        }
+        card = golden._make_golden_card(golden.TitleIndex([]), gb, None, tags_cache_only=True)
+        md, _ = render.render_golden_card(card)
+        self.assertIn('T5 [C] Start ~ Curiosity（0） · 喜欢 20', md)
+        self.assertIn('T22 [C] Platinum Berry（0） · 喜欢 133', md)
+
     def test_golden_selection_page_has_cancel_button_and_plain_hint(self):
         entries = [gb_entry(str(i), f'Map{i}') for i in range(1, 4)]
         session = {

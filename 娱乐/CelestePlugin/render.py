@@ -815,7 +815,10 @@ def _golden_map_text(card: dict[str, Any], pack: bool, markdown: bool) -> str:
             if challenges := card.get(source):
                 lines.append(f'**{label}**：' if markdown else f'{label}：')
                 for challenge in challenges:
-                    entry = f'{_golden_text(challenge["tier"], markdown)} [{challenge["type"]}]（{challenge["count"]}）'
+                    name = _golden_text(challenge.get('name') or '', markdown)
+                    name = f' {name}' if name else ''
+                    entry = (f'{_golden_text(challenge["tier"], markdown)} [{challenge["type"]}]{name}'
+                             f'（{challenge["count"]}）')
                     if challenge.get('likes') is not None:
                         entry += f' · 喜欢 {challenge["likes"]}'
                     lines.append(entry)
