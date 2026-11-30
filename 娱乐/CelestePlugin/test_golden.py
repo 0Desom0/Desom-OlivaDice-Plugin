@@ -129,8 +129,8 @@ class GoldenTests(unittest.TestCase):
         for expected in ('Celesterraria', '跨界合作', 'T8 [C]（1）', 'ohT0/T20 [FC]（1）',
                          '**id**：637482', '未知/无', '草莓 ×30', '软盘 ×1'):
             self.assertIn(expected, md)
-        # 金榜逐行排列（不用 "- " 列表，避免 QQ 把后续段落吞进列表块），喜欢数并入行尾。
-        self.assertIn('**国外金榜**：\nT8 [C]（1） · 喜欢 8\nT20 [FC]（0） · 喜欢 9', md)
+        # 金榜按 Tier 降序（T20 在 T8 前），国内外各自同序。
+        self.assertIn('**国外金榜**：\nT20 [FC]（0） · 喜欢 9\nT8 [C]（1） · 喜欢 8', md)
         self.assertIn('**国内金榜**：\nohT0/T20 [FC]（1）', md)
         self.assertNotIn('标签 / 喜欢', md)
         self.assertNotIn('Peak Exp', md)

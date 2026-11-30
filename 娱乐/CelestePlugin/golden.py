@@ -449,11 +449,24 @@ def _make_golden_card(index, gb, anchor, *, tags_cache_only=False):
         objective = text(obj(challenge.get('objective')).get('name'))
         return '' if objective in ('', 'Golden Berry') else objective
 
+    def sort_key(raw, tier_value):
+        """按 Tier 数值降序；未定档等无档位的排最后。"""
+        number = tier.tier_number(tier_value)
+        return (number is None, -(number or 0))
+
     def domestic_name(challenge):
         """国内挑战名已含段号，去掉末尾的 [C]/[FC]，纯 C/FC 不显示。"""
         name = re.sub(r'\s*\[\s*f?c\s*\]\s*$', '', text(challenge.get('name')), flags=re.I).strip()
         return '' if name.upper() in ('', 'C', 'FC') else name
 
+    foreign_src = sorted(
+        [x for x in challenges if not x.get('is_rejected')],
+        key=lambda x: sort_key(x, obj(x.get('difficulty')).get('sort')),
+    )
+    domestic_src = sorted(
+        domestic_maps.get(number(gist.key), ()) if gist else (),
+        key=lambda x: sort_key(x, x.get('tier')),
+    )
     foreign = [{
         'tier': tier.format_gb_tier(obj(x.get('difficulty')).get('sort')),
         'type': 'FC' if x.get('requires_fc') else 'C',
@@ -462,13 +475,13 @@ def _make_golden_card(index, gb, anchor, *, tags_cache_only=False):
         'name': foreign_name(x),
         'likes': number(x.get('likes')),
         'tags': tags.get(text(x.get('id')), {}),
-    } for x in challenges if not x.get('is_rejected')]
+    } for x in foreign_src]
     domestic = [{
         'tier': tier.format_gist_tier(x.get('tier')),
         'type': 'FC' if text(x.get('type')).upper() == 'FC' else 'C',
         'count': number(x.get('clearCount')) or 0,
         'name': domestic_name(x),
-    } for x in domestic_maps.get(number(gist.key), ())] if gist else []
+    } for x in domestic_src]
     if not foreign and not domestic:
         return {}
     links = []
