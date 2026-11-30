@@ -2925,6 +2925,7 @@
           state.cursor = 0;
           state.changeCursor = null;
           state.quote = null;
+          state.privateReply = null;
           historyEnded = false;
           clearNewHint();
           // 切换会话时先清掉上一个会话的右上角未读，等快照回来再填新的。
@@ -3341,6 +3342,7 @@
         $("keyboardArea").hidden = kind === "text";
         $("editor").hidden = kind === "card";
         state.quote = null;
+        state.privateReply = null;
         renderQuote();
         updateCount();
         displayView("chat");
@@ -3779,6 +3781,7 @@
           actionItem("⧉", "复制文本", "把这条消息的正文放进剪贴板", () => copy(m.content_text || summary(m))),
           actionItem("↩", "引用回复", "把这条消息带进输入框再回复", () => {
             state.quote = m;
+            state.privateReply = null;
             renderQuote();
             closeDialog();
           }),
@@ -3802,20 +3805,26 @@
             actionItem("✉", "私聊回复", "用这条群消息作凭据，私聊回复发送者", async () => {
               if (
                 !confirm(
-                  `切到与「${m.sender_name || m.sender_id}」的单聊？之后发的消息会用上面这条群消息作被动凭据。`,
+                  `切到与「${m.sender_name || m.sender_id}」的单聊，并用这条群消息回复？需要与对方互为好友。`,
                 )
               )
                 return;
               try {
-                const r = await api("PrivateReply", { ...ctx(), message_id: m.id });
+                const source = ctx();
+                const r = await api("PrivateReply", { ...source, message_id: m.id });
+                if (!sameChat(source)) return;
                 closeDialog();
                 await loadChats();
+                if (!sameChat(source)) return;
                 const target = (state.chats || []).find(
                   (c) => c.chat_type === "qq_private" && c.chat_id === r.chat_id,
                 );
                 if (!target) return notice("单聊会话还没就绪，请稍后重试");
                 await openChat(target);
-                notice("已切到单聊：回复会以这条群消息作被动凭据");
+                if (!sameChat({ bot_hash: source.bot_hash, chat_type: target.chat_type, chat_id: target.chat_id })) return;
+                state.quote = null;
+                state.privateReply = { source: r.private_reply, label: m.sender_name || m.sender_id };
+                renderQuote();
               } catch (e) {
                 error(e);
               }
@@ -3877,12 +3886,14 @@
       function renderQuote() {
         const q = $("quote");
         q.replaceChildren();
-        q.hidden = !state.quote;
-        if (state.quote)
+        q.hidden = !(state.quote || state.privateReply);
+        if (state.quote || state.privateReply)
           q.append(
-            el("span", author(state.quote) + "：" + summary(state.quote)),
+            el("span", state.privateReply ? `群消息私聊回复 · ${state.privateReply.label}` :
+                author(state.quote) + "：" + summary(state.quote)),
             button("×", () => {
               state.quote = null;
+              state.privateReply = null;
               renderQuote();
             }),
           );
@@ -4185,6 +4196,8 @@
           keyboard,
           card: { type: "tuwen", content: { title: ct, description: cd, url, pic_url: picUrl } },
           quote_id: markdownQuote() ? null : state.quote?.ref_idx || state.quote?.platform_message_id || null,
+          reply_local_id: state.quote?.id ?? null,
+          private_reply: state.privateReply?.source ?? null,
           images,
           force_active: false,
           at_all_confirmed: atAll,
@@ -4222,6 +4235,7 @@
             $("cardPicUrl").value = "";
             $("keyboardJson").value = "";
             state.quote = null;
+            state.privateReply = null;
             renderQuote();
             for (const a of state.attachments) if (a.preview) URL.revokeObjectURL(a.preview);
             state.attachments = [];
@@ -4235,9 +4249,14 @@
             state.messages = state.messages.filter((x) => x !== draft);
             for (const a of state.attachments) a.stale = true;
             renderMessages(true);
+            const delivery = e.payload?.partial ? "，部分内容可能已送达，请先核对再发送" :
+                (!e.payload || e.payload.http_status === null || e.payload.http_status === 408 ||
+                 e.payload.http_status >= 500)
+                  ? "，请先核对 QQ 中的发送结果" : "";
             notice(
               e.message +
                 "，内容已放回输入框" +
+                delivery +
                 (state.attachments.length ? "，图片会在下次发送时重新上传" : ""),
             );
           }
@@ -5421,10 +5440,10 @@
             if (token) {
               const seconds = Math.max(0, Math.floor(Number(token.expire_at) - Date.now() / 1000));
               $("status").textContent =
-                `被动 ${token.used_count || 0}/${token.max_count || 0} · 剩 ${Math.floor(seconds / 60)}分${seconds % 60}秒`;
+                `流式被动 ${token.used_count || 0}/${token.max_count || 0} · 剩 ${Math.floor(seconds / 60)}分${seconds % 60}秒`;
             } else
               $("status").textContent =
-                state.chat.chat_type === "qq_group" ? "将走主动（本群无可用被动）" : "单聊流式优先";
+                state.chat.chat_type === "qq_group" ? "QQ 群消息" : "单聊流式优先";
           }
         } catch (e) {
           if (!state._pollError) {

@@ -458,9 +458,12 @@ def _send_notice(proc, job, sid, target, group, settings, notice, cards, *, stil
         if key not in cards:
             cards[key] = _render_card(proc, job, sid, notice, settings)
         path = cards[key]
-        if path is not None and sender.send(proc, job.bot, target, notice.kind, notice.fields, local_image=path,
-                                            test=test, still_current=still_current):
-            return True
+        if path is not None:
+            sent = sender.send(proc, job.bot, target, notice.kind, notice.fields, local_image=path,
+                               test=test, still_current=still_current)
+            # None 表示可能已送达或禁止发送，不能重新推送原动态。
+            if sent is not False:
+                return bool(sent)
     return sender.send(proc, job.bot, target, notice.kind, notice.fields, image=notice.image, test=test,
                        at_all=at_all, subscribers=subscribers, interval=_interval(settings),
                        still_current=still_current)

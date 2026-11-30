@@ -395,7 +395,7 @@ def _rank_stats(uid, dimension, scope, identity, gift_display):
     return True, '\n'.join(lines)
 
 
-def _image_stats(kind, uid, room, settings, Proc, bot_hash, target):
+def _image_stats(kind, uid, room, settings, Proc, bot_hash, target, plugin_event):
     session_id = live_stats.current_session_id(uid, room['room_id'])
     if session_id is None:
         return False, TEXT['stats_empty_session_image']
@@ -411,13 +411,14 @@ def _image_stats(kind, uid, room, settings, Proc, bot_hash, target):
     if path is None:
         return False, TEXT['stats_empty_cloud' if kind == 'cloud' else 'stats_image_failed']
     try:
-        success = sender.send_local_image(Proc, bot_hash, target, path, '')
+        reply = {'reply_event': plugin_event} if target.get('chat_type') == 'qq_group' else {}
+        success = sender.send_local_image(Proc, bot_hash, target, path, '', **reply)
         return success, '' if success else TEXT['stats_image_failed']
     finally:
         sender.release_local_image(path)
 
 
-def _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Proc):
+def _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Proc, plugin_event):
     sid = function.sid_for(target)
     local = {uid: room for uid, room in store.rooms(bot_hash)['rooms'].items() if sid in room['targets']}
     gift_display = settings['gift_display']
@@ -451,7 +452,7 @@ def _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Pro
     uid = matches[0]
     room_id = local[uid]['room_id']
     if action in config.LIVE_IMAGES:
-        return _image_stats(action, uid, local[uid], settings, Proc, bot_hash, target)
+        return _image_stats(action, uid, local[uid], settings, Proc, bot_hash, target, plugin_event)
     name = _streamer_name(bot_hash, uid)
     if action == 'room':
         return _room_stats(uid, room_id, name, gift_display)
@@ -462,7 +463,7 @@ def _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Pro
     return _rank_stats(uid, dimension, scope, identity, gift_display)
 
 
-def _stats_command(action, args, bot_hash, target, user_id, settings, prefix, Proc):
+def _stats_command(action, args, bot_hash, target, user_id, settings, prefix, Proc, plugin_event):
     if not settings['enabled']:
         return TEXT['stats_disabled']
     if action == 'bind':
@@ -487,7 +488,7 @@ def _stats_command(action, args, bot_hash, target, user_id, settings, prefix, Pr
         _stats_pending.add(key)
     success = False
     try:
-        success, text = _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Proc)
+        success, text = _lookup_stats(action, args, bot_hash, target, user_id, prefix, settings, Proc, plugin_event)
         return text
     finally:
         with _stats_lock:
@@ -541,7 +542,7 @@ def handle_message(plugin_event, Proc):
     user_id = utils.get_sender_id_from_event(plugin_event)
     if action in STATS_ACTIONS:
         text = _stats_command(
-            action, args, config_bot_hash, target, user_id, settings['live_stats'], prefix, Proc,
+            action, args, config_bot_hash, target, user_id, settings['live_stats'], prefix, Proc, plugin_event,
         )
         if text:
             utils.reply_message(plugin_event, text)

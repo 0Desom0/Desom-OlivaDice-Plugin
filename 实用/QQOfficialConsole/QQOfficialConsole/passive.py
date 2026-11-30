@@ -61,55 +61,13 @@ class PassivePool:
         with self.store.session(bot_hash, chat_type, chat_id) as db:
             self.store._insert_token(db, chat_type, token)
 
-    def import_from(self, bot_hash, chat_type, chat_id, source_chat_type, source_chat_id,
-                    id_type, id_value, created_at=None):
-        """把同一条凭据从别的会话复制过来（群消息私聊回复）。
-
-        平台 2026-11-17 起群消息的 msg_id 也能用于发单聊消息，且与群内回复共用
-        次数上限。复制时要连已用次数和到期时间一起带过来，否则私聊这边从 0 开始数，
-        会比平台允许的多发。
-        """
-        with self.store.session(bot_hash, source_chat_type, source_chat_id) as db:
-            row = db.execute(
-                'SELECT * FROM passive_tokens WHERE id_type=? AND id_value=?',
-                (id_type, str(id_value)),
-            ).fetchone()
-            source = dict(row) if row else None
-        if source is None:
-            self.add(
-                bot_hash,
-                chat_type,
-                chat_id,
-                id_type,
-                id_value,
-                'GROUP_MESSAGE_CREATE_SHARED',
-                created_at=created_at,
-            )
-            return
-        with self.store.session(bot_hash, chat_type, chat_id) as db:
-            db.execute(
-                'DELETE FROM passive_tokens WHERE id_type=? AND id_value=?',
-                (id_type, str(id_value)),
-            )
-        self.add(
-            bot_hash,
-            chat_type,
-            chat_id,
-            id_type,
-            id_value,
-            'GROUP_MESSAGE_CREATE_SHARED',
-            created_at=source['created_at'],
-            used_count=source['used_count'],
-            max_count=source['max_count'],
-            expire_at=source['expire_at'],
-        )
-
     def candidates(self, bot_hash, chat_type, chat_id, now=None, limit=None):
         now = int(time.time() if now is None else now)
         with self.store.session(bot_hash, chat_type, chat_id) as db:
             self.store._prune_tokens(db)
             rows = db.execute(
-                'SELECT * FROM passive_tokens WHERE expire_at>? '
+                "SELECT * FROM passive_tokens WHERE expire_at>? "
+                "AND COALESCE(source_event, '') != 'GROUP_MESSAGE_CREATE_SHARED' "
                 'ORDER BY expire_at ASC, used_count ASC, created_at ASC',
                 (now,),
             ).fetchall()

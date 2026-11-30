@@ -98,6 +98,12 @@ def result(raw, channel=None):
         'ref_idx': ext.get('ref_idx'),
         'channel': channel,
         'pending_review': pending,
+        'http_status': data.get('http_status'),
+        'partial': not ok and bool(
+            data.get('partial') or data.get('message_id') or data.get('message_ids')
+            or (data.get('send_length_fallback') or {}).get('sent_parts', 0) > 1
+            or any(part.get('active') for part in data.get('results') or ())
+        ),
     }
     if not ok and keyword == '未知错误' and error:
         output['message'] = error[:1000]
@@ -113,6 +119,7 @@ def failure(keyword, message=None):
         'ref_idx': None,
         'channel': None,
         'pending_review': False,
+        'partial': False,
     }
     if message:
         data['message'] = str(message)[:1000]

@@ -2,7 +2,7 @@
 
 QQ 官方机器人的接口不会回吐机器人自己发过的消息，OlivOS 的 qqGuildv2 适配器
 也不产生 `group_message_sent` / `private_message_sent` 事件，所以只能包一层
-统一发送方法 `OlivOS.core.core.API.Event._Event__send`：
+适配器的普通发送入口 `event_action_common._send_qq_api`：
 
 - 它是 `send()` / `reply()` / 分段发送最终都会落到的那一层；
 - 发送成功后再落库，失败的不记（避免把没发出去的内容当成历史）。
@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import time
+from functools import wraps
 
 import OlivOS
 
@@ -105,6 +106,7 @@ def install(holder):
         return
     original = target._send_qq_api
 
+    @wraps(original)
     def send_api(*args, **kwargs):
         result = original(*args, **kwargs)
         try:

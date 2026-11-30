@@ -578,15 +578,29 @@ class Bridge:
             chat = self.store.upsert_chat(bot, 'qq_group', chat_id, **fields)
         return result, chat
 
-    def _group_reply_limit(self, bot, chat_id):
-        """群消息被动回复上限：普通成员 5 次、群主/管理员 50 次（2026-11-17 起）。"""
-        chat = self.store.get_chat(bot, 'qq_group', chat_id) or {}
-        # 角色记录超过 10 分钟就补一次；打开群会话时也会刷新，常规路径不额外打接口。
-        if time.time() - (chat.get('role_updated_at') or 0) >= 600:
-            result, refreshed = self._role(self._event(bot), bot, chat_id)
-            if result['ok'] and refreshed:
-                chat = refreshed
-        return 50 if chat.get('self_role') in ('admin', 'owner') else 5
+    def _inbound_reply(self, bot, chat_type, chat_id, local_id):
+        if type(local_id) is not int or local_id <= 0:
+            return None
+        with self.store.session(bot, chat_type, chat_id) as db:
+            row = db.execute(
+                "SELECT id, platform_message_id, sender_id, sender_name FROM messages "
+                "WHERE id=? AND direction='in' AND NOT recalled", (local_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def _reply_credential(bot, chat_type, chat_id, row, *, cross_chat=False):
+        msg_id = row.get('platform_message_id') if row else None
+        if not msg_id or str(msg_id).startswith('REFIDX_'):
+            return None
+        origin_lookup = getattr(sdkCommon, '_get_qq_passive_origin', None)
+        if origin_lookup is None:
+            # 旧核心可发普通同会话消息，但无法安全确认跨会话凭据的完整归属。
+            return None if cross_chat else str(msg_id)
+        origin = origin_lookup(str(bot), str(msg_id))
+        if origin and origin[:3] == (chat_type, str(chat_id), str(row['sender_id'])):
+            return str(msg_id)
+        return None
 
     def kick_group_member(self, bot_hash, group_openid, member_openid, blacklist=False):
         """把成员移出群聊，返回桥接结果。
@@ -955,8 +969,8 @@ class Bridge:
                 ),
             )
         if action == 'PassiveStatus':
-            limit = self._group_reply_limit(bot, chat_id) if chat_type == 'qq_group' else None
-            return dict(ok, token=self.pool.status(bot, chat_type, chat_id, limit=limit))
+            token = self.pool.status(bot, chat_type, chat_id) if chat_type == 'qq_private' else None
+            return dict(ok, token=token)
         if action == 'ListMembers' and not p.get('refresh'):
             return dict(ok, members=self.roster.list_members(bot, chat_type, chat_id, str(p.get('query') or '')))
         event = self._event(bot)
@@ -981,9 +995,23 @@ class Bridge:
                 isinstance(x, dict) and x.get('id') == 'all' for x in (p.get('at') or [])
             )
             payload = dict(p)
-            # 群聊被动回复条数按机器人在群里的角色封顶，普通成员 5 次、群主/管理员 50 次。
-            if chat_type == 'qq_group':
-                payload['passive_limit'] = self._group_reply_limit(bot, chat_id)
+            payload.pop('reply_msg_id', None)
+            direct = p.get('private_reply')
+            if direct is not None and not p.get('force_active'):
+                if chat_type != 'qq_private' or not isinstance(direct, dict):
+                    return errors.failure('参数无效')
+                group_id = direct.get('group_id')
+                if not isinstance(group_id, str) or not group_id:
+                    return errors.failure('参数无效')
+                row = self._inbound_reply(bot, 'qq_group', group_id, direct.get('message_id'))
+                if row is None or str(row['sender_id']) != chat_id:
+                    return errors.failure('消息不存在')
+                payload['reply_msg_id'] = self._reply_credential(bot, 'qq_group', group_id, row, cross_chat=True)
+                if not payload['reply_msg_id']:
+                    return errors.failure('回复过期', '原群消息的凭据已不可用，请从当前会话发送新消息')
+            elif not p.get('force_active') and p.get('reply_local_id') is not None:
+                row = self._inbound_reply(bot, chat_type, chat_id, p['reply_local_id'])
+                payload['reply_msg_id'] = self._reply_credential(bot, chat_type, chat_id, row)
             sender = Sender(event, self.pool, self.media)
             if at_all:
                 denied = (
@@ -1039,14 +1067,8 @@ class Bridge:
             # 私聊回复该消息的发送者；要求互为好友，有效期与次数按群消息规则算。
             if chat_type != 'qq_group':
                 return errors.failure('仅群消息支持私聊回复')
-            try:
-                local_id = int(p.get('message_id'))
-            except (TypeError, ValueError):
-                raise ValueError()
-            with self.store.session(bot, chat_type, chat_id) as db:
-                row = db.execute('SELECT * FROM messages WHERE id=?', (local_id,)).fetchone()
-                row = dict(row) if row else None
-            if row is None or row['direction'] != 'in' or row['recalled']:
+            row = self._inbound_reply(bot, chat_type, chat_id, p.get('message_id'))
+            if row is None:
                 return errors.failure('消息不存在')
             target = str(row['sender_id'] or '')
             platform_id = str(row['platform_message_id'] or '')
@@ -1062,26 +1084,13 @@ class Bridge:
                 display_name=row['sender_name'] or None,
                 last_message_at=int(time.time()),
             )
-            # 同一个 msg_id 在群里已经用掉的次数要带过来，两边共用一个上限。
-            self.pool.import_from(
-                bot,
-                'qq_private',
-                target,
-                chat_type,
-                chat_id,
-                'msg_id',
-                platform_id,
-                created_at=row['created_at'],
-            )
-            token = self.pool.status(
-                bot, 'qq_private', target, limit=self._group_reply_limit(bot, chat_id)
-            )
+            # 只返回选择项，不向单聊凭据池复制群消息，也不修改它的计数。
             return dict(
                 ok,
                 chat_type='qq_private',
                 chat_id=target,
                 display_name=row['sender_name'],
-                token=token,
+                private_reply={'group_id': chat_id, 'message_id': row['id']},
             )
         if action == 'Recall':
             # 官方接口只支持群聊消息撤回；单聊既不显示入口，这里也直接拒绝，不去打平台接口。

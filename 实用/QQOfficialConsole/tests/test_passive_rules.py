@@ -30,15 +30,18 @@ def console(tmp_path, monkeypatch):
     pool = passive.PassivePool(database)
     members = roster.Roster(database)
     images = media.MediaManager(tmp_path)
+    requests = []
     bridge = webui.Bridge(database, pool, members, images, proc)
     bridge._closed = threading.Event()
     monkeypatch.setattr(main, '_state', (database, pool, members, images, bridge))
     state = SimpleNamespace(bot=bot, proc=proc, store=database, pool=pool, roster=members,
-                            bridge=bridge, calls=[], role='admin', now=now)
+                            bridge=bridge, calls=[], requests=requests, role='admin', now=now)
 
     def request(method, url, **kwargs):
         parts = urlsplit(url)
         state.calls.append((method, parts.path))
+        if method == 'POST':
+            requests.append((parts.path, json.loads(kwargs['data'])))
         if parts.path.endswith('/bot_state'):
             response = {'member_role': state.role, 'allow_proactive_msg': True}
         else:
@@ -103,46 +106,71 @@ def test_group_token_counts_against_role_limit(console):
     assert c.pool.status(c.bot.hash, 'qq_group', 'group', limit=50)['max_count'] == 50
 
 
-def test_send_stops_after_five_replies_for_normal_member(console):
+def test_ordinary_send_leaves_legacy_group_pool_untouched(console):
     c = console
     c.role = 'member'
     c.store.upsert_chat(c.bot.hash, 'qq_group', 'group', self_role='member', role_updated_at=c.now)
     c.pool.add(c.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
-    for _ in range(5):
-        c.pool.mark_used(c.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
+    used = token_row(c, 'qq_group', 'group', 'token')['used_count']
     result = call(c, 'Send', kind='text', text='hello')
-    # 5 次用完就改走主动消息，不会拿同一条凭据去撞平台的次数上限。
+    assert token_row(c, 'qq_group', 'group', 'token')['used_count'] == used
     assert result['ok'] and result['channel'] == 'active'
 
 
-def test_import_from_copies_used_count_and_expiry(console):
+def test_legacy_group_copy_is_excluded_from_stream_candidates(console):
     c = console
-    c.pool.add(c.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
-    c.pool.mark_used(c.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
-    c.pool.mark_used(c.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
-
-    c.pool.import_from(c.bot.hash, 'qq_private', 'member-1', 'qq_group', 'group', 'msg_id', 'token')
-
-    source = token_row(c, 'qq_group', 'group', 'token')
-    copied = token_row(c, 'qq_private', 'member-1', 'token')
-    # 同一个 msg_id 在群里和私聊共用次数，复制时必须带上已用次数与到期时间。
-    assert copied['used_count'] == source['used_count'] == 2
-    assert copied['expire_at'] == source['expire_at']
+    c.pool.add(c.bot.hash, 'qq_private', 'member-1', 'msg_id', 'token', 'GROUP_MESSAGE_CREATE_SHARED')
+    assert c.pool.candidates(c.bot.hash, 'qq_private', 'member-1') == []
 
 
-def test_private_reply_registers_group_credential_for_sender(console):
+def test_private_reply_returns_selection_without_copying_group_credential(console):
     c = console
     local_id = incoming(c)
-    c.pool.mark_used(c.bot.hash, 'qq_group', 'group', 'msg_id', 'msg-1')
 
     result = call(c, 'PrivateReply', message_id=local_id)
 
     assert result['ok']
     assert (result['chat_type'], result['chat_id']) == ('qq_private', 'member-1')
     assert c.store.get_chat(c.bot.hash, 'qq_private', 'member-1')['display_name'] == '小明'
-    copied = token_row(c, 'qq_private', 'member-1', 'msg-1')
-    assert copied['used_count'] == 1
-    assert [(method, path) for method, path in c.calls] == [('GET', '/v2/groups/group/bot_state')]
+    assert result['private_reply'] == {'group_id': 'group', 'message_id': local_id}
+    assert token_row(c, 'qq_private', 'member-1', 'msg-1') is None
+    assert not c.calls
+
+
+def test_selected_group_reply_rejects_other_sender_or_unavailable_origin(console):
+    c = console
+    local_id = incoming(c)
+    direct = {'group_id': 'group', 'message_id': local_id}
+    result = call(c, 'Send', chat_type='qq_private', chat_id='other', text='hello', private_reply=direct)
+    assert not result['ok'] and result['keyword'] == '消息不存在'
+    result = call(c, 'Send', chat_type='qq_private', chat_id='member-1', text='hello', private_reply=direct)
+    assert not result['ok'] and result['keyword'] == '回复过期'
+    assert not c.calls
+
+
+def test_selected_group_reply_uses_source_sender_and_shared_sequence(console, monkeypatch):
+    c = console
+    monkeypatch.setitem(sdk.sdkSelfInfo, c.bot.hash, {'id': 'bot', 'username': 'bot'})
+    monkeypatch.setattr(sdk, '_get_qq_group_self_open_id', lambda *args, **kwargs: 'bot')
+    monkeypatch.setattr(sdk, '_enqueue_qq_group_tier1', lambda *args, **kwargs: None)
+    monkeypatch.setattr(sdk, '_enqueue_qq_group_warm', lambda *args, **kwargs: None)
+    packet = OlivOS.qqGuildv2SDK.PAYLOAD.rxPacket({
+        'op': 0, 's': 1, 't': 'GROUP_MESSAGE_CREATE',
+        'd': {'id': 'msg-1', 'group_openid': 'group', 'timestamp': c.now, 'content': 'hello',
+              'author': {'member_openid': 'member-1', 'username': '小明'}},
+    })
+    OlivOS.API.Event(OlivOS.qqGuildv2SDK.event(packet, c.bot))
+    local_id = incoming(c)
+    group = call(c, 'Send', text='group reply', reply_local_id=local_id)
+    assert group['ok'] and group['channel'] == 'passive'
+    selection = call(c, 'PrivateReply', message_id=local_id)['private_reply']
+    direct = call(c, 'Send', chat_type='qq_private', chat_id='member-1', text='private reply', private_reply=selection)
+    assert direct['ok'] and direct['channel'] == 'passive'
+    assert [path for path, _ in c.requests] == ['/v2/groups/group/messages', '/v2/users/member-1/messages']
+    assert [body['msg_id'] for _, body in c.requests] == ['msg-1', 'msg-1']
+    assert [body['msg_seq'] for _, body in c.requests] == [1, 2]
+    assert all('message_reference' not in body for _, body in c.requests)
+    assert token_row(c, 'qq_private', 'member-1', 'msg-1') is None
 
 
 def test_private_reply_rejects_outgoing_message(console):

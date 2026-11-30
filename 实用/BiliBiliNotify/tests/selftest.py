@@ -653,12 +653,13 @@ class PhaseOneSuite(Suite):
         self.assertEqual(op.send.call_args.args[2], f'[OP:image,file={path.resolve().as_uri()}]')
 
         qq_target = dict(GROUP, sdk='qqGuildv2_link', platform='qqGuild', chat_type='qq_group')
-        markdown = Mock(side_effect=({'active': True}, {'active': False}))
+        markdown = Mock(side_effect=({'active': True}, {'active': False, 'data': {'http_status': 400}}))
         qq = SimpleNamespace(indeAPI=SimpleNamespace(create_markdown_message=markdown))
         para = SimpleNamespace(image=lambda **kw: ('image', kw['file']), text=lambda text: ('text', text))
         api = SimpleNamespace(PARA=para, Message_templet=lambda _, parts: parts)
         plain = Mock(return_value={'active': True})
-        sdk = SimpleNamespace(event_action=SimpleNamespace(send_qq_msg=plain))
+        state = Mock(return_value={'active': True, 'data': {'response': {'allow_proactive_msg': True}}})
+        sdk = SimpleNamespace(event_action=SimpleNamespace(send_qq_msg=plain, get_qq_group_bot_state=state))
         with (patch.object(sender, '_event', return_value=qq),
               patch.object(sender.OlivOS, 'messageAPI', api, create=True),
               patch.object(sender.OlivOS, 'qqGuildv2SDK', sdk, create=True)):
@@ -667,9 +668,44 @@ class PhaseOneSuite(Suite):
             mark = markdown.call_args.kwargs
             self.assertEqual(mark['local_images'], {'cover': f'{config.PLUGIN_NAME}/generated/{path.name}'})
             self.assertEqual(mark['markdown']['content'], '{{cover}}')
+            self.assertNotIn('force_active', mark)
+            self.assertNotIn('force_active', plain.call_args.kwargs)
             self.assertFalse(plain.call_args.kwargs['allow_markdown'])
             parts = plain.call_args.args[2]
             self.assertEqual(parts, [('image', str(path.resolve()))])
+            self.assertTrue(sender.send_warning(self.proc, BOT, qq_target, '测试告警'))
+            self.assertNotIn('force_active', plain.call_args.kwargs)
+            state.return_value['data']['response']['allow_proactive_msg'] = False
+            markdown.reset_mock()
+            plain.reset_mock()
+            self.assertFalse(sender.send_warning(self.proc, BOT, qq_target, '测试告警'))
+            self.assertFalse(sender.send(self.proc, BOT, qq_target, 'dynamic', fields))
+            self.assertIsNone(sender.send(self.proc, BOT, qq_target, 'dynamic', fields, local_image=path))
+            markdown.assert_not_called()
+            plain.assert_not_called()
+            qq.data = SimpleNamespace(extend={'reply_msg_id': 'command-id'})
+            markdown.side_effect = ({'active': False, 'data': {'http_status': 400}},)
+            self.assertTrue(sender.send_local_image(self.proc, BOT, qq_target, path, reply_event=qq))
+            self.assertEqual(markdown.call_args.kwargs['msg_id'], 'command-id')
+            self.assertEqual(plain.call_args.kwargs['reply_msg_id'], 'command-id')
+            plain.reset_mock()
+
+            state.return_value['data']['response']['allow_proactive_msg'] = True
+            markdown.side_effect = None
+            for data in (
+                {'http_status': None}, {'http_status': 408}, {'http_status': 429}, {'http_status': 503},
+                {'http_status': 400, 'message_ids': ['sent']},
+                {'http_status': 400, 'send_length_fallback': {'sent_parts': 2}},
+                {'http_status': 400, 'results': [{'active': True, 'data': {'pending_review': True}}]},
+                {'http_status': 400, 'results': [{'active': False, 'data': {'http_status': 503}}]},
+            ):
+                with self.subTest(data=data):
+                    markdown.return_value = {'active': False, 'data': data}
+                    self.assertIsNone(sender.send(self.proc, BOT, qq_target, 'dynamic', fields, local_image=path))
+                    plain.assert_not_called()
+            markdown.side_effect = OSError
+            self.assertIsNone(sender.send(self.proc, BOT, qq_target, 'dynamic', fields, local_image=path))
+            plain.assert_not_called()
 
         request = SimpleNamespace(data=SimpleNamespace(), do_api=Mock(side_effect=(
             SimpleNamespace(body='{"status":"failed","retcode":100}'),
@@ -774,6 +810,18 @@ class PhaseOneSuite(Suite):
               patch.object(dynamic_render, 'render_dynamic_card') as render):
             self.assertEqual(notify.test_push(self.proc, BOT, '2', 'dynamic', targets=(GROUP,)), 'ok')
             render.assert_not_called()
+
+    def test_dynamic_card_unknown_delivery_does_not_send_original(self):
+        notice = notify._Notice('dynamic', {'name': '主播'}, '', raw_item={})
+        job = notify._Job(BOT, '2', 'dynamic', 1)
+        with (patch.object(notify.capabilities, 'can', return_value=True),
+              patch.object(sender, 'send', return_value=None) as send):
+            self.assertFalse(notify._send_notice(
+                self.proc, job, self.sid, GROUP, {'dynamic_image': True}, {}, notice,
+                {id(notice): Path('rendered.png')}, still_current=lambda: True,
+            ))
+            send.assert_called_once()
+            self.assertEqual(send.call_args.kwargs['local_image'], Path('rendered.png'))
 
 
 class ChainSuite(unittest.TestCase):
@@ -2457,6 +2505,7 @@ CASES = (
     (PhaseOneSuite, 'test_dynamic_png', '动态 PNG：长正文、九宫格、转发与 Opus'),
     (PhaseOneSuite, 'test_local_image_adapters', '双平台本地图、QQ 降级与 OneBot 队列清理'),
     (PhaseOneSuite, 'test_dynamic_delivery_reuse_and_fallback', '群动态图片复用、存档与失败回退'),
+    (PhaseOneSuite, 'test_dynamic_card_unknown_delivery_does_not_send_original', 'QQ 动态卡片结果未知时不重复推送'),
     (PhaseTwoSuite, 'test_brotli_dispatch_and_fans', 'Brotli 弹幕帧、事件回调隔离与粉丝快照接口'),
     (PhaseTwoSuite, 'test_stats_events_and_persistence', '直播全事件计量、WAL 持久化及弹幕清理'),
     (PhaseTwoSuite, 'test_stats_danmu_sender_precedence', '弹幕发送者优先级与匿名归属'),

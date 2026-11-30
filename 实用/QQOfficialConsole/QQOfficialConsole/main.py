@@ -370,7 +370,7 @@ def _incoming(event, proc, group):
     )
     token = (
         {'id_type': 'msg_id', 'id_value': str(msg_id), 'source_event': _event_type(event), 'created_at': created}
-        if msg_id
+        if msg_id and not group
         else None
     )
     database = _initialise(proc)[0]
@@ -382,7 +382,7 @@ def _incoming(event, proc, group):
 def _member_event(event, proc, increase):
     if not _valid(event) or not (getattr(event.data, 'extend', {}) or {}).get('flag_from_qq'):
         return
-    database, pool, members, _, bridge = _initialise(proc)
+    database, _, members, _, bridge = _initialise(proc)
     bot = event.bot_info.hash
     group = str(getattr(event.data, 'group_id', '') or '')
     if not group:
@@ -394,9 +394,6 @@ def _member_event(event, proc, increase):
     if typ == 'GROUP_ADD_ROBOT':
         database.enqueue_group_info(bot, group, enqueued_at=_timestamp(raw.get('timestamp')))
         bridge.wake_group_info()
-    event_id = (getattr(event.data, 'extend', {}) or {}).get('event_id')
-    if typ in ('GROUP_ADD_ROBOT', 'GROUP_MEMBER_ADD') and event_id:
-        pool.add(bot, 'qq_group', group, 'event_id', str(event_id), typ, _timestamp(raw.get('timestamp')))
     user = str(getattr(event.data, 'user_id', '') or '')
     if typ == 'GROUP_MEMBER_REMOVE' and user:
         members.remove_member(bot, 'qq_group', group, user)
@@ -409,7 +406,7 @@ def _button(event, proc):
         return
     ext = getattr(event.data, 'extend', {}) or {}
     typ, chat, event_id = ext.get('chat_type'), ext.get('chat_id'), ext.get('event_id')
-    if typ not in ('qq_group', 'qq_private') or not chat or not event_id:
+    if typ != 'qq_private' or not chat or not event_id:
         return
     database, pool, _, _, _ = _initialise(proc)
     bot = event.bot_info.hash

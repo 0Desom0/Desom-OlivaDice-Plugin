@@ -202,11 +202,11 @@ def _op_rejected(result):
     return isinstance(code, int) and code not in (0, 1)
 
 
-def _qq_plain(event, chat_id, parts):
+def _qq_plain(event, chat_id, parts, reply_msg_id=None):
     # adapter/qqGuild/qqGuildv2SDKGroup.py: Event.send 会自动尝试 Markdown，降级必须显式关掉它。
     message = OlivOS.messageAPI.Message_templet('olivos_para', parts)
     return OlivOS.qqGuildv2SDK.event_action.send_qq_msg(
-        event, chat_id, message, force_active=True, allow_markdown=False,
+        event, chat_id, message, reply_msg_id=reply_msg_id, allow_markdown=False,
     )
 
 
@@ -233,7 +233,48 @@ def _qq_ok(result):
     return isinstance(result, dict) and result.get('active') is True
 
 
-def _qq_send(proc, event, chat_id, chunk, path, still_current, image_dir='covers'):
+def _qq_rejected(result):
+    """只有确定整条消息未送达的拒收才允许换格式重发。"""
+    data = result.get('data') if isinstance(result, dict) else None
+    if not isinstance(data, dict):
+        return False
+    status = data.get('http_status')
+    if not isinstance(status, int) or not 400 <= status < 500 or status in (408, 429):
+        return False
+    length = data.get('send_length_fallback') or {}
+    return not (
+        data.get('partial') or data.get('pending_review') or data.get('message_id') or data.get('message_ids')
+        or length.get('sent_parts', 0) > 1
+        or any(not _qq_rejected(part) for part in data.get('results') or ())
+    ) and not _qq_ok(result)
+
+
+def _qq_group_state(event, chat_id, proc):
+    action = getattr(getattr(OlivOS, 'qqGuildv2SDK', None), 'event_action', None)
+    if action is None:
+        return {}
+    try:
+        result = action.get_qq_group_bot_state(event, chat_id)
+    except Exception as error:
+        store.log(proc, f'读取 QQ 群机器人状态失败：{type(error).__name__}', level=3)
+        return {}
+    if not _qq_ok(result):
+        return {}
+    response = (result.get('data') or {}).get('response')
+    if isinstance(response, dict) and isinstance(response.get('data'), dict):
+        response = response['data']
+    return response if isinstance(response, dict) else {}
+
+
+def _qq_push_allowed(event, chat_id, proc):
+    # 订阅和被动凭据都不能覆盖平台明确关闭的主动推送权限。
+    if _qq_group_state(event, chat_id, proc).get('allow_proactive_msg') is False:
+        store.log(proc, 'QQ 群已关闭主动消息，跳过订阅推送', level=3)
+        return False
+    return True
+
+
+def _qq_send(proc, event, chat_id, chunk, path, still_current, image_dir='covers', reply_msg_id=None):
     local_images = None
     if path is not None and _COVER in chunk:
         local_images = {'cover': Path(config.PLUGIN_NAME, image_dir, path.name).as_posix()}
@@ -241,24 +282,33 @@ def _qq_send(proc, event, chat_id, chunk, path, still_current, image_dir='covers
         # adapter/qqGuild/qqGuildv2SDKCommon.py: inde_interface.create_markdown_message。
         result = event.indeAPI.create_markdown_message(
             chat_type='qq_group', chat_id=chat_id, markdown={'content': chunk},
-            local_images=local_images, force_active=True, flag_log=False,
+            local_images=local_images, flag_log=False, msg_id=reply_msg_id,
         )
     except Exception as error:
-        store.log(proc, f'QQ Markdown 发送异常：{type(error).__name__}，尝试普通图文', level=3)
-    else:
-        if _qq_ok(result):
-            if isinstance(result.get('data'), dict) and result['data'].get('markdown_fallback'):
-                store.log(proc, 'QQ Markdown 上传失败，适配器已降级为普通图文', level=3)
-            return True
-        store.log(proc, f'QQ Markdown 发送失败：{_result_details(result)}，尝试普通图文', level=3)
-    parts = _plain_parts(chunk, path)
+        store.log(proc, f'QQ Markdown 发送结果未确认：{type(error).__name__}，不重发', level=3)
+        return None
+    if _qq_ok(result):
+        if (result.get('data') or {}).get('markdown_fallback'):
+            store.log(proc, 'QQ Markdown 已由适配器降级为普通图文', level=3)
+        return True
+    if not _qq_rejected(result):
+        store.log(proc, f'QQ Markdown 未确认全部送达：{_result_details(result)}，不重发', level=3)
+        return None
+    if (result.get('data') or {}).get('markdown_fallback'):
+        store.log(proc, f'QQ 适配器降级发送失败：{_result_details(result)}', level=3)
+        return False
+    store.log(proc, f'QQ Markdown 被拒收：{_result_details(result)}，尝试普通图文', level=3)
     if not _current(still_current):
         return False
-    result = _qq_plain(event, chat_id, parts)
-    if not _qq_ok(result):
-        store.log(proc, f'QQ 普通图文发送失败：{_result_details(result)}', level=3)
-        return False
-    return True
+    try:
+        result = _qq_plain(event, chat_id, _plain_parts(chunk, path), reply_msg_id=reply_msg_id)
+    except Exception as error:
+        store.log(proc, f'QQ 普通图文发送结果未确认：{type(error).__name__}', level=3)
+        return None
+    if _qq_ok(result):
+        return True
+    store.log(proc, f'QQ 普通图文发送失败：{_result_details(result)}', level=3)
+    return False if _qq_rejected(result) else None
 
 
 def _current(still_current):
@@ -311,23 +361,7 @@ def event_bot_is_group_admin(event, chat_id, *, sdk=None, proc=None):
     platform = getattr(event, 'platform', None)
     sdk = sdk or (platform.get('sdk', '') if isinstance(platform, dict) else '')
     if sdk == _QQ:
-        action = getattr(getattr(OlivOS, 'qqGuildv2SDK', None), 'event_action', None)
-        if action is None:
-            return False
-        try:
-            # adapter/qqGuild/qqGuildv2SDKGroup.py: get_qq_group_bot_state 返回机器人自身的 member_role。
-            result = action.get_qq_group_bot_state(event, chat_id)
-        except Exception as error:
-            store.log(proc, f'读取 QQ 群机器人身份失败：{type(error).__name__}', level=3)
-            return False
-        if not isinstance(result, dict) or result.get('active') is not True:
-            return False
-        data = result.get('data')
-        response = data.get('response') if isinstance(data, dict) else None
-        if isinstance(response, dict) and isinstance(response.get('data'), dict):
-            response = response['data']
-        if not isinstance(response, dict):
-            return False
+        response = _qq_group_state(event, chat_id, proc)
         return str(response.get('member_role') or '').strip().lower() in _ADMIN_ROLES
 
     base_info = getattr(event, 'base_info', None)
@@ -386,7 +420,9 @@ def _send_local_op(event, chat_id, chunk):
     return event.send('group', chat_id, chunk, flag_log=False)
 
 
-def send_local_image(proc, bot_hash, target, image_path, caption='', *, test=False, still_current=None):
+def send_local_image(proc, bot_hash, target, image_path, caption='', *, test=False, still_current=None,
+                     reply_event=None):
+    """None 表示 QQ 发送不应换内容重试，False 表示本次未送达。"""
     if not _supported(target) or not _current(still_current):
         return False
     staged = None
@@ -394,7 +430,7 @@ def send_local_image(proc, bot_hash, target, image_path, caption='', *, test=Fal
         path = Path(image_path).resolve()
         if not path.is_file():
             return False
-        event = _event(proc, bot_hash, target)
+        event = reply_event if reply_event is not None else _event(proc, bot_hash, target)
         qq = target['sdk'] == _QQ
         escape = _markdown_text if qq else _plain_text
         lines = [_push_url(url) if (url := _http_url(line)) else escape(line) for line in str(caption).splitlines()]
@@ -402,6 +438,11 @@ def send_local_image(proc, bot_hash, target, image_path, caption='', *, test=Fal
         if text and test:
             text = escape(message_custom.TEXT['test_prefix']) + text
         if qq:
+            if reply_event is None and not _qq_push_allowed(event, _group_id(target), proc):
+                return None
+            reply_msg_id = None
+            if reply_event is not None:
+                reply_msg_id = (getattr(reply_event.data, 'extend', None) or {}).get('reply_msg_id')
             root = (config.IMAGE_ROOT.parent / 'generated').resolve()
             if path.parent != root:
                 root.mkdir(parents=True, exist_ok=True)
@@ -411,7 +452,7 @@ def send_local_image(proc, bot_hash, target, image_path, caption='', *, test=Fal
                 path = staged
             return _current(still_current) and _qq_send(
                 proc, event, _group_id(target), '\n'.join(filter(None, (_COVER, text))), path, still_current,
-                image_dir='generated',
+                image_dir='generated', reply_msg_id=reply_msg_id,
             )
         chunk = '\n'.join(filter(None, (f'[OP:image,file={path.as_uri()}]', text)))
         if not _current(still_current):
@@ -443,6 +484,8 @@ def send(proc, bot_hash, target, kind, fields, *, image='', at_all=False, subscr
     path = None
     try:
         event = _event(proc, bot_hash, target)
+        if sdk == _QQ and not _qq_push_allowed(event, chat_id, proc):
+            return False
         image = _http_url(image) if kind != 'end' else ''
         image_segment = ''
         if sdk == _QQ and image:
@@ -494,6 +537,8 @@ def send_warning(proc, bot_hash, target, text, *, still_current=None):
     try:
         event = _event(proc, bot_hash, target)
         chat_id = _group_id(target)
+        if target['sdk'] == _QQ and not _qq_push_allowed(event, chat_id, proc):
+            return False
         text = _plain_text(text)
         if not _current(still_current):
             return False

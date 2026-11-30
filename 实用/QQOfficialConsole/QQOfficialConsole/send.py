@@ -1,7 +1,8 @@
-"""QQ 群/C2C 发送；凭据池和临时图片通过构造参数注入。"""
+"""QQ 群/C2C 发送；流式凭据与临时图片通过构造参数注入。"""
 
 import re
 from contextlib import nullcontext
+from inspect import signature
 from types import SimpleNamespace
 
 import OlivOS
@@ -53,26 +54,47 @@ class Sender:
             api.metadata.openid = str(chat_id)
         return api
 
-    def _dispatch(self, api, chat_type, chat_id, token):
+    def _ordinary(self, payload, make_api):
+        api = make_api()
+        msg_id = payload.get('reply_msg_id') if not payload.get('force_active') else None
+        raw = self._send_qq_api(
+            api, payload['chat_type'], payload['chat_id'], msg_id, None,
+            allow_active_fallback=bool(msg_id), use_pool=not payload.get('force_active'),
+        )
+        data = raw.get('data') or {}
+        channel = data.get('qq_delivery') or (
+            'passive' if getattr(api.data, 'msg_id', None) or getattr(api.data, 'event_id', None) else 'active'
+        )
+        return errors.result(raw, channel)
+
+    def _send_qq_api(self, api, chat_type, chat_id, msg_id, event_id, *, allow_active_fallback, use_pool):
+        dispatch = self.action._send_qq_api
+        options = {'allow_active_fallback': allow_active_fallback}
+        # 已发布的旧核心没有该私有参数；旧核心维持 SDK 原有的路由能力。
+        if 'use_passive_pool' in signature(dispatch).parameters:
+            options['use_passive_pool'] = use_pool
+        return dispatch(self.event, api, chat_type, chat_id, msg_id, event_id, **options)
+
+    def _dispatch_stream(self, api, chat_type, chat_id, token):
         msg_id = token['id_value'] if token and token['id_type'] == 'msg_id' else None
         event_id = token['id_value'] if token and token['id_type'] == 'event_id' else None
         # 明确禁止 SDK 提前回退主动；失败交由本模块换下一条凭据。
-        return self.action._send_qq_api(
-            self.event,
+        return self._send_qq_api(
             api,
             chat_type,
             chat_id,
             msg_id,
             event_id,
             allow_active_fallback=False,
+            use_pool=False,
         )
 
-    def _tokens(self, bot_hash, chat_type, chat_id, force, limit=None):
+    def _tokens(self, bot_hash, chat_type, chat_id, force):
         if force or self.pool is None:
             return []
-        return self.pool.candidates(bot_hash, chat_type, chat_id, limit=limit)
+        return self.pool.candidates(bot_hash, chat_type, chat_id)
 
-    def _attempt(self, payload, make_api, stream=False, stream_parts=None):
+    def _attempt_stream(self, payload, make_api, stream_parts):
         bot_hash = payload['bot_hash']
         chat_type, chat_id = payload['chat_type'], payload['chat_id']
         lock = self.pool.send_lock(bot_hash, chat_type, chat_id) if self.pool else nullcontext()
@@ -82,7 +104,6 @@ class Sender:
                 chat_type,
                 chat_id,
                 payload.get('force_active', False),
-                payload.get('passive_limit'),
             )
             for token in [*tokens, None]:
                 api = make_api()
@@ -94,17 +115,19 @@ class Sender:
                     token['id_value'],
                 ):
                     continue
-                raw = self._dispatch(api, chat_type, chat_id, token)
-                channel = 'stream' if stream else ('passive' if token else 'active')
-                result = errors.result(raw, channel)
+                raw = self._dispatch_stream(api, chat_type, chat_id, token)
+                result = errors.result(raw, 'stream')
                 if result['ok']:
-                    if stream_parts and len(stream_parts) > 1:
+                    if len(stream_parts) > 1:
                         return self._finish_stream(payload, make_api, api, result, stream_parts)
-                    return result, api.res_code
+                    return result
                 data = raw.get('data') or {}
+                status = result['http_status']
+                if status in (408, 429) or (status is not None and status >= 500):
+                    return result
                 local = data.get('error') or ''
                 code = result['error_code']
-                invalid = code in {
+                invalid = status is not None and code in {
                     304103,
                     40034005,
                     40034024,
@@ -124,8 +147,8 @@ class Sender:
                 if token and invalid:
                     self.pool.invalidate(bot_hash, chat_type, chat_id, token['id_type'], token['id_value'])
                     continue
-                return result, api.res_code
-        return errors.failure('未知错误'), None
+                return result
+        return errors.failure('未知错误')
 
     def _finish_stream(self, payload, make_api, first_api, first_result, parts):
         """同一条流只消耗一次被动凭据和 SDK 消息序号。"""
@@ -134,7 +157,7 @@ class Sender:
         if not message_id:
             result = errors.failure('发送异常', '流式首片未返回消息ID')
             result.update(channel='stream', ref_idx=ref_idx, stream_started=True)
-            return result, first_api.res_code
+            return result
         for index, part in enumerate(parts[1:], 1):
             try:
                 api = make_api()
@@ -153,14 +176,14 @@ class Sender:
             except Exception:
                 result = errors.failure('发送异常')
                 result.update(channel='stream', message_id=message_id, ref_idx=ref_idx, stream_started=True)
-                return result, None
+                return result
             result['message_id'] = message_id
             result['ref_idx'] = result['ref_idx'] or ref_idx
             ref_idx = result['ref_idx']
             if not result['ok']:
                 result['stream_started'] = True
-                return result, api.res_code
-        return result, api.res_code
+                return result
+        return result
 
     def send(self, payload):
         self.sent_images = []
@@ -236,7 +259,7 @@ class Sender:
                     api.data.message_reference = {'message_id': quote_id}
                 return api
 
-            return self._attempt(payload, card_api)[0]
+            return self._ordinary(payload, card_api)
         text = payload.get('markdown' if kind == 'markdown' else 'text', '')
         if not isinstance(text, str):
             return errors.failure('参数无效')
@@ -316,7 +339,7 @@ class Sender:
                         api.data.message_reference = {'message_id': quote_id}
                     return api
 
-                return self._attempt(payload, make_api)[0]
+                return self._ordinary(payload, make_api)
             if images and original_kind == 'text':
                 kind = 'markdown'
                 markers = ['img_0']
@@ -346,7 +369,8 @@ class Sender:
                         api.data.content = text
                     return api
 
-                if chat_type == 'qq_private' and not images and keyboard is None and not quote_id:
+                if chat_type == 'qq_private' and not (images or keyboard is not None or quote_id
+                                                      or payload.get('reply_msg_id')):
                     parts = [text[i:i + 500] for i in range(0, len(text), 500)] if kind == 'markdown' else [text]
 
                     def stream_api():
@@ -358,12 +382,18 @@ class Sender:
                         api.data.is_wakeup = True if payload.get('is_wakeup') is True else None
                         return api
 
-                    result, status = self._attempt(payload, stream_api, stream=True, stream_parts=parts)
-                    if (result['ok'] or result.get('stream_started') or result['error_code'] in (40007, 50002)
-                            or status is None or status >= 500):
+                    result = self._attempt_stream(payload, stream_api, parts)
+                    status = result.get('http_status')
+                    if (result['ok'] or result['partial'] or result.get('stream_started')
+                            or result['error_code'] in (40007, 50002)
+                            or status is None or not 400 <= status < 500 or status in (408, 429)):
                         return result
-                result, status = self._attempt(payload, ordinary)
-                cleanup_uploaded = result['ok'] or (status is not None and status < 500)
+                result = self._ordinary(payload, ordinary)
+                status = result['http_status']
+                cleanup_uploaded = result['ok'] or (
+                    status is not None and 400 <= status < 500 and status not in (408, 429)
+                    and not result['partial']
+                )
                 return result
             finally:
                 if uploaded and cleanup_uploaded:

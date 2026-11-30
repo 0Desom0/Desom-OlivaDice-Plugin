@@ -12,7 +12,7 @@ import pytest
 from OlivOS.adapter.qqGuild import qqGuildv2SDKCommon as sdk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from QQOfficialConsole import errors, media, passive, send, store
+from QQOfficialConsole import errors, media, outgoing, passive, send, store
 
 
 @pytest.fixture
@@ -46,6 +46,10 @@ def harness(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sdk, 'getTokenNow', lambda bot_info: 'local-token')
     monkeypatch.setattr(sdk.req, 'request', request)
+    monkeypatch.setitem(sdk.sdkSelfInfo, bot.hash, {'id': 'bot', 'username': 'bot'})
+    monkeypatch.setattr(sdk, '_get_qq_group_self_open_id', lambda *args, **kwargs: 'bot')
+    monkeypatch.setattr(sdk, '_enqueue_qq_group_tier1', lambda *args, **kwargs: None)
+    monkeypatch.setattr(sdk, '_enqueue_qq_group_warm', lambda *args, **kwargs: None)
     sender = send.Sender(event, pool, attachments)
     state = SimpleNamespace(bot=bot, event=event, pool=pool, media=attachments, sender=sender,
                             calls=calls, replies=replies)
@@ -56,6 +60,22 @@ def harness(tmp_path, monkeypatch):
 def payload(h, **kw):
     return {'bot_hash': h.bot.hash, 'chat_type': 'qq_group', 'chat_id': 'group',
             'kind': 'text', 'text': 'hello', **kw}
+
+
+def incoming(h, msg_id, *, chat_type='qq_group', age=0):
+    private = chat_type == 'qq_private'
+    if not private:
+        permission = OlivOS.qqGuildv2SDK.PAYLOAD.rxPacket({
+            'op': 0, 's': 1, 't': 'GROUP_MSG_RECEIVE',
+            'd': {'group_openid': 'group', 'timestamp': int(time.time())},
+        })
+        OlivOS.API.Event(OlivOS.qqGuildv2SDK.event(permission, h.bot))
+    packet = OlivOS.qqGuildv2SDK.PAYLOAD.rxPacket({
+        'op': 0, 's': 1, 't': 'C2C_MESSAGE_CREATE' if private else 'GROUP_MESSAGE_CREATE',
+        'd': {'id': msg_id, 'author': {'member_openid': 'member', 'user_openid': 'user', 'allow_proactive_msg': True},
+              'group_openid': 'group', 'content': 'incoming', 'timestamp': int(time.time()) - age},
+    })
+    return OlivOS.API.Event(OlivOS.qqGuildv2SDK.event(packet, h.bot))
 
 
 def upload(h):
@@ -78,7 +98,7 @@ def card(**content):
 
 def test_card_group_passive_retry_quote_keyboard(harness):
     h = harness
-    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
+    incoming(h, 'token')
     h.event.data.group_id = 'group'
     h.event.data.extend = {'qq_message_id': 'original', 'qq_msg_idx': 'REFIDX_original'}
     keyboard = {'content': {'rows': [{'buttons': [{'action': {'permission': {'type': 2}}}]}]}}
@@ -98,12 +118,13 @@ def test_card_group_passive_retry_quote_keyboard(harness):
 
 def test_card_private_ordinary_post(harness):
     h = harness
-    h.pool.add(h.bot.hash, 'qq_private', 'user', 'event_id', 'event')
+    incoming(h, 'incoming', chat_type='qq_private')
     result = h.sender.send(payload(h, chat_type='qq_private', chat_id='user', kind='card', card=card()))
     assert result['ok'] and result['channel'] == 'passive'
     url, body = sent_requests(h)[0]
     assert url.endswith('/users/user/messages')
-    assert body['msg_type'] == 8 and body['card'] == card() and body['event_id'] == 'event'
+    assert body['msg_type'] == 8 and body['card'] == card() and body['msg_id'] == 'incoming'
+    assert not h.pool.candidates(h.bot.hash, 'qq_private', 'user')
 
 
 def test_card_private_active_default_type_quote_keyboard(harness):
@@ -169,52 +190,81 @@ def test_card_invalid_keyboard_quote_and_uploaded_image(harness):
 
 def test_card_http_failure_does_not_retry_unrelated_error(harness):
     h = harness
-    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
+    incoming(h, 'token')
     h.replies.append((400, {'code': 40034006, 'message': 'blocked'}))
     result = h.sender.send(payload(h, kind='card', card=card()))
     assert not result['ok'] and result['keyword'] == '内容违规'
     assert len(sent_requests(h)) == 1
-    assert len(h.pool.candidates(h.bot.hash, 'qq_group', 'group')) == 1
+    assert sent_requests(h)[0][1]['msg_id'] == 'token'
 
 
 def test_passive_pool_retries_invalid_credentials_then_active(harness):
     h = harness
-    now = int(time.time())
-    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'first', created_at=now - 2)
-    h.pool.add(h.bot.hash, 'qq_group', 'group', 'event_id', 'second', created_at=now - 1)
+    incoming(h, 'first', age=2)
+    incoming(h, 'second', age=1)
     h.replies.extend([(400, {'code': 40034024, 'message': 'expired'}),
-                      (400, {'code': 40034025, 'message': 'expired'}),
+                      (400, {'code': 40034024, 'message': 'expired'}),
                       (200, {'id': 'sent'})])
     result = h.sender.send(payload(h))
     assert result['ok'] and result['channel'] == 'active' and result['message_id'] == 'sent'
     bodies = [body for _, body in sent_requests(h)]
     assert bodies[0]['msg_id'] == 'first' and bodies[0]['msg_seq'] == 1
-    assert bodies[1]['event_id'] == 'second'
+    assert bodies[1]['msg_id'] == 'second'
     assert 'msg_id' not in bodies[2] and 'event_id' not in bodies[2]
-    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group') == []
 
 
 def test_passive_unrelated_error_does_not_retry(harness):
     h = harness
-    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'token')
+    incoming(h, 'token')
     h.replies.append((400, {'code': 40034006, 'message': 'blocked'}))
     result = h.sender.send(payload(h))
     assert not result['ok'] and result['keyword'] == '内容违规'
     assert len(sent_requests(h)) == 1
-    assert len(h.pool.candidates(h.bot.hash, 'qq_group', 'group')) == 1
+    assert sent_requests(h)[0][1]['msg_id'] == 'token'
 
 
 def test_force_active_bypasses_available_token(harness):
     h = harness
-    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'unused')
+    incoming(h, 'unused')
     result = h.sender.send(payload(h, force_active=True))
     assert result['ok'] and result['channel'] == 'active'
     assert 'msg_id' not in sent_requests(h)[0][1]
-    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group')[0]['used_count'] == 0
+    result = h.sender.send(payload(h))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert sent_requests(h)[1][1]['msg_id'] == 'unused'
+    assert sent_requests(h)[1][1]['msg_seq'] == 1
+
+
+def test_runtime_send_hook_preserves_shared_pool_signature(harness, monkeypatch):
+    h = harness
+    common = sdk.event_action_common
+    monkeypatch.setattr(OlivOS, outgoing._STATE_KEY, None, raising=False)
+    monkeypatch.setattr(outgoing, '_trace', lambda *_: None)
+    monkeypatch.setattr(common, outgoing._HOOK_FLAG, False, raising=False)
+    monkeypatch.setattr(common, '_send_qq_api', staticmethod(common._send_qq_api))
+    outgoing.install(None)
+    incoming(h, 'hook-token')
+    result = h.sender.send(payload(h))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert sent_requests(h)[0][1]['msg_id'] == 'hook-token'
+
+
+def test_revoked_group_proactive_grant_does_not_use_history(harness):
+    h = harness
+    incoming(h, 'token')
+    sdk._record_qq_pool_permission(h.bot.hash, 'qq_group', 'group', False, int(time.time()))
+    h.replies.append((403, {'code': 40034105, 'message': 'active rejected'}))
+    result = h.sender.send(payload(h))
+    assert not result['ok'] and result['keyword'] == '主动无权限'
+    assert len(sent_requests(h)) == 1 and 'msg_id' not in sent_requests(h)[0][1]
+    result = h.sender.send(payload(h, reply_msg_id='token'))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert sent_requests(h)[1][1]['msg_id'] == 'token'
+    assert sent_requests(h)[1][1]['msg_seq'] == 1
 
 
 @pytest.mark.parametrize('status,code,fallback', [(400, 22006, True), (400, 40007, False),
-                                                    (429, 50002, False), (500, 50001, False)])
+                                                    (429, 50002, False), (429, 22006, False), (500, 50001, False)])
 def test_private_stream_fallback_policy(harness, status, code, fallback):
     h = harness
     h.replies.append((status, {'code': code, 'message': 'stream failure'}))

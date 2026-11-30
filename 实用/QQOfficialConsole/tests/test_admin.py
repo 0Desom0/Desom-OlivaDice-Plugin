@@ -250,7 +250,7 @@ def test_failed_second_request_page_does_not_replace_cached_requests(console):
 
 
 @pytest.mark.parametrize('event_type', ['GROUP_ADD_ROBOT', 'GROUP_MEMBER_ADD'])
-def test_group_join_event_id_used_for_bridge_send(console, event_type):
+def test_group_join_event_id_not_used_for_ordinary_bridge_send(console, event_type):
     c = console
     event = SimpleNamespace(platform={'sdk': 'qqGuildv2_link'}, bot_info=c.bot,
         data=SimpleNamespace(group_id='group', user_id='joined',
@@ -258,13 +258,11 @@ def test_group_join_event_id_used_for_bridge_send(console, event_type):
                                      'qq_event_data': {'timestamp': c.now}}),
         sdk_event=SimpleNamespace(payload=SimpleNamespace(data=SimpleNamespace(t=event_type))))
     main.Event.group_member_increase(event, c.proc)
-    candidates = c.pool.candidates(c.bot.hash, 'qq_group', 'group')
-    assert len(candidates) == 1 and candidates[0]['id_type'] == 'event_id'
-    assert candidates[0]['id_value'] == 'join-event' and candidates[0]['source_event'] == event_type
+    assert not c.pool.candidates(c.bot.hash, 'qq_group', 'group')
     result = call(c, 'Send', kind='text', text='welcome')
-    assert result['ok'] and result['channel'] == 'passive'
+    assert result['ok'] and result['channel'] == 'active'
     posts = [body for method, path, _, body in c.calls if method == 'POST' and path.endswith('/messages')]
-    assert len(posts) == 1 and posts[0]['event_id'] == 'join-event' and 'msg_id' not in posts[0]
+    assert len(posts) == 1 and 'event_id' not in posts[0] and 'msg_id' not in posts[0]
 
 
 def test_successful_recall_marks_record_without_deleting_content(console):
