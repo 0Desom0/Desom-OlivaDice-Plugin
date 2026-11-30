@@ -10,8 +10,23 @@ help_text = '''【CelestePlugin 帮助】
 【挑图池 Pools】    .clst 帮助 池子
 【无尽 Endless】    .clst 帮助 无尽
 【管理 Manage】     .clst 帮助 管理
+【金榜 Golden】     .clst 帮助 金榜 / .clst help golden
 
 也可以直接点消息下面的按钮。'''
+
+
+golden_help_commands = (
+    ('地图金榜', ('.clst 金榜 <图名>', '.clst gb <图名>', '.clst gist <图名>')),
+    ('按地图 ID 或链接直查', ('.clst 金榜 编号 <ID/链接>', '.clst gb id <ID/链接>')),
+    ('玩家金榜', ('.clst 金榜 玩家 <名称>', '.clst gb player <名称>')),
+    ('历史榜（国内 + 国外）', ('.clst 历史 <图名>', '.clst hist <图名>')),
+    ('仅国外历史榜', ('.clst 国外历史 <图名>', '.clst hisy <图名>')),
+    ('仅国内历史榜', ('.clst 国内历史 <图名>', '.clst cnhist <图名>', '.clst histcn <图名>')),
+    ('历史榜按 ID 直查', ('.clst 历史 编号 <ID/链接>', '.clst hist id <ID/链接>')),
+    ('历史榜玩家查询', ('.clst 历史 玩家 <名称>', '.clst hist player <名称>')),
+    ('国内在线', ('.clst 在线', '.clst online')),
+    ('国内 + 国外在线', ('.clst 在线 全部', '.clst online all')),
+)
 
 
 help_topic_plain = {
@@ -43,6 +58,9 @@ help_topic_plain = {
 .clst on / off                开启 / 关闭插件
 .clst 更新 / update           骰主限定：手动重建本地索引
 群主、群管或骰主可修改开关。''',
+    'golden': '\n'.join(
+        ['【金榜 Golden】', *(f'{" / ".join(commands)}  {label}' for label, commands in golden_help_commands)]
+    ),
 }
 
 
@@ -71,3 +89,9 @@ endless_help_text = '''【Celeste Endless 帮助】
 .clst 无尽 放弃 / endless giveup         立即失败并记录本局分数
 .clst 无尽 结束 / endless end            主动结束、记录分数并清除进度
 .clst 无尽 记录 / endless record         查看上次、最佳分数和记录局数'''
+
+
+golden_no_map = '没有对应的图。'
+golden_no_player = '没有对应的玩家。'
+golden_unavailable = '金榜或历史榜数据暂不可用，请稍后再试。'
+golden_stale = '数据稍旧。'

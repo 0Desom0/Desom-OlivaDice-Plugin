@@ -1,0 +1,1027 @@
+# -*- encoding: utf-8 -*-
+"""金榜、历史榜及在线榜的跨站匹配与消息编排。"""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import math
+import os
+import re
+import threading
+import unicodedata
+from urllib.parse import quote, urljoin, urlsplit
+
+from . import config, function, golden_clients as clients, message_custom, render, tier, utils
+
+
+ALIASES = {
+    'gb': 'gb', 'gist': 'gb', '金榜': 'gb',
+    'hist': 'hist', '历史': 'hist', 'hisy': 'hisy', '国外历史': 'hisy',
+    'cnhist': 'cnhist', 'histcn': 'cnhist', '国内历史': 'cnhist',
+    'online': 'online', '在线': 'online',
+}
+HISTORY_SOURCES = {'hist': ('hisy', 'cnhist'), 'hisy': ('hisy',), 'cnhist': ('cnhist',)}
+HOSTS = {'gb': 'https://goldberries.net', 'gist': 'https://cngist.com',
+         'hisy': 'https://www.hardclears.com', 'cnhist': 'https://bbs.celemiao.com'}
+_SUFFIX = re.compile(r'\s*(?:\[\s*(?:f?c|v?\d+(?:\.\d+)+)\s*\]|\(\s*(?:f?c|v?\d+(?:\.\d+)+)\s*\))$', re.I)
+_YEAR = re.compile(r'\b(?:19|20)[0-9]{2}\b')
+_INDEX_LOCK = threading.Lock()
+_index_cache = None
+_weg_file_stamp = None
+_weg_file_data = {}
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def records(value, key=None):
+    if key is not None and isinstance(value, dict):
+        value = value.get(key)
+    return (item for item in value if isinstance(item, dict)) if isinstance(value, list) else iter(())
+
+
+def text(value):
+    return str(value).strip() if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ''
+
+
+def url(value):
+    value = text(value)
+    if any(c.isspace() or ord(c) < 32 for c in value):
+        return ''
+    try:
+        parts = urlsplit(value)
+        return value if parts.scheme in ('https', 'http') and parts.hostname and not parts.username else ''
+    except ValueError:
+        return ''
+
+
+def mod_id(value):
+    if not url(value):
+        return None
+    parts = urlsplit(value)
+    if parts.hostname not in ('gamebanana.com', 'www.gamebanana.com'):
+        return None
+    match = re.fullmatch(r'/mods/([0-9]{1,12})/?', parts.path, re.I)
+    return int(match[1]) if match else None
+
+
+def mod_url(number):
+    return f'https://gamebanana.com/mods/{number}'
+
+
+def number(value):
+    raw = text(value)
+    return int(raw) if re.fullmatch(r'[0-9]{1,12}', raw) else None
+
+
+def site_link(source, route, identifier):
+    return f'{HOSTS[source]}/{route}/{quote(text(identifier), safe="")}'
+
+
+def tokens(value):
+    title = unicodedata.normalize('NFKC', text(value)).casefold()
+    while (match := _SUFFIX.search(title)) is not None:
+        title = title[:match.start()]
+    words = re.findall(r'[^\W_]+', title, re.UNICODE)
+    if len(words) > 1 and words[0] in ('a', 'an', 'the'):
+        words.pop(0)
+    return tuple(words)
+
+
+def normalize(value):
+    return ''.join(tokens(value))
+
+
+def _distance_at_most_two(left, right):
+    if abs(len(left) - len(right)) > 2:
+        return 3
+    previous = {i: i for i in range(min(len(right), 2) + 1)}
+    for i, char in enumerate(left, 1):
+        current = {0: i} if i <= 2 else {}
+        for j in range(max(1, i - 2), min(len(right), i + 2) + 1):
+            current[j] = min(previous.get(j, 3) + 1, current.get(j - 1, 3) + 1,
+                             previous.get(j - 1, 3) + (char != right[j - 1]))
+        if min(current.values(), default=3) > 2:
+            return 3
+        previous = current
+    return previous.get(len(right), 3)
+
+
+def title_score(query, query_words, title, title_words):
+    if not query or not title:
+        return 0
+    if query == title:
+        return 100
+    score = 0
+    if title.startswith(query):
+        score = 90 - (len(title) - len(query))
+    position = title.find(query)
+    if position > 0:
+        score = max(score, 80 - position)
+    if title in query:
+        score = max(score, 70)
+    if len(query_words) > 1 and all(word in title_words for word in query_words):
+        score = max(score, 75)
+    if score >= 55:
+        return score
+    distance = _distance_at_most_two(query, title)
+    return max(score, 60 - 5 * distance) if distance <= min(2, len(query) - 1) else max(0, score)
+
+
+@dataclass(frozen=True)
+class Entry:
+    source: str
+    key: str
+    name: str
+    author: str
+    year: str
+    gamebanana_id: int | None
+    titles: tuple
+    raw: dict
+
+    @property
+    def primary(self):
+        return self.titles[0][0]
+
+
+def _entry(source, raw, campaign=None):
+    if source == 'hisy':
+        key = raw.get('slug')
+        author = obj(raw.get('creator')).get('name')
+        link = raw.get('gamebananaUrl')
+    elif source == 'cnhist':
+        key = raw.get('slug')
+        author = raw.get('author')
+        link = raw.get('publishUrl')
+    elif source == 'gb':
+        key = raw.get('id')
+        author = raw.get('author_gb_name') or obj(campaign).get('author_gb_name')
+        link = raw.get('url') or obj(campaign).get('url')
+    elif source == 'gist':
+        key = raw.get('id')
+        author = raw.get('author') or obj(campaign).get('author')
+        link = raw.get('url') if mod_id(raw.get('url')) else obj(campaign).get('gameBananaUrl')
+    else:
+        key = raw.get('weg_id')
+        author = raw.get('author')
+        link = raw.get('page_url')
+    aliases = raw.get('searchAliases')
+    names = (raw.get('name'), raw.get('cnName'), *(aliases if isinstance(aliases, list) else ()))
+    titles = tuple(dict.fromkeys((''.join(words), words) for name in names if (words := tokens(name))))
+    if not text(key) or not titles:
+        return None
+    date = text(raw.get('releaseDate') or raw.get('date_created') or raw.get('createdAt'))
+    if not date and (created := number(raw.get('created_at'))) and created < 10_000_000_000:
+        date = datetime.fromtimestamp(created, timezone.utc).strftime('%Y')
+    year = _YEAR.search(date)
+    return Entry(source, text(key), text(raw.get('name') or raw.get('cnName')), text(author),
+                 year[0] if year else '', mod_id(link), titles, raw)
+
+
+def _score_entry(entry, query, words, author, year):
+    entry_author = normalize(entry.author)
+    if author and entry_author and author not in entry_author:
+        return 0
+    if year and entry.year and year != entry.year:
+        return 0
+    score = max(title_score(query, words, title, title_words) for title, title_words in entry.titles)
+    if entry_author:
+        if author and author in entry_author:
+            score += 10 if score else 0
+        elif query.endswith(entry_author) and len(query) > len(entry_author):
+            short = query[:-len(entry_author)]
+            if any(short == title for title, _ in entry.titles):
+                score = max(score, 110)
+    if score and year and entry.year == year:
+        score += 8
+    return score
+
+
+def _same_map(left, right):
+    if left.source == right.source:
+        return left.key == right.key
+    if left.gamebanana_id and right.gamebanana_id and left.gamebanana_id != right.gamebanana_id:
+        return False
+    same_mod = left.gamebanana_id and left.gamebanana_id == right.gamebanana_id
+    same_author = bool(left.author and right.author and normalize(left.author) == normalize(right.author))
+    same_title = left.primary == right.primary
+    if not same_title:
+        if not (same_mod or same_author):
+            return False
+        if not ({x[0] for x in left.titles} & {x[0] for x in right.titles}):
+            return False
+    if left.author and right.author and not same_author:
+        # WEGFan 是投稿者，不能拿图包发布账号与单图作者比对。
+        if not (same_mod and 'weg' in (left.source, right.source)):
+            return False
+    return bool(same_mod) or not (left.year and right.year and abs(int(left.year) - int(right.year)) > 1)
+
+
+class TitleIndex:
+    def __init__(self, entries):
+        self.entries = tuple(entries)
+        self.by_name = defaultdict(list)
+        self.by_mod = defaultdict(list)
+        self.by_key = {}
+        for entry in self.entries:
+            for name in {title for title, _ in entry.titles}:
+                self.by_name[name].append(entry)
+            if entry.gamebanana_id is not None:
+                self.by_mod[entry.gamebanana_id].append(entry)
+            self.by_key[entry.source, entry.key] = entry
+
+    def related(self, anchor, source):
+        if anchor.source == source:
+            return anchor
+        matches = {}
+        for name, _ in anchor.titles:
+            for candidate in self.by_name.get(name, ()):
+                if candidate.source == source and _same_map(anchor, candidate):
+                    matches[candidate.key] = candidate
+        if len(matches) > 1:
+            strong = [x for x in matches.values() if (anchor.gamebanana_id and x.gamebanana_id == anchor.gamebanana_id)
+                      or (anchor.author and normalize(x.author) == normalize(anchor.author))]
+            return strong[0] if len(strong) == 1 else None
+        if not matches and source == 'weg' and anchor.gamebanana_id is not None:
+            # 有独立发布页的子图可按 mod ID 直连；图包 URL 不当作该子图页面。
+            direct = mod_id(anchor.raw.get('url') or anchor.raw.get('publishUrl') or anchor.raw.get('gamebananaUrl'))
+            if direct == anchor.gamebanana_id:
+                return next((x for x in self.by_mod.get(direct, ()) if x.source == 'weg'), None)
+        return next(iter(matches.values()), None)
+
+
+def rank_maps(index, query, sources):
+    """返回唯一地图或最多十个歧义候选（两排五列）；不把同包不同地图当作同名图。"""
+    title, *qualifiers = re.split(r'\s+by\s+|[|｜]', query, maxsplit=1, flags=re.I)
+    extra = qualifiers[0] if qualifiers else ''
+    year = _YEAR.search(extra) if extra else None
+    author = normalize(_YEAR.sub('', extra))
+    words = tokens(title)
+    combined = ''.join(words)
+    scored = []
+    for entry in index.entries:
+        if entry.source not in sources:
+            continue
+        score = _score_entry(entry, combined, words, author, year[0] if year else '')
+        if score:
+            scored.append((score, entry))
+    scored.sort(key=lambda x: (-x[0], sources.index(x[1].source), not x[1].author, x[1].name.casefold(), x[1].key))
+    best = []
+    for score, entry in scored:
+        if best and len(best) == 1 and best[0][0] - score >= 8:
+            break
+        if any(_same_map(entry, previous) for _, previous in best):
+            continue
+        # 没有作者/发布页的跨站同名条目不能成为额外一票。
+        if not entry.author and not entry.gamebanana_id and any(x.primary == entry.primary for _, x in best):
+            if any(x.source != entry.source and x.primary == entry.primary for _, x in best):
+                continue
+        best.append((score, entry))
+        if len(best) == 10:
+            break
+    return [entry for _, entry in best]
+
+
+def _weg_index():
+    global _weg_file_stamp, _weg_file_data
+    if function.index_memory_cache.get('data'):
+        return function.load_index()['data']
+    # load_index() 冷启动无文件时会同步抓全库，新命令只读已落盘的索引。
+    try:
+        path = function.get_index_cache_path()
+        stamp = path, os.stat(path).st_mtime_ns
+    except OSError:
+        return {}
+    if stamp != _weg_file_stamp:
+        _weg_file_data = function.prepare_index(utils.read_json_file(path, {}))
+        _weg_file_stamp = stamp
+    return _weg_file_data
+
+
+def get_index():
+    global _index_cache
+    with _INDEX_LOCK:
+        snapshots = (_weg_index().get('items'), clients.gb_maps(), clients.gist_catalog(),
+                     clients.hisy_maps(), clients.cnhist_maps())
+        if _index_cache and all(x is y for x, y in zip(snapshots, _index_cache[0])):
+            return _index_cache[1]
+        weg, gb, gist, hisy, cn = snapshots
+        campaigns = {text(x.get('id')): x for x in records(gist, 'campaigns')}
+        items = (
+            (_entry('gb', x, obj(x.get('campaign'))) for x in records(gb, 'maps')),
+            (_entry('gist', x, campaigns.get(text(x.get('campaignId')))) for x in records(gist, 'maps')),
+            (_entry('hisy', x) for x in records(hisy, 'maps')),
+            (_entry('cnhist', x) for x in records(cn, 'maps')),
+            (_entry('weg', x) for x in records(weg) if text(x.get('item_type', 'Mod')).casefold() == 'mod'),
+        )
+        index = TitleIndex(entry for group in items for entry in group if entry is not None)
+        _index_cache = snapshots, index
+        return index
+
+
+def _live_maps(title):
+    return [entry for raw in records(clients.gb_search(title), 'maps')
+            if (entry := _entry('gb', raw, obj(raw.get('campaign')))) is not None]
+
+
+def parse_argument(argument):
+    parsed = utils.parse_command(argument, allow_no_prefix=True, ignore_case=True)
+    command = parsed['command_name']
+    if command in ('id', '编号'):
+        return 'id', parsed['command_argument'].strip()
+    if command in ('player', '玩家'):
+        return 'player', parsed['command_argument'].strip()
+    return 'title', argument.strip()
+
+
+def parse_id(argument):
+    if (numeric := number(argument)) is not None:
+        return 'number', numeric
+    if (gamebanana := mod_id(argument)) is not None:
+        return 'mod', gamebanana
+    if url(argument):
+        parts = urlsplit(argument)
+        path = parts.path.rstrip('/').split('/')
+        host = parts.hostname.removeprefix('www.')
+        for source, base in HOSTS.items():
+            if host != urlsplit(base).hostname.removeprefix('www.') or len(path) != 3:
+                continue
+            if source in ('hisy', 'cnhist') and path[1] == 'maps':
+                return source, path[2]
+            if source in ('gb', 'gist') and path[1] == 'map' and (site_id := number(path[2])) is not None:
+                return source, site_id
+        if host == 'bbs.celemiao.com' and len(path) == 4 and path[1:3] == ['hist', 'maps']:
+            return 'cnhist', path[3]
+    if re.fullmatch(r'[\w][\w.-]{0,119}', argument):
+        return 'slug', argument
+    return '', None
+
+
+# goldberries 前端的 GV 枚举：完整主类别及常用变体。
+_COLLECTIBLES = {
+    '0': '金草莓', '1': '银草莓', '2': '草莓', '3': '月莓', '4': '飞行金草莓', '7': '水晶心',
+    '5': '白金草莓', '6': '磁带', '10': '竞速草莓', '13': '特殊草莓', '14': '其它',
+}
+_COLLECTIBLE_VARIANTS = {
+    ('2', '9'): '蓝莓', ('3', '14'): '软盘', ('4', '3'): '飞行银草莓', ('7', '1'): '红心', ('7', '2'): '黄心',
+    ('14', '1'): '钥匙', ('14', '3'): '山顶宝石',
+}
+
+
+def collectibles(rows):
+    counts = Counter()
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, (tuple, list)) or len(row) != 5:
+            continue
+        kind, variant, note, count, _global = map(text, row)
+        if not kind:
+            continue
+        label = _COLLECTIBLE_VARIANTS.get((kind, variant)) or _COLLECTIBLES.get(kind, '其它')
+        if note:
+            label = f'{label}（{note}）'
+        counts[label] += 1 if not count else (number(count) or 0)
+    return ' · '.join(f'{label} ×{count}' for label, count in counts.items() if count)
+
+
+def _detail_key(entry):
+    return f'clst:cell:{entry.key}' if entry else ''
+
+
+def _weg_link(entry):
+    return f'{config.wegfan_origin}/submissions/detail/{quote(entry.key, safe="")}/{quote(entry.name, safe="")}'
+
+
+def _gb_tag_groups(challenges, cache_only):
+    ids = [x['id'] for x in challenges if number(x.get('id')) is not None]
+    if not ids:
+        return {}
+    if cache_only:
+        clients.schedule_gb_tags(ids)
+    dictionary = clients.gb_tag_dict()
+    if not dictionary:
+        return {}
+    names = {}
+    for category in records(dictionary, 'categories'):
+        for tag in records(category, 'tags'):
+            for value in records(tag, 'values'):
+                names[text(value.get('id'))] = (text(category.get('name')), text(tag.get('short') or tag.get('name')),
+                                                text(value.get('name')))
+    groups = defaultdict(lambda: defaultdict(list))
+    counts = records(clients.gb_tag_counts(ids, cache_only=cache_only), 'counts')
+    for item in sorted(counts, key=lambda x: -(number(x.get('count')) or 0)):
+        labels = names.get(text(item.get('tag_value_id')))
+        if labels:
+            category, tag, label = labels
+            negative = '-' if number(item.get('negative')) else ''
+            groups[text(item.get('challenge_id'))][category].append(f'{negative}{tag} {label} ×{item.get("count", 0)}')
+    order = ('Meta', 'Gameplay', 'Misc')
+    return {key: {category: entries[category] for category in (*order, *entries) if category in entries}
+            for key, entries in groups.items()}
+
+
+def _make_golden_card(index, gb, anchor, *, tags_cache_only=False):
+    gb = obj(gb)
+    campaign = obj(gb.get('campaign'))
+    if gb and (resolved := _entry('gb', gb, campaign)):
+        anchor = resolved
+    if not anchor:
+        return {}
+    gist = index.related(anchor, 'gist')
+    weg = index.related(anchor, 'weg')
+    if not gb and not gist:
+        return {}
+    gist_indexes = obj(clients.gist_indexes()) if gist else {}
+    domestic_maps = gist_indexes.get('challenges_by_map', {})
+    gist_campaign = obj(gist_indexes.get('campaigns_by_id', {}).get(number(gist.raw.get('campaignId')))) if gist else {}
+    campaign_name = text(campaign.get('name') or gist_campaign.get('name'))
+    chinese = text(gist_campaign.get('cnName'))
+    if chinese and chinese != campaign_name:
+        campaign_name = ' / '.join(filter(None, (campaign_name, chinese)))
+    challenges = list(records(gb, 'challenges'))
+    tags = _gb_tag_groups(challenges, tags_cache_only) if challenges else {}
+    foreign = [{
+        'tier': tier.format_gb_tier(obj(x.get('difficulty')).get('sort')),
+        'type': 'FC' if x.get('requires_fc') else 'C',
+        'count': len({player for run in records(x, 'submissions') if run.get('is_verified')
+                      and (player := number(run.get('player_id')) or -(number(run.get('id')) or 0))}),
+        'name': text(obj(x.get('objective')).get('name') or x.get('label')),
+        'likes': number(x.get('likes')),
+        'tags': tags.get(text(x.get('id')), {}),
+    } for x in challenges if not x.get('is_rejected')]
+    domestic = [{
+        'tier': tier.format_gist_tier(x.get('tier')),
+        'type': 'FC' if text(x.get('type')).upper() == 'FC' else 'C',
+        'count': number(x.get('clearCount')) or 0,
+    } for x in domestic_maps.get(number(gist.key), ())] if gist else []
+    if not foreign and not domestic:
+        return {}
+    links = []
+    if weg:
+        links.append(('地图链接', _weg_link(weg)))
+    if number(gb.get('id')) is not None and foreign:
+        links.append(('GB链接', site_link('gb', 'map', gb['id'])))
+    if gist and domestic:
+        links.append(('gist链接', site_link('gist', 'map', gist.key)))
+    card_mod_id = (mod_id(gb.get('url')) or mod_id(campaign.get('url'))
+                   or (mod_id(gist.raw.get('url')) if gist else 0)
+                   or mod_id(gist_campaign.get('gameBananaUrl')))
+    return {
+        'title': text(gb.get('name')) or anchor.name,
+        'mod_url': (url(gb.get('url')) or url(campaign.get('url')) or
+                    (url(gist.raw.get('url')) if gist else '') or url(gist_campaign.get('gameBananaUrl'))),
+        'mod_id': card_mod_id,
+        'campaign': campaign_name,
+        'author': text(gb.get('author_gb_name')) or (weg.author if weg else '') or anchor.author,
+        'collectibles': collectibles(gb.get('collectibles')),
+        'golden_changes': text(gb.get('golden_changes')),
+        'gb': foreign, 'gist': domestic, 'links': links,
+        # 有 GameBanana id 就点按钮直接等价 .clst id <id>，否则退回 WEGFan 详情。
+        'detail': f'clst:id:{card_mod_id}' if card_mod_id else _detail_key(weg),
+    }
+
+
+def _pack_card(index, campaign, gamebanana, *, cache_only):
+    key = number(campaign.get('id'))
+    if key is None:
+        return {}
+    detail = obj(clients.gb_campaign(key, cache_only=cache_only))
+    count = number(campaign.get('map_count'))
+    if isinstance(detail.get('maps'), list):
+        count = len(detail['maps'])
+    if count is None:
+        # 纯数字直查已用掉 map + campaign 两次额度；目录索引按同一图包计数。
+        count = sum(1 for x in index.entries if x.source == 'gb' and
+                    number(x.raw.get('campaign_id') or obj(x.raw.get('campaign')).get('id')) == key) or None
+    if count is None and cache_only:
+        clients.schedule_gb_campaign(key)
+    weg = next((x for x in index.by_mod.get(gamebanana, ()) if x.source == 'weg'), None)
+    icon = text(detail.get('icon_url') or campaign.get('icon_url'))
+    return {
+        'pack': True, 'title': text(campaign.get('name')), 'author': text(campaign.get('author_gb_name')),
+        'map_count': count if count is not None else '暂不可用',
+        'cover': url(urljoin(HOSTS['gb'], icon)) if icon else '',
+        'links': [('GB图包', site_link('gb', 'campaign', key))], 'detail': _detail_key(weg),
+    }
+
+
+def _golden_for_entry(index, anchor, *, searched=False):
+    related = index.related(anchor, 'gb')
+    gb = clients.gb_map(related.key) if related else None
+    return _make_golden_card(index, gb, anchor, tags_cache_only=searched)
+
+
+def _golden_id(index, kind, key):
+    if kind in ('gb', 'number'):
+        gb, status = clients.gb_map_result(key)
+        if gb:
+            return 'golden', _make_golden_card(index, gb, None)
+        if status != 404:
+            return 'unavailable', {}
+        if kind == 'gb':
+            return 'golden', {}
+    if kind == 'gist':
+        anchor = index.by_key.get(('gist', str(key)))
+        return 'golden', _golden_for_entry(index, anchor) if anchor else {}
+    if kind not in ('mod', 'number'):
+        return 'golden', {}
+    remote = clients.gb_campaign_by_gb_url(mod_url(key))
+    packs = list(records(remote, 'campaigns'))
+    if remote is None:
+        indexed = {}
+        for entry in index.by_mod.get(key, ()):
+            campaign = obj(entry.raw.get('campaign')) if entry.source == 'gb' else {}
+            if mod_id(campaign.get('url')) == key and (pack_id := number(campaign.get('id'))) is not None:
+                indexed[pack_id] = campaign
+        packs = list(indexed.values())
+    if len(packs) == 1:
+        return 'golden', _pack_card(index, packs[0], key, cache_only=kind == 'number')
+    matches = index.by_mod.get(key, ())
+    weg = next((x for x in matches if x.source == 'weg'), None)
+    if weg:
+        return 'weg', weg
+    local = [x for x in matches if x.source == 'gist']
+    return 'golden', _make_golden_card(index, None, local[0]) if len(local) == 1 else {}
+
+
+def _find_player(people, query):
+    folded = unicodedata.normalize('NFKC', query).casefold()
+    key = normalize(query)
+    people = list(people)
+    exact = [x for x in people if unicodedata.normalize('NFKC', text(x.get('name'))).casefold() == folded]
+    if len(exact) == 1:
+        return exact[0]
+    aliases = [x for x in people if key and normalize(x.get('name')) == key]
+    return aliases[0] if len(aliases) == 1 else {}
+
+
+def _gb_player_section(stats, submissions):
+    result = {}
+    if (score := stats.get('weighted_score')) is not None:
+        result['加权分'] = text(score)
+    if (count := number(stats.get('total_count'))) is not None:
+        result['地图数'] = count
+    highest = []
+    difficulty_tiers = {text(x.get('id')): x.get('sort') for x in records(clients.gb_difficulties(), 'difficulties')}
+    for run in records(submissions, 'submissions'):
+        if not run.get('is_verified') or run.get('is_obsolete'):
+            continue
+        challenge = obj(run.get('challenge'))
+        difficulty = obj(challenge.get('difficulty'))
+        difficulty_tiers[text(difficulty.get('id'))] = difficulty.get('sort')
+        name = text(obj(challenge.get('map')).get('name') or obj(challenge.get('campaign')).get('name'))
+        if name:
+            highest.append((number(difficulty.get('sort')) or 0, 'FC' if challenge.get('requires_fc') else 'C', name))
+    if highest:
+        top = sorted(set(highest), key=lambda x: (-x[0], x[1], x[2]))[:3]
+        result['最难'] = ' · '.join(f'{tier.format_gb_tier(t)} [{kind}] {name}' for t, kind, name in top)
+    counts = [(number(difficulty_tiers.get(text(key))) or 0, number(value) or 0)
+              for key, value in obj(stats.get('count_by_difficulty')).items() if text(key) in difficulty_tiers]
+    if counts:
+        by_tier = Counter()
+        for level, count in counts:
+            by_tier[level] += count
+        result['分档'] = ' · '.join(
+            f'{tier.format_gb_tier(t)}×{count}' for t, count in sorted(by_tier.items(), reverse=True)
+        )
+    return result
+
+
+def _gist_player_section(player):
+    indexes = obj(clients.gist_indexes())
+    runs = indexes.get('submissions_by_player', {}).get(number(player.get('id')), ())
+    challenges = indexes.get('challenges_by_id', {})
+    maps = indexes.get('maps_by_id', {})
+    campaigns = indexes.get('campaigns_by_id', {})
+    highest = []
+    for run in runs:
+        challenge = obj(challenges.get(number(run.get('challengeId'))))
+        course = obj(maps.get(number(challenge.get('mapId'))))
+        if not course:
+            course = obj(campaigns.get(number(challenge.get('campaignId'))))
+        if course:
+            level = challenge.get('tier')
+            kind = text(challenge.get('type') or challenge.get('name'))
+            highest.append((tier.tier_number(level) or 0, tier.format_gist_tier(level), kind,
+                            text(course.get('cnName') or course.get('name'))))
+    result = {'记录': len(runs)}
+    if highest:
+        _, formatted, kind, name = max(highest)
+        result['最难'] = f'{formatted} [{kind}] {name}'
+    if live := url(player.get('bilibiliUrl')):
+        result['B 站'] = live
+    return result
+
+
+def golden_player(query):
+    gb = _find_player(records(clients.gb_player_all(), 'players'), query)
+    gist = _find_player(records(clients.gist_catalog(), 'players'), query)
+    sections = {}
+    links = []
+    if gb and (key := number(gb.get('id'))) is not None:
+        result = _gb_player_section(obj(clients.gb_player_stats(key)), clients.gb_player_submissions(key))
+        if result:
+            sections['GB'] = result
+            links.append(('GB玩家', site_link('gb', 'player', key)))
+    if gist and (key := number(gist.get('id'))) is not None:
+        sections['Gist'] = _gist_player_section(gist)
+        links.append(('gist玩家', site_link('gist', 'player', key)))
+    return {'title': text(gb.get('name') or gist.get('name')) or query, 'sections': sections, 'links': links}
+
+
+_HIST_LABELS = {'hisy': 'Hisy', 'cnhist': 'CNHist'}
+_HISY_CLEAR = {'CLEAR': 'Clear', 'CLEAR_VIDEO': 'Clear',
+               'FULL_CLEAR': 'Full Clear', 'FULL_CLEAR_VIDEO': 'Full Clear', 'CLEAR_GB': 'Clear (Golden)'}
+_HIST_COUNTS = ('Clear', 'Full Clear', 'Clear (Golden)')
+
+
+def _finite(value):
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _cn_kind(run):
+    return 'Full Clear' if run.get('tagFc') else ('Clear (Golden)' if run.get('tagGoldenBerry') else 'Clear')
+
+
+def _stars(value):
+    stars = _finite(value)
+    return f'{stars:g}★' if stars is not None else ''
+
+
+def _hist_map_data(payload):
+    return obj(obj(payload).get('map')) or obj(payload)
+
+
+def hisy_section(payload):
+    course = _hist_map_data(payload)
+    runs = [run for run in records(course, 'runs') if run.get('verifiedStatus') == 'VERIFIED']
+    if 'runs' not in course:
+        runs = [run for run in records(payload, 'runs') if run.get('verifiedStatus') == 'VERIFIED']
+    opinions = [value for run in runs if (value := _finite(run.get('difficultyOpinion'))) is not None]
+    difficulty = _stars(course.get('stars'))
+    if opinions:
+        difficulty += f' ({sum(opinions) / len(opinions):.2f}★)'
+    result = {'难度': difficulty}
+    counts = Counter(_HISY_CLEAR.get(text(run.get('type'))) for run in runs)
+    if 'runs' in course or (isinstance(payload, dict) and 'runs' in payload):
+        result.update((label, counts[label]) for label in _HIST_COUNTS)
+    return result
+
+
+def cnhist_section(payload):
+    course = _hist_map_data(payload)
+    sub_tier = {'upper': '上位', 'lower': '下位'}.get(text(course.get('subTier')), '')
+    result = {'难度': _stars(course.get('stars')) + sub_tier}
+    up, down = number(course.get('upCount')) or 0, number(course.get('downCount')) or 0
+    if votes := up + down:
+        result['推荐度'] = f'{up / votes:.0%} ({up}/{votes})'
+    if (rated := _stars(course.get('avgDifficultyRating'))):
+        result['玩家评价难度'] = rated
+    if 'runs' in payload:
+        counts = Counter(_cn_kind(run) for run in records(payload, 'runs'))
+        result.update((name, counts[name]) for name in _HIST_COUNTS)
+        total = number(obj(payload.get('runsPagination')).get('total'))
+        if total is not None and total > sum(counts.values()):
+            result['统计范围'] = f'仅已取回的 {sum(counts.values())}/{total} 条记录'
+    return result
+
+
+def _history_card(index, mode, anchor=None, identifier=None, *, hide_detail=False):
+    sources = HISTORY_SOURCES[mode]
+    loaded = {}
+    stale = False
+    for source in sources:
+        local = index.related(anchor, source) if anchor else None
+        key = local.key if local else identifier
+        if not key:
+            continue
+        if source == 'hisy':
+            data = clients.hisy_map(key)
+        else:
+            data, stale = clients.cnhist_map_result(key)
+        course = _hist_map_data(data)
+        if not course.get('name'):
+            continue
+        entry = _entry(source, course)
+        reference = anchor or (next(iter(loaded.values()))[0] if loaded else None)
+        if not entry or (reference and not local and not _same_map(reference, entry)):
+            continue
+        loaded[source] = (entry, data)
+    if not loaded:
+        return {}, stale
+    first, _payload = next(iter(loaded.values()))
+    link = ''
+    author = ''
+    sections = {}
+    links = []
+    for source, (entry, data) in loaded.items():
+        link = link or url(entry.raw.get('gamebananaUrl') or entry.raw.get('publishUrl'))
+        author = author or entry.author
+        sections[_HIST_LABELS[source]] = hisy_section(data) if source == 'hisy' else cnhist_section(data)
+        route = 'maps' if source == 'hisy' else 'hist/maps'
+        links.append(('Hisy链接' if source == 'hisy' else 'CNHist', site_link(source, route, entry.key)))
+    if link:
+        links.insert(0, ('Mod链接', link))
+    weg = index.related(first, 'weg')
+    show_detail = not hide_detail and (weg or len(loaded) > 1)
+    return {
+        'title': first.name, 'mod_url': link, 'mod_id': mod_id(link) or '', 'author': author,
+        'sections': sections, 'links': links,
+        'only': _HIST_LABELS[first.source] if mode == 'hist' and len(loaded) == 1 else '',
+        'detail': f'clst:hist:detail:{first.source}:{first.key}' if show_detail else '',
+        'notice': message_custom.golden_stale if stale else '',
+    }, stale
+
+
+def _history_ids(index, mode, kind, key):
+    sources = HISTORY_SOURCES[mode]
+    if kind == 'mod':
+        return [x for x in index.by_mod.get(key, ()) if x.source in sources]
+    for source in sources:
+        if kind in (source, 'slug') and (entry := index.by_key.get((source, str(key)))):
+            return [entry]
+    if kind == 'number':
+        return [x for x in index.entries if x.source in sources and number(x.raw.get('id')) == key]
+    return []
+
+
+def _hist_player_section(rows, source):
+    top = []
+    counts = Counter()
+    for row in rows:
+        if source == 'hisy':
+            if row.get('verifiedStatus') != 'VERIFIED':
+                continue
+            kind = _HISY_CLEAR.get(text(row.get('type')))
+            course = obj(row.get('map'))
+        else:
+            kind = _cn_kind(row)
+            course = obj(row.get('map')) or row
+        if not kind:
+            continue
+        counts[kind] += 1
+        level = _finite(course.get('stars')) or 0
+        name = text(course.get('name') or course.get('mapName') or course.get('slug'))
+        if name:
+            top.append((level, name, kind))
+    result = {'记录': sum(counts.values())}
+    if top:
+        result['最难'] = ' · '.join(
+            f'{level:g}★ {name} [{kind}]' for level, name, kind in sorted(set(top), reverse=True)[:3]
+        )
+    result.update((label, counts[label]) for label in _HIST_COUNTS)
+    return result
+
+
+def hist_player(mode, query):
+    sections = {}
+    links = []
+    title = query
+    stale = False
+    sources = HISTORY_SOURCES[mode]
+    player_id = number(query)
+    hisy_cache_only = False
+    if 'cnhist' in sources and player_id is None:
+        # 名字直查 CNHist 需要「用户名 → ID → 记录」；Hisy 冷查询不能变成第三次请求。
+        data, stale = clients.cnhist_user_result(query, cache_only=mode == 'hist')
+        player_id = number(obj(obj(data).get('data')).get('id'))
+        if mode == 'hist' and player_id is None:
+            data, stale = clients.cnhist_user_result(query)
+            player_id = number(obj(obj(data).get('data')).get('id'))
+            hisy_cache_only = player_id is not None
+    if 'hisy' in sources:
+        data = obj(clients.hisy_player(query, cache_only=hisy_cache_only))
+        if handle := text(data.get('playerHandle')):
+            title = handle
+            sections['Hisy'] = _hist_player_section(records(data, 'runs'), 'hisy')
+            links.append(('Hisy链接', site_link('hisy', 'players', handle)))
+        elif hisy_cache_only:
+            clients.schedule_hisy_player(query)
+    if 'cnhist' in sources and player_id is not None:
+        data, detail_stale = clients.cnhist_player_result(player_id)
+        stale = stale or detail_stale
+        player = obj(obj(data).get('player'))
+        if name := text(player.get('username') or player.get('name')):
+            title = name if not sections else title
+            sections['CNHist'] = _hist_player_section(records(data, 'maps'), 'cnhist')
+            if stale:
+                sections['CNHist']['状态'] = message_custom.golden_stale
+            links.append(('CNHist', site_link('cnhist', 'hist/players', player_id)))
+    return {'title': title, 'sections': sections, 'links': links}, stale
+
+
+_ONLINE_ACTIVITY_ORDER = {'带金': 0, '练习': 1, '推图': 2}
+
+
+def _online_path(campaign, course):
+    return ' > '.join(filter(None, (text(campaign), text(course))))
+
+
+def _online_tier(level, prefix):
+    if (numeric := tier.tier_number(level)) is not None:
+        return f'{prefix}T{numeric}', numeric
+    return (tier.format_gb_tier(level) if text(level) else ''), -1
+
+
+def _online_cn(payload):
+    for row in records(payload, 'players'):
+        if not (name := text(row.get('playerName'))):
+            continue
+        state = text(row.get('activity')).casefold()
+        activity = '带金' if row.get('holdingGolden') or state == 'golden' else '练习'
+        if state in ('push', 'progress', 'progression', 'pushmap', 'pushing', 'hist') and activity != '带金':
+            activity = '推图'
+        level = row.get('tier')
+        prefix = 'cn' if row.get('source') == 'hist' or state == 'hist' else 'o'
+        badge, order = _online_tier(level if level is not None else row.get('histStars'), prefix)
+        yield {'name': name, 'activity': activity,
+               'path': _online_path(row.get('campaignCnName') or row.get('campaignName'),
+                                    row.get('mapCnName') or row.get('mapName')),
+               'challenge': text(row.get('challengeName')), 'tier': badge, 'rank': order,
+               'room': text(row.get('room')), 'live_url': url(row.get('liveUrl'))}
+
+
+def _online_gb(payload):
+    for row in records(payload, 'players'):
+        name = text(obj(row.get('player')).get('name'))
+        if not name or row.get('is_online') is False:
+            continue
+        statuses = list(records(row, 'statuses'))
+        if not statuses:
+            continue
+        latest = max(reversed(statuses), key=lambda x: function.parse_wegfan_time(x.get('date')))
+        challenge = obj(latest.get('challenge'))
+        course = obj(challenge.get('map'))
+        campaign = obj(course.get('campaign')) or obj(challenge.get('campaign'))
+        badge, order = _online_tier(obj(challenge.get('difficulty')).get('sort'), 'gb')
+        room, max_room = number(latest.get('room_number')), number(latest.get('max_room_number'))
+        if room is not None:
+            room = f'{room}/{max_room}' if max_room is not None else str(room)
+        description = text(challenge.get('label') or obj(challenge.get('objective')).get('name'))
+        if challenge:
+            description = ' · '.join(filter(None, ('FC' if challenge.get('requires_fc') else 'C', description)))
+        yield {'name': name,
+               'activity': '带金' if latest.get('in_golden_run') else ('练习' if challenge else '推图'),
+               'path': _online_path(campaign.get('name'), course.get('name') or latest.get('map_name')),
+               'challenge': description, 'tier': badge, 'rank': order, 'room': room,
+               'live_url': url(row.get('stream_url'))}
+
+
+def online_players(include_gb):
+    domestic = clients.gist_online()
+    foreign = clients.gb_online() if include_gb else None
+    if domestic is None and foreign is None:
+        return None, ''
+    players = []
+    for group in (_online_cn(domestic), _online_gb(foreign)):
+        players.extend(sorted(group, key=lambda x: (_ONLINE_ACTIVITY_ORDER[x['activity']], -x['rank'], x['name'])))
+    unavailable = '国内' if domestic is None else ('国外' if include_gb and foreign is None else '')
+    return players, f'{unavailable}金榜暂不可用' if unavailable else ''
+
+
+def online_argument(argument):
+    words = argument.casefold().split()
+    include_gb = bool(words and words[0] in ('all', '全部'))
+    if include_gb:
+        words.pop(0)
+    page = number(words[0]) if len(words) == 1 else None
+    if words and not page:
+        return None
+    return include_gb, page or 1
+
+
+def send_online(event, include_gb, page):
+    players, notice = online_players(include_gb)
+    if players is None:
+        return utils.reply_message(event, message_custom.golden_unavailable)
+    arguments = {'include_gb': include_gb, 'page': page,
+                 'updated_at': datetime.now(timezone(timedelta(hours=8))).strftime('%H:%M:%S'), 'notice': notice}
+    if page == 'jump':
+        from .render import cmd_input
+        pages = max(1, (len(players) + 9) // 10)
+        command = '/clst online all' if include_gb else '/clst online'
+        if utils.can_send_markdown(event):
+            text_md = f'请输入页码 1 至 {pages}：{cmd_input(f"{command} ", "填写页码")}'
+            if utils.reply_markdown(event, text_md):
+                return None
+        return utils.reply_message(event, f'发送 {command} <页码>，页码范围 1 至 {pages}。')
+    return _send(event, render.render_online_page, render.format_online_page, players, **arguments)
+
+
+def _send(event, render_card, format_card, data, *, images=None, **options):
+    if utils.can_send_markdown(event):
+        body, keyboard = render_card(data, **options)
+        if utils.reply_markdown(event, body, keyboard, images=images):
+            return None
+    return utils.reply_long_text(event, format_card(data, **options))
+
+
+def _send_map(event, card):
+    pack = card.get('pack', False)
+    images = {'golden_cover': card['cover']} if pack and card.get('cover') else None
+    return _send(event, render.render_golden_card, render.format_golden_card, card, pack=pack, images=images)
+
+
+def _send_history(event, card, stale=False):
+    if not card:
+        notice = message_custom.golden_unavailable if stale else message_custom.golden_no_map
+        return utils.reply_message(event, notice)
+    return _send(event, render.render_hist_card, render.format_hist_card, card)
+
+
+def _resolve_golden(index, query):
+    sources = ('gb', 'gist', 'weg')
+    ranked = rank_maps(index, query, sources)
+    if ranked and index.related(ranked[0], 'gb'):
+        return index, ranked, False
+    remote = _live_maps(re.split(r'\s+by\s+|[|｜]', query, maxsplit=1, flags=re.I)[0].strip())
+    if remote:
+        merged = {**index.by_key, **{(item.source, item.key): item for item in remote}}
+        index = TitleIndex(merged.values())
+        ranked = rank_maps(index, query, sources)
+    # WEGFan 只补充链接和基础信息，不把未收录到任一金榜的图当作可选项。
+    ranked = [entry for entry in ranked if entry.source != 'weg' or
+              index.related(entry, 'gb') or index.related(entry, 'gist')]
+    return index, ranked, True
+
+
+def _unique_entries(entries):
+    unique = []
+    for entry in entries:
+        if not any(_same_map(entry, prior) for prior in unique):
+            unique.append(entry)
+        if len(unique) == 5:
+            break
+    return unique
+
+
+def reply_for_entry(event, mode, entry, *, index=None, searched=False):
+    if index is None:
+        index = get_index()
+    if mode == 'gb':
+        return _send_map(event, _golden_for_entry(index, entry, searched=searched))
+    return _send_history(event, *_history_card(index, mode, entry))
+
+
+def detail(event, source, key, reply_weg):
+    index = get_index()
+    entry = index.by_key.get((source, key))
+    if source == 'weg':
+        if entry:
+            return reply_weg(event, entry.raw)
+        return utils.reply_message(event, message_custom.golden_no_map)
+    if entry and (weg := index.related(entry, 'weg')):
+        return reply_weg(event, weg.raw)
+    return _send_history(event, *_history_card(index, source, entry, key, hide_detail=True))
+
+
+def run(event, mode, argument, show_candidates, reply_weg):
+    if mode == 'online':
+        parsed = online_argument(argument)
+        if parsed is None:
+            return utils.reply_message(event, '用法：.clst online [all] [页码]')
+        return send_online(event, *parsed)
+    operation, query = parse_argument(argument)
+    if not query:
+        return utils.reply_message(event, f'用法：.clst {mode} <图名> / id <编号或链接> / player <玩家>')
+    if operation == 'player':
+        card, stale = (golden_player(query), False) if mode == 'gb' else hist_player(mode, query)
+        if not card['sections']:
+            message = message_custom.golden_unavailable if stale else message_custom.golden_no_player
+            return utils.reply_message(event, message)
+        return _send(event, render.render_golden_player, render.format_golden_player, card)
+    index = get_index()
+    if operation == 'id':
+        kind, key = parse_id(query)
+        if mode == 'gb':
+            result, card = _golden_id(index, kind, key)
+            if result == 'weg':
+                return reply_weg(event, card.raw)
+            if result == 'unavailable':
+                return utils.reply_message(event, message_custom.golden_unavailable)
+            if card:
+                return _send_map(event, card)
+        else:
+            entries = _unique_entries(_history_ids(index, mode, kind, key))
+            if len(entries) > 1:
+                return show_candidates(event, mode, entries)
+            entry = entries[0] if entries else None
+            slug = key if kind in (*HISTORY_SOURCES[mode], 'slug') else None
+            if entry or slug:
+                return _send_history(event, *_history_card(index, mode, entry, slug))
+        return utils.reply_message(event, f'{message_custom.golden_no_map}（id：{utils.op_escape(query)}）')
+    if mode == 'gb':
+        index, entries, searched = _resolve_golden(index, query)
+    else:
+        entries, searched = rank_maps(index, query, HISTORY_SOURCES[mode]), False
+    if len(entries) > 1:
+        return show_candidates(event, mode, entries)
+    if entries:
+        return reply_for_entry(event, mode, entries[0], index=index, searched=searched)
+    return utils.reply_message(event, message_custom.golden_no_map)

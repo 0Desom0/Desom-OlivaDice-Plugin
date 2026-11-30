@@ -5,11 +5,12 @@
 纯文本回退仍然走 function.format_*，两套渲染共用同一份数据。
 """
 
+import re
 from typing import Any
-
 from urllib.parse import quote
 
 from . import function
+from . import message_custom
 from . import utils
 
 
@@ -61,8 +62,8 @@ def button(
     }
 
 
-def keyboard(rows: list[list[dict[str, Any]]]) -> dict[str, Any] | None:
-    rows = [row[:MAX_BUTTONS_PER_ROW] for row in rows if row]
+def keyboard(rows: list[list[dict[str, Any]]], per_row: int = MAX_BUTTONS_PER_ROW) -> dict[str, Any] | None:
+    rows = [row[:per_row] for row in rows if row]
     if not rows:
         return None
     rows = rows[:MAX_ROWS]
@@ -83,13 +84,14 @@ def _category_text(detail: dict[str, Any]) -> str:
     ) or '未分类'
 
 
-HELP_TOPIC_ORDER = ['query', 'picks', 'pools', 'endless', 'manage']
+HELP_TOPIC_ORDER = ['query', 'picks', 'pools', 'endless', 'manage', 'golden']
 HELP_TOPIC_LABELS = {
     'query': ('查询', 'Query'),
     'picks': ('推荐', 'Picks'),
     'pools': ('挑图池', 'Pools'),
     'endless': ('无尽', 'Endless'),
     'manage': ('管理', 'Manage'),
+    'golden': ('金榜', 'Golden'),
 }
 HELP_TOPIC_ALIAS = {
     'query': 'query',
@@ -111,6 +113,9 @@ HELP_TOPIC_ALIAS = {
     '管理': 'manage',
     'switch': 'manage',
     '开关': 'manage',
+    'golden': 'golden',
+    '金榜': 'golden',
+    'gb': 'golden',
 }
 
 
@@ -131,6 +136,7 @@ def render_help() -> tuple[str, dict[str, Any] | None]:
             '- **挑图池 Pools** 新老 · 冷热 · 好烂，点一下直接抽',
             '- **无尽 Endless** 连抽通关挑战',
             '- **管理 Manage** 本群开关',
+            '- **金榜 Golden** `.clst 帮助 金榜` / `.clst help golden`',
         ]
     )
     rows = [
@@ -286,6 +292,13 @@ def render_help_topic(
             [button('返回帮助', 'clst:help', callback=True)],
         ]
         return text, keyboard(rows)
+
+    if key == 'golden':
+        lines = ['## 金榜 Golden']
+        for label, commands in message_custom.golden_help_commands:
+            aliases = ' / '.join(f'`{command}`' for command in commands)
+            lines.append(f'- {aliases} {label}')
+        return '\n'.join(lines), keyboard([[button('返回帮助', 'clst:help', callback=True)]])
 
     return render_help()
 
@@ -711,3 +724,220 @@ def render_endless_record(record: dict[str, Any] | None) -> tuple[str, dict[str,
         ]
     ]
     return '\n'.join(lines), keyboard(rows)
+
+
+_GOLDEN_MARKDOWN = re.compile(r'[\\`[|]|(?<=\{)\{(?=[^}]+\}\})')
+_GOLDEN_MARKDOWN_LINE = re.compile(r'^\s*(?:>|#{1,6}(?=\s|$)|(?:[-+*]|\d+[.)])(?=\s|$)|-(?=(?:\s*-){2,}\s*$))')
+_GOLDEN_MARKDOWN_EMPHASIS = (
+    (re.compile(r'(?<!\*)\*+(?![\s*]).+?(?<![\s*])\*+'), '*'),
+    (re.compile(r'(?<!\w)_+(?![\s_]).+?(?<![\s_])_+(?!\w)'), '_'),
+)
+_ONLINE_PAGE_SIZE = 10
+ZERO_WIDTH_LINE = '\u200b'
+
+
+def _golden_text(value: Any, markdown: bool) -> str:
+    text = ' '.join(str(value).splitlines())
+    if markdown:
+        text = _GOLDEN_MARKDOWN.sub(r'\\\g<0>', text)
+        for pattern, marker in _GOLDEN_MARKDOWN_EMPHASIS:
+            text = pattern.sub(lambda match: match[0].replace(marker, '\\' + marker), text)
+        return _GOLDEN_MARKDOWN_LINE.sub(lambda match: match[0][:-1] + '\\' + match[0][-1], text)
+    # OP/CQ 文本段不解码实体；只打断协议前缀，不改变显示的字形。
+    return text.replace('[OP:', '[OP\u200b:').replace('[CQ:', '[CQ\u200b:')
+
+
+def _golden_heading(text: str, markdown: bool) -> str:
+    return f'**{text}**' if markdown else f'{text}：'
+
+
+def _golden_fields(fields: dict[str, Any], markdown: bool, *, bullet: bool = False) -> list[str]:
+    lines = []
+    for label, value in fields.items():
+        if value is None or value == '':
+            continue
+        label = _golden_text(label, markdown)
+        if markdown and not bullet:
+            label = f'**{label}**'
+        # 不用 "- "：QQ 会把列表块后面的段落并进同一段，改用纯文本圆点。
+        prefix = '· ' if bullet else ''
+        lines.append(f'{prefix}{label}：{_golden_text(value, markdown)}')
+    return lines
+
+
+def _golden_sections(sections: dict[str, dict[str, Any]], markdown: bool) -> list[str]:
+    lines = []
+    for section, fields in sections.items():
+        entries = _golden_fields(fields, markdown, bullet=True)
+        if entries:
+            lines.append(_golden_heading(_golden_text(section, markdown), markdown))
+            lines.extend(entries)
+    return lines
+
+
+def _golden_links(card: dict[str, Any]) -> list[str]:
+    return [
+        f'{_golden_text(label, False)}：{_golden_text(url, False)}'
+        for label, url in card.get('links', ()) if url
+    ]
+
+
+def _golden_keyboard(card: dict[str, Any], *, detail_first: bool = False) -> dict[str, Any] | None:
+    buttons = [button(_label(label, 6), url, link=True) for label, url in card.get('links', ()) if url]
+    if detail := card.get('detail'):
+        buttons.insert(0 if detail_first else len(buttons), button('查看详情', detail, callback=True))
+    return keyboard([buttons[i:i + 2] for i in range(0, len(buttons), 2)])
+
+
+def _golden_map_text(card: dict[str, Any], pack: bool, markdown: bool) -> str:
+    title = _golden_text(card['title'], markdown)
+    if pack:
+        lines = [f'**图包 · {title}**' if markdown else f'图包：{title}']
+        if cover := card.get('cover'):
+            if markdown:
+                lines.append('{{golden_cover}}')
+            else:
+                lines.insert(0, f'[OP:image,file={utils.op_escape(cover)}]')
+        lines.extend(_golden_fields({'作者': card.get('author'), '地图数': card.get('map_count')}, markdown))
+    else:
+        lines = [f'**{title}**' if markdown else f'图名：{title}']
+        changes = str(card.get('golden_changes') or '').strip()
+        if changes.casefold() in ('unknown', '未知', '无'):
+            changes = '未知/无'
+        lines.extend(_golden_fields({
+            'id': card.get('mod_id') or '无独立页面',
+            '地图包': card.get('campaign'),
+            '作者': card.get('author'),
+            '收集物': card.get('collectibles'),
+            '金草莓导致的变化': changes,
+        }, markdown))
+        for source, label in (('gb', '国外金榜'), ('gist', '国内金榜')):
+            if challenges := card.get(source):
+                lines.append(f'**{label}**：' if markdown else f'{label}：')
+                for challenge in challenges:
+                    entry = f'{_golden_text(challenge["tier"], markdown)} [{challenge["type"]}]（{challenge["count"]}）'
+                    if challenge.get('likes') is not None:
+                        entry += f' · 喜欢 {challenge["likes"]}'
+                    lines.append(entry)
+    if not markdown:
+        lines.extend(_golden_links(card))
+    return '\n'.join(lines)
+
+
+def render_golden_card(card: dict[str, Any], *, pack: bool = False) -> tuple[str, dict[str, Any] | None]:
+    if not (pack or card.get('gb') or card.get('gist')):
+        return message_custom.golden_no_map, None
+    return _golden_map_text(card, pack, True), _golden_keyboard(card)
+
+
+def format_golden_card(card: dict[str, Any], *, pack: bool = False) -> str:
+    if not (pack or card.get('gb') or card.get('gist')):
+        return message_custom.golden_no_map
+    return _golden_map_text(card, pack, False)
+
+
+def _golden_hist_text(card: dict[str, Any], markdown: bool) -> str:
+    title = _golden_text(card['title'], markdown)
+    if only := card.get('only'):
+        title += f'（仅 {_golden_text(only, markdown)}）'
+    lines = [f'**{title}**' if markdown else f'图名：{title}']
+    lines.extend(_golden_fields({'id': card.get('mod_id') or '无独立页面', '作者': card.get('author')}, markdown))
+    if notice := card.get('notice'):
+        lines.append(_golden_text(notice, markdown))
+    lines.extend(_golden_sections(card.get('sections', {}), markdown))
+    if not markdown:
+        lines.extend(_golden_links(card))
+    return '\n'.join(lines)
+
+
+def render_hist_card(card: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    return _golden_hist_text(card, True), _golden_keyboard(card, detail_first=True)
+
+
+def format_hist_card(card: dict[str, Any]) -> str:
+    return _golden_hist_text(card, False)
+
+
+def _golden_player_text(card: dict[str, Any], markdown: bool) -> str:
+    title = f'玩家：{_golden_text(card["title"], markdown)}'
+    lines = [f'**{title}**' if markdown else title]
+    lines.extend(_golden_sections(card.get('sections', {}), markdown))
+    if not markdown:
+        lines.extend(_golden_links(card))
+    return '\n'.join(lines)
+
+
+def render_golden_player(card: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    return _golden_player_text(card, True), _golden_keyboard(card)
+
+
+def format_golden_player(card: dict[str, Any]) -> str:
+    return _golden_player_text(card, False)
+
+
+def _online_text(
+    players: list[dict[str, Any]], include_gb: bool, page: int, updated_at: str, notice: str, markdown: bool,
+) -> tuple[list[str], int, int]:
+    title = 'CN + GB 金榜 在线玩家' if include_gb else 'CN 金榜 在线玩家'
+    lines = [f'**{title}**' if markdown else title]
+    counts = dict.fromkeys(('带金', '练习', '推图'), 0)
+    for player in players:
+        counts[player['activity']] += 1
+    summary = [f'{label} {count} 人' for label, count in counts.items()]
+    if updated_at:
+        summary.append(f'更新于 {_golden_text(updated_at, markdown)}')
+    lines.append(' · '.join(summary))
+    if notice:
+        lines.append(_golden_text(notice, markdown))
+    pages = max(1, (len(players) + _ONLINE_PAGE_SIZE - 1) // _ONLINE_PAGE_SIZE)
+    page = min(max(1, page), pages)
+    start = (page - 1) * _ONLINE_PAGE_SIZE
+    for player in players[start:start + _ONLINE_PAGE_SIZE]:
+        name = _golden_text(player['name'], markdown)
+        if markdown:
+            name = f'**{name}**'
+        lines.append(f'{name}　{player["activity"]}')
+        path, challenge, room = player.get('path'), player.get('challenge'), player.get('room')
+        details = [] if path or challenge or room else ['未知地图', '房间 -']
+        for value, prefix in ((path, ''), (challenge, '挑战 '), (player.get('tier'), ''), (room, '房间 ')):
+            if value:
+                details.append(prefix + _golden_text(value, markdown))
+        if live_url := player.get('live_url'):
+            if markdown:
+                url = quote(live_url, safe=':/?#[]@!$&\'*,;=+%')
+                details.append(f'[直播中]({url})')
+            else:
+                details.append(f'直播中 {_golden_text(live_url, False)}')
+        lines.append(' ｜ '.join(details))
+    lines.append(f'第 {page}/{pages} 页 · 共 {len(players)} 人')
+    return lines, page, pages
+
+
+def render_online_page(
+    players: list[dict[str, Any]], *, include_gb: bool = False, page: int = 1, updated_at: str = '',
+    notice: str = '',
+) -> tuple[str, dict[str, Any] | None]:
+    lines, page, pages = _online_text(players, include_gb, page, updated_at, notice, True)
+    if pages == 1:
+        return '\n'.join(lines), None
+    prefix = 'clst:online:pg:all:' if include_gb else 'clst:online:pg:'
+    nav = []
+    if page > 1:
+        nav.append(button('上一页', f'{prefix}{page - 1}', callback=True))
+    if page < pages:
+        nav.append(button('下一页', f'{prefix}{page + 1}', callback=True))
+    nav.append(button('跳页', f'{prefix}jump', callback=True))
+    # 翻页三件套排一行（上一页可能在本页隐藏）。
+    return '\n'.join(lines), keyboard([nav], per_row=3)
+
+
+def format_online_page(
+    players: list[dict[str, Any]], *, include_gb: bool = False, page: int = 1, updated_at: str = '',
+    notice: str = '',
+) -> str:
+    lines, page, pages = _online_text(players, include_gb, page, updated_at, notice, False)
+    if pages > 1:
+        target = page + 1 if page < pages else page - 1
+        command = '/clst online all' if include_gb else '/clst online'
+        lines.append(f'发送 {command} {target} 查看第 {target} 页')
+    return '\n'.join(lines)

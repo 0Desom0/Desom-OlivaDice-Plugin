@@ -1,0 +1,427 @@
+# -*- encoding: utf-8 -*-
+"""金榜命令、排序、渲染和缓存的离线回归测试。"""
+
+import json
+import tempfile
+import unittest
+from collections import OrderedDict
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from . import function, golden, golden_clients as clients, message, message_custom, render, tier, utils
+
+
+def gb_entry(key, name, author='Kosei', mod=637482):
+    return golden._entry('gb', {
+        'id': key, 'name': name, 'author_gb_name': author, 'url': f'https://gamebanana.com/mods/{mod}',
+    })
+
+
+def map_payload():
+    return {
+        'id': 6025, 'name': 'Celesterraria', 'author_gb_name': 'Kosei', 'golden_changes': 'Unknown',
+        'campaign': {'id': 2544, 'name': 'Crossover Collab', 'url': 'https://gamebanana.com/mods/637482'},
+        'collectibles': [['2', '', '', '30', ''], ['3', '14', '', '', '']],
+        'challenges': [
+            {'id': 7941, 'difficulty': {'sort': 8}, 'objective': {'name': 'Golden Berry'}, 'likes': 8,
+             'submissions': [{'player_id': 9, 'is_verified': True}, {'player_id': 10, 'is_verified': False}]},
+            {'id': 7974, 'difficulty': {'sort': 20}, 'requires_fc': True, 'likes': 9, 'submissions': []},
+        ],
+    }
+
+
+def keyboard_actions(board):
+    return [b['action']['data'] for row in board['content']['rows'] for b in row['buttons']] if board else []
+
+
+class GoldenTests(unittest.TestCase):
+    def setUp(self):
+        network = mock.patch.object(function, 'http_get', side_effect=AssertionError('test attempted real HTTP'))
+        self.http = network.start()
+        self.addCleanup(network.stop)
+
+    def test_tier_bidirectional_including_extended_groups(self):
+        for value in range(1, 1001):
+            with self.subTest(value=value):
+                self.assertEqual(tier.old_to_tier(tier.tier_to_old(f't{value}')), value)
+        self.assertEqual([tier.tier_to_old(x) for x in (21, 22, 23, 24, 28)],
+                         ['olT-1', 'omT-1', 'ohT-1', 'olT-2', 'omT-3'])
+        self.assertEqual(tier.tier_to_old('undetermined'), '未定档')
+        self.assertEqual(tier.old_to_tier('未定档'), 'undetermined')
+        self.assertEqual(tier.tier_to_old('trivial'), 'Trivial')
+        self.assertEqual(tier.old_to_tier('Trivial'), 'trivial')
+        self.assertEqual(tier.format_gist_tier('t20'), 'ohT0/T20')
+        self.assertEqual(tier.format_gist_tier('t20', False), 'T20')
+        self.assertEqual(tier.format_gb_tier(8), 'T8')
+
+    def test_title_matching_real_names_and_aliases(self):
+        titles = (
+            'Celesterraria', 'Reckoning', 'Atone the Void', 'Avian Ascension', 'Fortress Fall',
+            'Forsaken City A-side', 'Strawberry Jam', 'Glitchtophen', 'Celestecraft', 'Rift',
+            'CELESTE 2', 'A Celeste Map, But...', 'Eclair', 'Celestris', 'Celeste Dash',
+            'Flowing Water on the Peak', 'Falling Into Place', 'The Last Stop', 'Mirror Temple', 'Moonstone',
+        )
+        entries = [gb_entry(idx, name, mod=idx + 8000) for idx, name in enumerate(titles, 1)]
+        cn = golden._entry('gist', {'id': 27, 'name': 'Forsaken City A-side', 'cnName': '被遗弃的城市 A面',
+                                    'searchAliases': ['1A']})
+        index = golden.TitleIndex([*entries, cn])
+        for original in titles:
+            with self.subTest(query=original):
+                self.assertEqual(golden.rank_maps(index, original, ('gb', 'gist'))[0].name, original)
+        for query, expected in (('CEL ESTERRARIA [FC]', 'Celesterraria'), ('Celesterra', 'Celesterraria'),
+                                ('lesterr', 'Celesterraria'), ('Celesterrria', 'Celesterraria'),
+                                ('ＶＯＩＤ atone (V1.1)', 'Atone the Void'), ('１Ａ', 'Forsaken City A-side'),
+                                ('被遗弃的城市Ａ面', 'Forsaken City A-side')):
+            with self.subTest(query=query):
+                self.assertEqual(golden.rank_maps(index, query, ('gb', 'gist'))[0].name, expected)
+
+    def test_same_title_different_authors_not_merged(self):
+        first = gb_entry(2694, 'Celestris', 'Billy Bobby Joey', 101)
+        second = gb_entry(6017, 'Celestris', 'Evidence02', 102)
+        domestic = golden._entry('gist', {'id': 15, 'name': 'Celestris', 'author': 'Evidence02',
+                                          'url': 'https://gamebanana.com/mods/102'})
+        index = golden.TitleIndex([first, second, domestic])
+        self.assertEqual({x.key for x in golden.rank_maps(index, 'Celestris', ('gb', 'gist'))}, {'2694', '6017'})
+        self.assertEqual(golden.rank_maps(index, 'Celestris by Evidence02', ('gb', 'gist')), [second])
+        self.assertIsNone(index.related(first, 'gist'))
+        self.assertEqual(index.related(second, 'gist'), domestic)
+
+    def _assert_keyboard(self, board, per_row=2):
+        if board is None:
+            return
+        self.assertLessEqual(len(board['content']['rows']), 5)
+        for row in board['content']['rows']:
+            self.assertLessEqual(len(row['buttons']), per_row)
+            for item in row['buttons']:
+                self.assertLessEqual(len(item['render_data']['label']), 6)
+
+    def test_golden_map_render_variants_and_plain_links(self):
+        gb = map_payload()
+        weg = golden._entry('weg', {'weg_id': '332', 'name': gb['name'], 'author': 'Kosei',
+                                    'page_url': gb['campaign']['url']})
+        domestic = golden._entry('gist', {'id': 2583, 'name': gb['name'], 'campaignId': 9},
+                                 {'gameBananaUrl': gb['campaign']['url']})
+        gist = {'campaigns_by_id': {9: {'name': 'Crossover Collab', 'cnName': '跨界合作'}},
+                'challenges_by_map': {2583: [{'type': 'FC', 'tier': 't20', 'clearCount': 1}]}}
+        tags = [{'name': 'Meta', 'tags': [{'short': 'Peak', 'values': [{'id': 1, 'name': 'Exp'}]}]}]
+        with (mock.patch.object(clients, 'gist_indexes', return_value=gist),
+              mock.patch.object(clients, 'gb_tag_dict', return_value=tags),
+              mock.patch.object(clients, 'gb_tag_counts', return_value=[
+                  {'challenge_id': 7941, 'tag_value_id': 1, 'count': 3, 'negative': 1}])):
+            cards = (
+                golden._make_golden_card(golden.TitleIndex([weg, domestic]), gb, None),
+                golden._make_golden_card(golden.TitleIndex([weg]), gb, None),
+                golden._make_golden_card(golden.TitleIndex([weg, domestic]), None, domestic),
+                golden._make_golden_card(golden.TitleIndex([weg]), None, weg),
+                golden._make_golden_card(golden.TitleIndex([]), gb, None),
+            )
+        expected_sources = [(True, True), (True, False), (False, True), (False, False), (True, False)]
+        for card, (gb_shown, gist_shown) in zip(cards, expected_sources):
+            md, board = render.render_golden_card(card)
+            plain = render.format_golden_card(card)
+            self._assert_keyboard(board)
+            for body in (md, plain):
+                self.assertEqual('国外金榜' in body, gb_shown, body)
+                self.assertEqual('国内金榜' in body, gist_shown, body)
+                self.assertNotIn('\n\n', body)
+        md, board = render.render_golden_card(cards[0])
+        for expected in ('Celesterraria', '跨界合作', 'T8 [C]（1）', 'ohT0/T20 [FC]（1）',
+                         '**id**：637482', '未知/无', '草莓 ×30', '软盘 ×1'):
+            self.assertIn(expected, md)
+        # 金榜逐行排列（不用 "- " 列表，避免 QQ 把后续段落吞进列表块），喜欢数并入行尾。
+        self.assertIn('**国外金榜**：\nT8 [C]（1） · 喜欢 8\nT20 [FC]（0） · 喜欢 9', md)
+        self.assertIn('**国内金榜**：\nohT0/T20 [FC]（1）', md)
+        self.assertNotIn('标签 / 喜欢', md)
+        self.assertNotIn('Peak Exp', md)
+        self.assertNotIn('Meta：', md)
+        self.assertEqual(len(keyboard_actions(board)), 4)
+        self.assertIn('clst:id:637482', keyboard_actions(board))
+        self.assertIn('/submissions/detail/332/Celesterraria', render.format_golden_card(cards[0]))
+        self.assertIsNone(render.render_golden_card(cards[3])[1])
+        self.assertEqual(render.format_golden_card(cards[3]), message_custom.golden_no_map)
+        self.assertIn('查看详情', str(render.render_golden_card(cards[4])[1]))
+
+    def test_golden_markdown_preserves_real_data_and_escapes_markup(self):
+        cases = (
+            ('草莓酱 > 秋色堡垒', '草莓酱 > 秋色堡垒'), ('Len >60m', 'Len >60m'), ('Star_11', 'Star_11'),
+            ('#14', '#14'), ('房间 #14', '房间 #14'), ('b3_13-TheDavSmasher', 'b3_13-TheDavSmasher'),
+            ('f07_and_you', 'f07_and_you'), ('房间 A*2', '房间 A*2'), ('A&B < C', 'A&B < C'),
+            (' # 标题', r' \# 标题'), ('>引用', r'\>引用'), ('- 列表', r'\- 列表'), ('+ 列表', r'\+ 列表'),
+            ('1. 列表', r'1\. 列表'), ('12) 列表', r'12\) 列表'), ('[地图] | 房间', r'\[地图] \| 房间'),
+            ('_斜体_ **加粗**', r'\_斜体\_ \*\*加粗\*\*'),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(render._golden_text(value, True), expected)
+        self.assertEqual(render._golden_text('A&B > [OP:x] [CQ:y]', False), 'A&B > [OP\u200b:x] [CQ\u200b:y]')
+
+    def test_collectibles_prefers_variant_and_groups_other_kinds(self):
+        rows = [
+            ['3', '14', '', '', ''], ['14', '1', '', '', ''], ['14', '8', '', '120', ''],
+            ['99', '123', '', '2', ''], ['6', '123', '', '', ''],
+        ]
+        self.assertEqual(golden.collectibles(rows), '软盘 ×1 · 钥匙 ×1 · 其它 ×122 · 磁带 ×1')
+
+    def test_numeric_map_404_checks_campaign_before_weg_and_has_one_cover(self):
+        index = golden.TitleIndex([gb_entry(1, 'Celesterraria')])
+        campaign = {'id': 2544, 'name': 'Crossover Collab', 'author_gb_name': 'Mapper', 'icon_url': '/icons/cover.png'}
+        with (mock.patch.object(clients, 'gb_map_result', return_value=(None, 404)),
+              mock.patch.object(clients, 'gb_campaign_by_gb_url', return_value=[campaign]),
+              mock.patch.object(clients, 'gb_campaign', return_value={'maps': [1, 2, 3]})):
+            kind, card = golden._golden_id(index, 'number', 637482)
+        self.assertEqual(kind, 'golden')
+        markdown, board = render.render_golden_card(card, pack=True)
+        self.assertEqual(markdown.count('{{golden_cover}}'), 1)
+        self.assertIn('图包 · Crossover Collab', markdown)
+        self.assertIn('地图数**：3', markdown)
+        self.assertNotIn('Celesterraria', markdown)
+        self.assertEqual(keyboard_actions(board), ['https://goldberries.net/campaign/2544'])
+        self.assertEqual(render.format_golden_card(card, pack=True).count('[OP:image,'), 1)
+        self._assert_keyboard(board)
+
+    def test_campaign_endpoint_failure_retains_verified_indexed_pack(self):
+        payload = map_payload()
+        campaign = dict(payload['campaign'], icon_url='/icons/cover.png')
+        pack_maps = [golden._entry('gb', dict(payload, id=key, name=name, campaign=campaign), campaign)
+                     for key, name in ((6025, 'Celesterraria'), (6017, 'Celestris'))]
+        weg = golden._entry('weg', {'name': 'Crossover Collab', 'weg_id': '332', 'page_url': campaign['url']})
+        with (mock.patch.object(clients, 'gb_map_result', return_value=(None, 404)),
+              mock.patch.object(clients, 'gb_campaign_by_gb_url', return_value=None),
+              mock.patch.object(clients, 'gb_campaign', return_value=None)):
+            kind, card = golden._golden_id(golden.TitleIndex([*pack_maps, weg]), 'number', 637482)
+        self.assertEqual(kind, 'golden')
+        self.assertEqual(card['map_count'], 2)
+        self.assertEqual(card['cover'], 'https://goldberries.net/icons/cover.png')
+        self.assertEqual(card['detail'], 'clst:cell:332')
+
+    def test_hist_partitions_dual_flag_and_marks_missing_source(self):
+        hisy = {'map': {'slug': 'reckoning', 'name': 'Reckoning', 'stars': 8,
+                        'runs': [{'type': 'CLEAR_GB', 'verifiedStatus': 'VERIFIED', 'difficultyOpinion': 8.5},
+                                 {'type': 'CLEAR', 'verifiedStatus': 'PENDING'}]}}
+        cn = {'map': {'slug': 'reckoning', 'name': 'Reckoning', 'stars': 5, 'subTier': 'upper',
+                      'upCount': 6, 'downCount': 0, 'avgDifficultyRating': 5},
+              'runs': [{'tagGoldenBerry': True, 'tagFc': True}, {'tagGoldenBerry': True}, {}],
+              'runsPagination': {'total': 40}}
+        index = golden.TitleIndex([])
+        with (mock.patch.object(clients, 'hisy_map', return_value=hisy),
+              mock.patch.object(clients, 'cnhist_map_result', return_value=(cn, False))):
+            card, _ = golden._history_card(index, 'hist', identifier='reckoning')
+        body, board = render.render_hist_card(card)
+        for expected in ('Hisy', 'CNHist', '8.50★', '5★上位', '100% (6/6)', '3/40'):
+            self.assertIn(expected, body)
+        self.assertEqual([card['sections']['CNHist'][k] for k in golden._HIST_COUNTS], [1, 1, 1])
+        self.assertEqual(card['sections']['Hisy']['Clear'], 0)
+        self._assert_keyboard(board)
+        with (mock.patch.object(clients, 'hisy_map', return_value=None),
+              mock.patch.object(clients, 'cnhist_map_result', return_value=(cn, True))):
+            card, _ = golden._history_card(index, 'hist', identifier='reckoning')
+        body = render.format_hist_card(card)
+        self.assertIn('（仅 CNHist）', body)
+        self.assertIn(message_custom.golden_stale, body)
+        self.assertNotIn('Hisy', body)
+
+    def test_online_latest_timestamp_sort_and_callback_keeps_all_mode(self):
+        domestic = {'players': [{'playerName': '推图者', 'activity': 'push', 'tier': 't28'},
+                                {'playerName': '带金者', 'holdingGolden': True, 'tier': 't8'}]}
+        foreign = [{'player': {'name': 'Foreign'}, 'is_online': True, 'statuses': [
+            {'date': '2026-01-02T00:00:00Z', 'in_golden_run': True, 'room_number': 7, 'max_room_number': 10,
+             'challenge': {'difficulty': {'sort': 20}}},
+            {'date': '2026-01-01T00:00:00Z', 'room_number': 1},
+        ]}]
+        with (mock.patch.object(clients, 'gist_online', return_value=domestic),
+              mock.patch.object(clients, 'gb_online', return_value=foreign)):
+            rows, _ = golden.online_players(True)
+        self.assertEqual([x['name'] for x in rows], ['带金者', '推图者', 'Foreign'])
+        self.assertEqual(rows[-1]['room'], '7/10')
+        body, board = render.render_online_page(rows, include_gb=True, updated_at='19:50:29')
+        self.assertIn('oT8', body)
+        self.assertIn('gbT20', body)
+        self.assertIn('更新于 19:50:29', body)
+        self.assertIsNone(board)
+        body, board = render.render_online_page(rows * 10, include_gb=True, page=2)
+        self.assertIn('第 2/3 页', body)
+        self.assertEqual(keyboard_actions(board), [
+            'clst:online:pg:all:1', 'clst:online:pg:all:3', 'clst:online:pg:all:jump',
+        ])
+        self.assertIn('/clst online all 3', render.format_online_page(rows * 10, include_gb=True, page=2))
+        self._assert_keyboard(board, per_row=3)
+
+    def test_online_keeps_detail_line_when_location_fields_are_missing(self):
+        players = [
+            {'name': '-Methanol-', 'activity': '练习', 'path': '', 'challenge': None, 'room': None},
+            {'name': '未知位置', 'activity': '练习', 'tier': 'oT8'},
+            {'name': '已定位', 'activity': '练习', 'room': 'Star_11'},
+        ]
+        for body, name in ((render.render_online_page(players)[0], '**-Methanol-**'),
+                           (render.format_online_page(players), '-Methanol-')):
+            self.assertIn(f'{name}　练习\n未知地图 ｜ 房间 -\n', body)
+            self.assertIn('\n未知地图 ｜ 房间 - ｜ oT8\n', body)
+            self.assertIn('\n房间 Star_11\n', body)
+
+    def test_golden_selection_page_has_cancel_button_and_plain_hint(self):
+        entries = [gb_entry(str(i), f'Map{i}') for i in range(1, 4)]
+        session = {
+            'results': [{'name': e.name, 'author': e.author, 'entry': e} for e in entries],
+            'golden_mode': 'gb', 'golden_token': 'tok', 'page': 1, 'total': 3, 'title': '匹配到多张地图',
+        }
+        sender = mock.Mock(return_value={'active': True})
+        event = SimpleNamespace(
+            data=SimpleNamespace(message_id='M', group_id='G', user_id='U',
+                                 extend={'flag_from_qq': True, 'flag_from_direct': False}),
+            indeAPI=SimpleNamespace(create_markdown_message=sender),
+            plugin_info={'func_type': 'group_message'}, platform={'platform': 'qqguild'},
+        )
+        with (mock.patch.object(utils, 'can_send_markdown', return_value=True),
+              mock.patch.object(utils, 'load_global_config', return_value={}),
+              mock.patch.object(utils, 'load_bot_config', return_value={}),
+              mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT')):
+            message.send_golden_selection_page(event, session)
+        rows = sender.call_args.kwargs['keyboard']['content']['rows']
+        self.assertEqual([b['render_data']['label'] for r in rows[:-1] for b in r['buttons']], ['选 1', '选 2', '选 3'])
+        self.assertEqual([b['render_data']['label'] for b in rows[-1]['buttons']], ['结束'])
+        self.assertEqual(rows[-1]['buttons'][0]['action']['data'], 'clst:cancel')
+        self.assertEqual(rows[-1]['buttons'][0]['action']['type'], 1)
+
+        # 非 QQ 官方（纯文本回退）也要提示可以结束。
+        captured = {}
+        with (mock.patch.object(utils, 'can_send_markdown', return_value=False),
+              mock.patch.object(utils, 'reply_long_text', side_effect=lambda ev, text: captured.update(text=text))):
+            message.send_golden_selection_page(event, session)
+        self.assertIn('回复「结束」', captured['text'])
+
+    def test_online_button_passive_reply_uses_click_event_id(self):
+        sender = mock.Mock(return_value={'active': True})
+        event = SimpleNamespace(
+            data=SimpleNamespace(
+                button_data='clst:online:pg:all:2', message_id='ORIGIN_CARD', group_id='GROUP', user_id='USER',
+                extend={'event_id': 'CLICK', 'chat_type': 'qq_group', 'chat_id': 'GROUP'},
+            ),
+            indeAPI=SimpleNamespace(create_markdown_message=sender),
+            plugin_info={'func_type': 'button_click'}, platform={'platform': 'qqguild'},
+        )
+        players = [{'name': str(i), 'activity': '练习'} for i in range(11)]
+        with (mock.patch.object(utils, 'load_global_config', return_value={}),
+              mock.patch.object(utils, 'load_bot_config', return_value={}),
+              mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT'),
+              mock.patch.object(utils, 'check_core_group_enable', return_value=True),
+              mock.patch.object(utils, 'is_group_disabled', return_value=False),
+              mock.patch.object(golden, 'online_players', return_value=(players, ''))):
+            message.handle_button_click(event, None)
+        payload = sender.call_args.kwargs
+        self.assertEqual(payload['event_id'], 'CLICK')
+        self.assertNotIn('msg_id', payload)
+        self.assertIn('第 2/2 页', payload['markdown']['content'])
+        self.assertIn('clst:online:pg:all:1', keyboard_actions(payload['keyboard']))
+
+    def test_ambiguous_title_reply_selects_requested_map_not_first_match(self):
+        first = gb_entry(2694, 'Celestris', 'Billy Bobby Joey', 101)
+        target = gb_entry(6017, 'Celestris', 'Evidence02', 102)
+        index = golden.TitleIndex([first, target])
+        event = SimpleNamespace(reply=mock.Mock())
+        payload = dict(map_payload(), id=6017, name='Celestris', author_gb_name='Evidence02')
+        with (mock.patch.object(golden, 'get_index', return_value=index),
+              mock.patch.object(clients, 'gb_map', return_value=payload) as lookup,
+              mock.patch.object(clients, 'gb_tag_dict', return_value=None),
+              mock.patch.object(utils, 'load_global_config', return_value={}),
+              mock.patch.object(message, 'selection_session_dict', {}),
+              mock.patch.object(message, 'build_selection_key', return_value='BOT|GROUP|USER')):
+            message.dispatch_clst_command(event, 'GIST Celestris')
+            candidate_text = event.reply.call_args.args[0]
+            self.assertIn('1. Celestris｜Billy Bobby Joey', candidate_text)
+            self.assertIn('2. Celestris｜Evidence02', candidate_text)
+            lookup.assert_not_called()
+            self.assertTrue(message.handle_selection_input(event, '2'))
+        lookup.assert_called_once_with('6017')
+        self.assertIn('作者：Evidence02', event.reply.call_args.args[0])
+
+    def test_cold_gb_index_searches_even_when_domestic_title_matches(self):
+        gb = map_payload()
+        gist = golden._entry('gist', {'id': 2583, 'name': gb['name'], 'campaignId': 2544},
+                             {'gameBananaUrl': gb['campaign']['url']})
+        domestic = {2583: [{'type': 'C', 'tier': 't9', 'clearCount': 1}]}
+        compact = dict(gb, challenges=None)
+        event = SimpleNamespace(reply=mock.Mock())
+        with (mock.patch.object(golden, 'get_index', return_value=golden.TitleIndex([gist])),
+              mock.patch.object(clients, 'gb_search', return_value={'maps': [compact]}) as search,
+              mock.patch.object(clients, 'gb_map', return_value=gb) as detail,
+              mock.patch.object(clients, 'schedule_gb_tags') as background,
+              mock.patch.object(clients, 'gb_tag_dict', return_value=None),
+              mock.patch.object(clients, 'gist_indexes', return_value={'challenges_by_map': domestic}),
+              mock.patch.object(utils, 'load_global_config', return_value={})):
+            message.dispatch_clst_command(event, 'gb Celesterraria')
+        search.assert_called_once_with('Celesterraria')
+        detail.assert_called_once_with('6025')
+        background.assert_called_once_with([7941, 7974])
+        body = event.reply.call_args.args[0]
+        self.assertIn('国外金榜：', body)
+        self.assertIn('国内金榜：', body)
+
+    def test_help_lists_working_bilingual_aliases(self):
+        plain = message_custom.help_topic_text('golden')
+        md, board = render.render_help_topic('gb')
+        self.assertIn('【金榜 Golden】', message_custom.help_text)
+        self.assertIn('金榜 Golden', render.render_help()[0])
+        self.assertIn('clst:help', keyboard_actions(board))
+        for chinese, english in (('金榜', 'gb'), ('历史', 'hist'), ('国外历史', 'hisy'),
+                                 ('国内历史', 'cnhist'), ('在线', 'online')):
+            for body in (plain, md):
+                self.assertIn(f'.clst {chinese}', body)
+                self.assertIn(f'.clst {english}', body)
+        self._assert_keyboard(board)
+
+    def test_disk_stale_snapshot_served_until_background_refresh(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              mock.patch.object(clients, '_cache_path', side_effect=lambda key: str(Path(folder) / f'{key}.json')),
+              mock.patch.object(clients, '_memory_cache', OrderedDict()),
+              mock.patch.object(clients, '_refresh_retry_at', {}),
+              mock.patch.object(clients.time, 'time', return_value=1000) as clock):
+            data = [{'id': 1, 'name': 'old'}]
+            self.assertTrue(clients._write_disk('gb_players', data))
+            self.assertEqual(clients._read_disk('gb_players'), {'saved_at': 1000, 'data': data})
+            clock.return_value = 1000 + 7 * 3600
+            self.assertEqual(clients.gb_player_all(), data)
+            fetch = mock.Mock(return_value=[{'id': 2, 'name': 'new'}])
+            clients._refresh_one('gb_players', 6 * 3600, fetch)
+            self.assertEqual(clients.gb_player_all(), [{'id': 2, 'name': 'new'}])
+            self.assertEqual(clients._read_disk('gb_players')['saved_at'], clock.return_value)
+            self.http.assert_not_called()
+
+    def test_cnhist_queue_spacing_and_failure_backoff(self):
+        elapsed = [100.0]
+        attempts = []
+
+        def http(url, **kwargs):
+            attempts.append((elapsed[0], kwargs['timeout_seconds']))
+            if len(attempts) == 2:
+                return {'ok': False, 'status': 503, 'content': b''}
+            return {'ok': True, 'status': 200, 'content': json.dumps({'map': {'name': url}}).encode()}
+
+        def sleep(seconds):
+            elapsed[0] += seconds
+
+        self.http.side_effect = http
+        with (mock.patch.object(clients, '_memory_cache', OrderedDict()),
+              mock.patch.object(clients, '_last_cnhist_request', None),
+              mock.patch.object(clients, '_cnhist_failures', 0),
+              mock.patch.object(clients, '_cnhist_retry_at', 0.0),
+              mock.patch.object(clients.time, 'time', side_effect=lambda: elapsed[0]),
+              mock.patch.object(clients.time, 'monotonic', side_effect=lambda: elapsed[0]),
+              mock.patch.object(clients.time, 'sleep', side_effect=sleep)):
+            self.assertIsNotNone(clients.cnhist_map('first'))
+            self.assertEqual(clients.cnhist_map_result('second'), (None, True))
+            self.assertIsNotNone(clients.cnhist_map('third'))
+            self.assertIsNotNone(clients.cnhist_map('first'))
+        self.assertEqual(attempts, [(100.0, 15), (105.0, 15), (110.0, 15)])
+
+    def test_flight_parser_handles_framing_and_nested_runs(self):
+        body = b'1:T5,ha\nha2:["$L15",null,{"map":{"slug":"reckoning","runs":[{"type":"CLEAR"}]}}]\n'
+        with mock.patch.object(clients, '_memory_cache', OrderedDict()):
+            self.http.side_effect = None
+            self.http.return_value = {'ok': True, 'status': 200, 'content': body}
+            value = clients.hisy_map('reckoning')
+        self.assertEqual(value['map']['runs'][0]['type'], 'CLEAR')
+
+
+if __name__ == '__main__':
+    unittest.main()

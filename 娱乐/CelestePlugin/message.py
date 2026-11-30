@@ -10,6 +10,8 @@ from typing import Any
 
 from . import config
 from . import function
+from . import golden
+from . import golden_clients
 from . import message_custom
 from . import render
 from . import utils
@@ -18,6 +20,7 @@ from . import utils
 selection_session_dict: dict[str, dict[str, Any]] = {}
 selection_lock = threading.RLock()
 prewarm_started = False
+golden_warm_started = False
 
 
 subcommand_alias_dict = {
@@ -166,7 +169,30 @@ def start_prewarm_thread(Proc) -> None:
 def handle_init(plugin_event, Proc) -> None:
     utils.ensure_runtime_storage_by_event(plugin_event)
     start_prewarm_thread(Proc)
+    golden_clients.schedule_refresh()
+    start_golden_warm_thread(Proc)
     utils.info_log(Proc, 'CelestePlugin init 完成。')
+
+
+def start_golden_warm_thread(Proc) -> None:
+    """金榜快照落盘后先把索引建好，避免重载后第一条命令卡在读盘+建索引。"""
+    global golden_warm_started
+    if golden_warm_started:
+        return
+    golden_warm_started = True
+
+    def worker():
+        # 第一次读已落盘的快照；30 秒后再建一次，把刚刷新回来的数据合并进去。
+        for delay in (0, 30):
+            if delay:
+                time.sleep(delay)
+            try:
+                index = golden.get_index()
+                utils.info_log(Proc, f'金榜索引就绪：{len(index.entries):,} 条')
+            except Exception as exc:
+                utils.error_log(Proc, f'金榜索引预热失败：{type(exc).__name__}')
+
+    threading.Thread(target=worker, name='CelestePluginGoldenWarm', daemon=True).start()
 
 
 def handle_init_after(plugin_event, Proc) -> None:
@@ -184,6 +210,7 @@ def handle_group_message(plugin_event, Proc) -> None:
 def handle_heartbeat(plugin_event, Proc) -> None:
     clear_expired_selection_sessions()
     function.maybe_schedule_incremental()
+    golden_clients.schedule_refresh()
 
 
 def handle_save(plugin_event, Proc) -> None:
@@ -203,6 +230,40 @@ def process_button_data(plugin_event, button_data: str) -> bool:
     parts = button_data.split(':', 2)
     action = parts[1] if len(parts) > 1 else ''
     argument = parts[2] if len(parts) > 2 else ''
+
+    if action == 'cancel':
+        with selection_lock:
+            selection_session_dict.pop(build_selection_key(plugin_event), None)
+        utils.reply_message(plugin_event, '已结束选择。')
+        return True
+    if action == 'id':
+        handle_id(plugin_event, argument)
+        return True
+    if action == 'cell' or (action == 'gold' and argument.startswith('detail:')):
+        golden.detail(plugin_event, 'weg', argument.removeprefix('detail:'), reply_detail)
+        return True
+    if action == 'hist' and argument.startswith('detail:'):
+        source, _, slug = argument.removeprefix('detail:').partition(':')
+        if source in ('hisy', 'cnhist') and slug:
+            golden.detail(plugin_event, source, slug, reply_detail)
+        return True
+    if action == 'online' and argument.startswith('pg:'):
+        page_text = argument.removeprefix('pg:')
+        include_gb = page_text.startswith('all:')
+        page_text = page_text.removeprefix('all:')
+        page = 'jump' if page_text == 'jump' else golden.number(page_text)
+        if page:
+            golden.send_online(plugin_event, include_gb, page)
+        return True
+    if action in ('gold', 'hist') and argument.startswith('pick:'):
+        token, _, number = argument.removeprefix('pick:').partition(':')
+        session = get_selection_session(plugin_event)
+        index = golden.number(number)
+        if not session or session.get('golden_token') != token or not index:
+            utils.reply_message(plugin_event, '这次选择已经过期，请重新搜索。')
+        else:
+            select_golden_candidate(plugin_event, session, index - 1)
+        return True
 
     if action == 'help':
         send_help(plugin_event, argument)
@@ -264,6 +325,9 @@ def process_button_data(plugin_event, button_data: str) -> bool:
         session = get_selection_session(plugin_event)
         if not session:
             utils.reply_message(plugin_event, '这次选择已经过期，请重新搜索。')
+            return True
+        if session.get('golden_mode'):
+            utils.reply_message(plugin_event, '这个序号已经失效，请重新选择。')
             return True
         try:
             index = int(argument)
@@ -438,6 +502,9 @@ def send_help(plugin_event, topic: str = '') -> None:
 
 def send_selection_page(plugin_event, session: dict[str, Any]) -> None:
     session['updated_at'] = time.time()
+    if session.get('golden_mode'):
+        send_golden_selection_page(plugin_event, session)
+        return
     if utils.can_send_markdown(plugin_event):
         text, keyboard = render.render_list(
             utils.safe_str(session.get('title'), 'Celeste Mod 搜索'),
@@ -490,10 +557,57 @@ def reply_search_result(
     send_selection_page(plugin_event, session)
 
 
+def send_golden_candidates(plugin_event, mode, entries):
+    items = [{'name': entry.name, 'author': entry.author, 'entry': entry} for entry in entries]
+    session = save_selection_session(plugin_event, items, len(items), '匹配到多张地图')
+    session.update(golden_mode=mode, golden_token=uuid.uuid4().hex[:12], page_size=5)
+    send_selection_page(plugin_event, session)
+
+
+def send_golden_selection_page(plugin_event, session):
+    lines = ['匹配到多张地图，请回复序号选择：']
+    buttons = []
+    action = 'gold' if session['golden_mode'] == 'gb' else 'hist'
+    token = session['golden_token']
+    for index, item in enumerate(session['results'], 1):
+        entry = item['entry']
+        metadata = '｜'.join(filter(None, (entry.author or '作者未知', entry.year)))
+        lines.append(f'{index}. {entry.name}｜{metadata}')
+        buttons.append(render.button(f'选 {index}', f'clst:{action}:pick:{token}:{index}', callback=True))
+    if utils.can_send_markdown(plugin_event):
+        body = '\n'.join(render._golden_text(line, True) for line in lines)
+        rows = [buttons[idx:idx + 5] for idx in range(0, len(buttons), 5)]
+        rows.append([render.button('结束', 'clst:cancel', callback=True)])
+        keyboard = render.keyboard(rows, per_row=5)
+        if utils.reply_markdown(plugin_event, body, keyboard):
+            return
+    utils.reply_long_text(
+        plugin_event,
+        '\n'.join(render._golden_text(line, False) for line in lines) + '\n回复「结束」取消这次选择。',
+    )
+
+
+def select_golden_candidate(plugin_event, session, index):
+    with selection_lock:
+        key = build_selection_key(plugin_event)
+        if selection_session_dict.get(key) is not session:
+            return
+        entry = session['results'][index]['entry'] if 0 <= index < len(session['results']) else None
+        if entry is not None:
+            selection_session_dict.pop(key, None)
+    if entry is None:
+        utils.reply_message(plugin_event, f'请输入序号 1 至 {len(session["results"])}。')
+        return
+    golden.reply_for_entry(plugin_event, session['golden_mode'], entry)
+
+
 def handle_selection_input(plugin_event, message_text: str) -> bool:
     session = get_selection_session(plugin_event)
     if session is None:
         return False
+    if session.get('golden_mode') and (choice := golden.number(utils.safe_str(message_text).strip())) is not None:
+        select_golden_candidate(plugin_event, session, choice - 1)
+        return True
     text = utils.safe_str(message_text).strip().lower()
     if text in ['取消', 'cancel', 'end', '结束']:
         with selection_lock:
@@ -1084,6 +1198,11 @@ def dispatch_clst_command(plugin_event, command_argument: str) -> None:
     argument = command_argument.strip()
     if not argument:
         send_help(plugin_event)
+        return
+
+    parsed = utils.parse_command(argument, allow_no_prefix=True, ignore_case=True)
+    if mode := golden.ALIASES.get(parsed['command_name']):
+        golden.run(plugin_event, mode, parsed['command_argument'], send_golden_candidates, reply_detail)
         return
 
     subcommand, sub_argument = parse_subcommand(argument)
