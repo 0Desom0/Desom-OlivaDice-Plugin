@@ -872,24 +872,31 @@ def _store_cover(folder: str, digest: str, data: bytes | bytearray) -> str:
 
 def _prepare_local_images(images: dict[str, str]) -> dict[str, str]:
     started = time.monotonic()
-    try:
-        folder = get_cover_cache_dir()
-    except OSError as exc:
-        error_log(runtime_proc, f'无法访问封面缓存：{exc}')
-        return {}
     sources = {label: safe_str(url).strip() for label, url in images.items()}
     paths = {}
     pending = {}
+    folder = None
     for url in dict.fromkeys(sources.values()):
-        if not url.startswith(('http://', 'https://')):
-            continue
-        digest = hashlib.sha1(url.encode('utf-8')).hexdigest()
-        cached = _cached_cover(folder, digest)
-        if cached:
-            paths[url] = cached
-        else:
-            pending[_cover_pool.submit(_download_cover, url)] = (url, digest)
-    if pending:
+        if url.startswith(('http://', 'https://')):
+            if folder is None:
+                try:
+                    folder = get_cover_cache_dir()
+                except OSError as exc:
+                    error_log(runtime_proc, f'无法访问封面缓存：{exc}')
+                    folder = ''
+            if not folder:
+                continue
+            digest = hashlib.sha1(url.encode('utf-8')).hexdigest()
+            cached = _cached_cover(folder, digest)
+            if cached:
+                paths[url] = cached
+            else:
+                pending[_cover_pool.submit(_download_cover, url)] = (url, digest)
+        elif url and not os.path.isabs(url) and '..' not in url.replace('\\', '/').split('/'):
+            local_file = os.path.join('data', 'images', url)
+            if os.path.isfile(local_file) and os.path.getsize(local_file) > 0:
+                paths[url] = url
+    if pending and folder:
         # 共用工作池；到期只取已完成项，不能退出 with 等慢下载收尾。
         budget = _COVER_TIMEOUT if len(pending) <= _COVER_WORKERS else _COVER_BATCH_TIMEOUT
         done, unfinished = wait(pending, timeout=max(0, started + budget - time.monotonic()))
@@ -983,7 +990,9 @@ def reply_markdown(plugin_event, markdown_text: str, keyboard=None, *, images=No
                 content = re.sub(placeholder + r'\n*', '', content)
             payload['markdown']['content'] = content
         else:
-            # 封面全部拿不到时把占位符去掉，正文照常发 Markdown。
+            # 封面全部拿不到时把占位符去掉，正文照常发 Markdown；若正文原本只有图片占位符则放弃。
+            if not re.sub(r'\{\{[^}]+\}\}\n*', '', safe_str(markdown_text)).strip():
+                return False
             payload['markdown']['content'] = re.sub(
                 r'\{\{[^}]+\}\}\n*', '', payload['markdown']['content']
             ).strip()

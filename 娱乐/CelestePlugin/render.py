@@ -1010,13 +1010,13 @@ def _online_text(
     return lines, page, pages
 
 
-def render_online_page(
-    players: list[dict[str, Any]], *, include_gb: bool = False, page: int = 1, updated_at: str = '',
-    notice: str = '',
-) -> tuple[str, dict[str, Any] | None]:
-    lines, page, pages = _online_text(players, include_gb, page, updated_at, notice, True)
+def render_online_keyboard(
+    total_count: int, *, include_gb: bool = False, page: int = 1,
+) -> dict[str, Any] | None:
+    pages = max(1, (total_count + _ONLINE_PAGE_SIZE - 1) // _ONLINE_PAGE_SIZE)
     if pages == 1:
-        return '\n'.join(lines), None
+        return None
+    page = min(max(1, page), pages)
     prefix = 'clst:online:pg:all:' if include_gb else 'clst:online:pg:'
     nav = []
     if page > 1:
@@ -1024,8 +1024,16 @@ def render_online_page(
     if page < pages:
         nav.append(button('下一页', f'{prefix}{page + 1}', callback=True))
     nav.append(button('跳页', f'{prefix}jump', callback=True))
-    # 翻页三件套排一行（上一页可能在本页隐藏）。
-    return '\n'.join(lines), keyboard([nav], per_row=3)
+    # 翻页三件套排一行（上一页/下一页按需显示）。
+    return keyboard([nav], per_row=3)
+
+
+def render_online_page(
+    players: list[dict[str, Any]], *, include_gb: bool = False, page: int = 1, updated_at: str = '',
+    notice: str = '',
+) -> tuple[str, dict[str, Any] | None]:
+    lines, page, _pages = _online_text(players, include_gb, page, updated_at, notice, True)
+    return '\n'.join(lines), render_online_keyboard(len(players), include_gb=include_gb, page=page)
 
 
 def format_online_page(

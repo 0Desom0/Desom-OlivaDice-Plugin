@@ -1090,8 +1090,13 @@ def send_online(event, include_gb, page):
     png_bytes = render.render_online_image(players, **arguments)
     if png_bytes:
         image_ref = utils.save_online_image(png_bytes)
-        if image_ref and utils.reply_image_only(event, image_ref):
-            return None
+        if image_ref:
+            if utils.can_send_markdown(event):
+                board = render.render_online_keyboard(len(players), include_gb=include_gb, page=page)
+                if utils.reply_markdown(event, '{{online_card}}', board, images={'online_card': image_ref}):
+                    return None
+            if utils.reply_image_only(event, image_ref):
+                return None
     return utils.reply_long_text(event, render.format_online_page(players, **arguments))
 
 

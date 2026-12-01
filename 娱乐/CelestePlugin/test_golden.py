@@ -311,13 +311,12 @@ class GoldenTests(unittest.TestCase):
 
     def test_online_button_passive_reply_uses_click_event_id(self):
         md_sender = mock.Mock(return_value={'active': True})
-        msg_sender = mock.Mock(return_value={'active': True})
         event = SimpleNamespace(
             data=SimpleNamespace(
                 button_data='clst:online:pg:all:2', message_id='ORIGIN_CARD', group_id='GROUP', user_id='USER',
                 extend={'event_id': 'CLICK', 'chat_type': 'qq_group', 'chat_id': 'GROUP'},
             ),
-            indeAPI=SimpleNamespace(create_markdown_message=md_sender, send_message=msg_sender),
+            indeAPI=SimpleNamespace(create_markdown_message=md_sender),
             plugin_info={'func_type': 'button_click'}, platform={'platform': 'qqguild'},
         )
         players = [{'source': 'CN', 'name': str(i), 'activity': '练习', 'tier': 'ohT0 / T20', 'tier_key': 't20'}
@@ -330,12 +329,15 @@ class GoldenTests(unittest.TestCase):
               mock.patch.object(golden, 'online_players', return_value=(players, '')),
               mock.patch.object(clients, 'tier_colors', return_value={'t20': '#f874c6'}),
               mock.patch.object(clients, 'goldenberry_icon_path', return_value=''),
-              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/test.png')):
+              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/test.png'),
+              mock.patch.object(utils, '_prepare_local_images', return_value={'online_card': 'CelestePlugin/online/test.png'})):
             message.handle_button_click(event, None)
-        md_sender.assert_not_called()
-        payload = msg_sender.call_args.kwargs
+        payload = md_sender.call_args.kwargs
         self.assertEqual(payload['event_id'], 'CLICK')
-        self.assertEqual(payload['message'], '[OP:image,file=CelestePlugin/online/test.png]')
+        self.assertNotIn('msg_id', payload)
+        self.assertEqual(payload['local_images'], {'online_card': 'CelestePlugin/online/test.png'})
+        self.assertEqual(len(payload['keyboard']['content']['rows']), 1)
+        self.assertEqual(keyboard_actions(payload['keyboard']), ['clst:online:pg:all:1', 'clst:online:pg:all:jump'])
 
     def test_ambiguous_title_reply_selects_requested_map_not_first_match(self):
         first = gb_entry(2694, 'Celestris', 'Billy Bobby Joey', 101)
@@ -547,7 +549,7 @@ class GoldenTests(unittest.TestCase):
             self.assertEqual(colors3['t20'], '#f874c6')
             self.assertEqual(colors3['t23'], '#9933ff')
 
-    def test_online_renders_png_and_sends_pure_image_with_text_fallback(self):
+    def test_online_renders_png_and_sends_markdown_or_pure_image_with_fallback(self):
         players = [
             {'source': 'GB', 'name': 'Nazrin', 'activity': '带金', 'path': '草莓酱 > 草莓酱',
              'challenge': 'Full Game Run Beginner Lobby Deathless C', 'challenge_label': '挑战',
@@ -564,9 +566,9 @@ class GoldenTests(unittest.TestCase):
             png = render.render_online_image(players, include_gb=True, page=1, updated_at='20:42:55')
         self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
 
-        # 验证群聊发送纯图片（不走 Markdown），失败时回退纯文本。
+        # 官方机器人单页：Markdown 发本地图片，无翻页按钮；多页：一排上一页/下一页/跳页按钮。
         md_sender = mock.Mock(return_value={'active': True})
-        event = SimpleNamespace(
+        qq_event = SimpleNamespace(
             data=SimpleNamespace(message_id='M9', group_id='G9', user_id='U9',
                                  extend={'flag_from_qq': True, 'flag_from_direct': False}),
             indeAPI=SimpleNamespace(create_markdown_message=md_sender),
@@ -577,17 +579,60 @@ class GoldenTests(unittest.TestCase):
         with (mock.patch.object(golden, 'online_players', return_value=(players, '')),
               mock.patch.object(render, 'render_online_image', return_value=png),
               mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/p1.png'),
+              mock.patch.object(utils, '_prepare_local_images', return_value={'online_card': 'CelestePlugin/online/p1.png'}),
               mock.patch.object(utils, 'load_global_config', return_value={'markdown_enable_switch': True})):
-            golden.send_online(event, True, 1)
-        md_sender.assert_not_called()
-        self.assertEqual(event.reply.call_args.args[0], '[OP:reply,id=M9][OP:image,file=CelestePlugin/online/p1.png]')
+            golden.send_online(qq_event, True, 1)
+        payload1 = md_sender.call_args.kwargs
+        self.assertEqual(payload1['local_images'], {'online_card': 'CelestePlugin/online/p1.png'})
+        self.assertIn('{{online_card}}', payload1['markdown']['content'])
+        self.assertNotIn('keyboard', payload1)
+        qq_event.reply.assert_not_called()
 
-        event.reply.reset_mock()
+        many_players = players * 10  # 30 人 -> 3 页
+        md_sender.reset_mock()
+        with (mock.patch.object(golden, 'online_players', return_value=(many_players, '')),
+              mock.patch.object(render, 'render_online_image', return_value=png),
+              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/p2.png'),
+              mock.patch.object(utils, '_prepare_local_images', return_value={'online_card': 'CelestePlugin/online/p2.png'}),
+              mock.patch.object(utils, 'load_global_config', return_value={'markdown_enable_switch': True})):
+            golden.send_online(qq_event, True, 2)
+        payload2 = md_sender.call_args.kwargs
+        self.assertEqual(len(payload2['keyboard']['content']['rows']), 1)
+        self.assertEqual(
+            keyboard_actions(payload2['keyboard']),
+            ['clst:online:pg:all:1', 'clst:online:pg:all:3', 'clst:online:pg:all:jump'],
+        )
+
+        # 官方机器人 Markdown 发送失败时，回退纯图片。
+        md_sender.return_value = {'active': False, 'data': {'error': 'denied'}}
+        with (mock.patch.object(golden, 'online_players', return_value=(players, '')),
+              mock.patch.object(render, 'render_online_image', return_value=png),
+              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/p1.png'),
+              mock.patch.object(utils, '_prepare_local_images', return_value={'online_card': 'CelestePlugin/online/p1.png'}),
+              mock.patch.object(utils, 'load_global_config', return_value={'markdown_enable_switch': True})):
+            golden.send_online(qq_event, True, 1)
+        self.assertEqual(qq_event.reply.call_args.args[0], '[OP:reply,id=M9][OP:image,file=CelestePlugin/online/p1.png]')
+
+        # 第三方 OneBot：直接发纯图片；图片渲染失败时回退纯文本。
+        onebot_event = SimpleNamespace(
+            data=SimpleNamespace(message_id='M10', group_id='G10', user_id='U10'),
+            plugin_info={'func_type': 'group_message'},
+            platform={'platform': 'qq', 'sdk': 'onebot'},
+            reply=mock.Mock(),
+        )
+        with (mock.patch.object(golden, 'online_players', return_value=(players, '')),
+              mock.patch.object(render, 'render_online_image', return_value=png),
+              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/ob.png'),
+              mock.patch.object(utils, 'load_global_config', return_value={'markdown_enable_switch': True})):
+            golden.send_online(onebot_event, True, 1)
+        self.assertEqual(onebot_event.reply.call_args.args[0], '[OP:reply,id=M10][OP:image,file=CelestePlugin/online/ob.png]')
+
+        onebot_event.reply.reset_mock()
         with (mock.patch.object(golden, 'online_players', return_value=(players, '')),
               mock.patch.object(render, 'render_online_image', return_value=b'')):
-            golden.send_online(event, True, 1)
-        self.assertIn('olT3 / T8', event.reply.call_args.args[0])
-        self.assertIn('omT1 / cnT15 / gbT14', event.reply.call_args.args[0])
+            golden.send_online(onebot_event, True, 1)
+        self.assertIn('olT3 / T8', onebot_event.reply.call_args.args[0])
+        self.assertIn('omT1 / cnT15 / gbT14', onebot_event.reply.call_args.args[0])
 
     def test_disk_stale_snapshot_served_until_background_refresh(self):
         with (tempfile.TemporaryDirectory() as folder,
