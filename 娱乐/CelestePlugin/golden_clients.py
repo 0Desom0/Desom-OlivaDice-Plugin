@@ -183,6 +183,11 @@ def gb_map(map_id):
     return gb_map_result(map_id)[0]
 
 
+def gb_map_cached(map_id):
+    entry = _memory_get(('gb_map', str(map_id)))
+    return entry[1] if entry is not None else None
+
+
 def _challenge_key(challenge_ids):
     try:
         return tuple(sorted({int(challenge_id) for challenge_id in challenge_ids}))
@@ -591,6 +596,7 @@ def _gist_snapshot(raw):
 
     indexes = {f'{key}_by_id': by_id(catalog[key]) for key in ('campaigns', 'maps', 'challenges', 'players')}
     indexes['challenges_by_map'] = by_parent(catalog['challenges'], 'mapId')
+    indexes['multi_challenges_by_campaign'] = by_parent(catalog['multiMapChallenges'], 'campaignId')
     indexes['submissions_by_player'] = by_parent(catalog['submissions'], 'playerId')
     return _GistSnapshot(catalog, indexes)
 
@@ -712,6 +718,8 @@ def _refresh_worker():
         )
         for key, ttl, fetch in jobs:
             _refresh_one(key, ttl, fetch)
+        tier_colors()
+        goldenberry_icon_path()
     finally:
         _next_refresh_check = time.monotonic() + _MINUTE
         _refresh_lock.release()
@@ -753,3 +761,134 @@ def _schedule_target(key, fetch):
         with _target_lock:
             _target_pending.remove(key)
         _log(f'无法启动金榜后台请求：{exc}')
+
+
+_tier_color_lock = threading.Lock()
+_tier_color_cache = None
+_tier_color_retry_at = 0.0
+_berry_icon_lock = threading.Lock()
+_berry_icon_retry_at = 0.0
+
+_FALLBACK_TIER_COLORS = {
+    'undetermined': '#d8d8d8',
+    'trivial': '#9a9da3',
+    't22': '#b052e6', 't21': '#d05de9', 't20': '#f874c6', 't19': '#ff97d8',
+    't18': '#fea6dc', 't17': '#fcb5e0', 't16': '#ff7b67', 't15': '#ff9989',
+    't14': '#fcb6ab', 't13': '#ffc874', 't12': '#ffd595', 't11': '#f8dcb2',
+    't10': '#ffec87', 't9': '#ffebb0', 't8': '#fbf3cf', 't7': '#b0ff78',
+    't6': '#78f6a0', 't5': '#60eec7', 't4': '#63e7e7', 't3': '#5ac0e1',
+    't2': '#70a9e3', 't1': '#7f8ee1',
+}
+
+
+def _tier_colors_path():
+    return os.path.join(config.plugin_data_dir, 'tier_colors.json')
+
+
+def _read_pinned_tier_colors():
+    payload = utils.read_json_file(_tier_colors_path(), None)
+    if not isinstance(payload, dict):
+        return {}
+    raw = payload.get('colors')
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key, value in raw.items():
+        name = str(key).strip().lower()
+        color = str(value).strip().lower()
+        if name and re.fullmatch(r'#[0-9a-f]{6}', color):
+            result[name] = color
+    return result
+
+
+def _write_pinned_tier_colors(colors):
+    return utils.save_json_file(
+        _tier_colors_path(),
+        {'source': 'https://cngist.com', 'updated_at': int(time.time()), 'colors': dict(sorted(colors.items()))},
+    )
+
+
+def _fetch_text(url):
+    response = _http(url, timeout=_TIMEOUT)
+    if response.get('status') != 200 or not response.get('ok'):
+        return ''
+    content = response.get('content', b'')
+    if not isinstance(content, (bytes, bytearray)):
+        return ''
+    return content.decode('utf-8', 'replace')
+
+
+def _fetch_cngist_tier_colors():
+    """从 cngist.com CSS 提取官方深色主题难度色（--tier-*）。"""
+    html = _fetch_text('https://cngist.com')
+    if not html:
+        return {}
+    colors = {}
+    for path in re.findall(r'(?:src|href)=["\'](/assets/[^"\']+\.css(?:\?[^"\']*)?)["\']', html):
+        css = _fetch_text('https://cngist.com' + path)
+        for key, hex_color in re.findall(r'--tier-([a-z0-9_-]+)\s*:\s*(#[0-9a-fA-F]{6})', css):
+            # 取首次出现（深色主题根变量），不被 light 主题覆盖。
+            colors.setdefault(key.lower(), hex_color.lower())
+    if colors:
+        return colors
+    for path in re.findall(r'(?:src|href)=["\'](/assets/index-[^"\']+\.js(?:\?[^"\']*)?)["\']', html):
+        js = _fetch_text('https://cngist.com' + path)
+        block = re.search(r'hh=\{([^}]+)\}', js)
+        if block:
+            for key, hex_color in re.findall(r'([a-z0-9_]+)\s*:\s*[`"\'](#[0-9a-fA-F]{6})[`"\']', block.group(1)):
+                colors.setdefault(key.lower(), hex_color.lower())
+    return colors
+
+
+def tier_colors(needed_keys=()):
+    """获取 Tier 难度色：已固定在本地的直接复用，缺失时才从网站在线补齐并固定。"""
+    global _tier_color_cache, _tier_color_retry_at
+    required = {str(key).strip().lower() for key in needed_keys if str(key).strip()}
+    with _tier_color_lock:
+        if _tier_color_cache is None:
+            _tier_color_cache = _read_pinned_tier_colors()
+        pinned = _tier_color_cache
+        missing = (not pinned) or bool(required - pinned.keys())
+        if missing and time.monotonic() >= _tier_color_retry_at:
+            fetched = _fetch_cngist_tier_colors()
+            added = False
+            for key, color in fetched.items():
+                if key not in pinned:
+                    pinned[key] = color
+                    added = True
+            if added:
+                _write_pinned_tier_colors(pinned)
+                _tier_color_retry_at = 0.0
+            else:
+                _tier_color_retry_at = time.monotonic() + 5 * _MINUTE
+        result = dict(_FALLBACK_TIER_COLORS)
+        result.update(pinned)
+        return result
+
+
+def goldenberry_icon_path():
+    """在线获取金草莓像素图标并固定到插件数据目录。"""
+    global _berry_icon_retry_at
+    path = os.path.join(config.plugin_data_dir, 'goldenberry.png')
+    if os.path.isfile(path) and os.path.getsize(path) > 0:
+        return path
+    with _berry_icon_lock:
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            return path
+        if time.monotonic() < _berry_icon_retry_at:
+            return ''
+        response = _http('https://goldberries.net/icons/goldenberry-8x.png', timeout=_TIMEOUT)
+        content = response.get('content', b'')
+        if response.get('status') == 200 and response.get('ok') and isinstance(content, (bytes, bytearray)) and content.startswith(b'\x89PNG\r\n\x1a\n'):
+            try:
+                utils.ensure_folder(os.path.dirname(path))
+                temp = path + '.tmp'
+                with open(temp, 'wb') as handle:
+                    handle.write(content)
+                os.replace(temp, path)
+                _berry_icon_retry_at = 0.0
+                return path
+            except OSError:
+                pass
+        _berry_icon_retry_at = time.monotonic() + 5 * _MINUTE
+        return ''

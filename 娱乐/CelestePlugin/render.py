@@ -10,8 +10,14 @@ from typing import Any
 from urllib.parse import quote
 
 from . import function
+from . import golden_clients
 from . import message_custom
 from . import utils
+
+try:
+    from . import online_image
+except Exception:
+    online_image = None
 
 
 LABEL_LIMIT = 20
@@ -84,13 +90,14 @@ def _category_text(detail: dict[str, Any]) -> str:
     ) or '未分类'
 
 
-HELP_TOPIC_ORDER = ['query', 'picks', 'pools', 'endless', 'golden', 'hist', 'manage']
+HELP_TOPIC_ORDER = ['query', 'picks', 'pools', 'endless', 'golden', 'online', 'hist', 'manage']
 HELP_TOPIC_LABELS = {
     'query': ('查询', 'Query'),
     'picks': ('推荐', 'Picks'),
     'pools': ('挑图池', 'Pools'),
     'endless': ('无尽', 'Endless'),
     'golden': ('金榜', 'Golden'),
+    'online': ('在线', 'Online'),
     'hist': ('历史', 'Hist'),
     'manage': ('管理', 'Manage'),
 }
@@ -114,8 +121,8 @@ HELP_TOPIC_ALIAS = {
     '金榜': 'golden',
     'gb': 'golden',
     'gist': 'golden',
-    'online': 'golden',
-    '在线': 'golden',
+    'online': 'online',
+    '在线': 'online',
     'hist': 'hist',
     '历史': 'hist',
     '历史榜': 'hist',
@@ -328,6 +335,25 @@ def render_help_topic(
             [
                 button('ID 直查', '.clst 金榜 id '),
                 button('历史榜', 'clst:help:hist', callback=True),
+            ],
+            [button('返回帮助', 'clst:help', callback=True)],
+        ]
+        return '\n'.join(lines), keyboard(rows)
+
+    if key == 'online':
+        lines = _help_command_lines(
+            '## 在线玩家 Online',
+            '> 发送图片版实时在线榜；支持页码翻页与双榜混合定档显示',
+            message_custom.online_help_commands,
+        )
+        rows = [
+            [
+                button('国内在线', 'clst:online:pg:1', style=1, callback=True),
+                button('全部在线', 'clst:online:pg:all:1', callback=True),
+            ],
+            [
+                button('指定页码', '.clst online all '),
+                button('金榜帮助', 'clst:help:golden', callback=True),
             ],
             [button('返回帮助', 'clst:help', callback=True)],
         ]
@@ -1012,3 +1038,31 @@ def format_online_page(
         command = '/clst online all' if include_gb else '/clst online'
         lines.append(f'发送 {command} {target} 查看第 {target} 页')
     return '\n'.join(lines)
+
+
+def render_online_image(
+    players: list[dict[str, Any]], *, include_gb: bool = False, page: int = 1, updated_at: str = '',
+    notice: str = '',
+) -> bytes:
+    """渲染在线玩家 PNG 图片；Pillow 不可用或出错时返回空字节以便回退纯文本。"""
+    if online_image is None:
+        return b''
+    needed = {
+        str(player.get('tier_key')).strip().lower()
+        for player in players
+        if player.get('tier_key')
+    }
+    colors = golden_clients.tier_colors(needed)
+    berry_path = golden_clients.goldenberry_icon_path()
+    try:
+        return online_image.render_online_png(
+            players,
+            include_gb=include_gb,
+            page=page,
+            updated_at=updated_at,
+            notice=notice,
+            tier_colors=colors,
+            berry_icon_path=berry_path,
+        )
+    except Exception:
+        return b''

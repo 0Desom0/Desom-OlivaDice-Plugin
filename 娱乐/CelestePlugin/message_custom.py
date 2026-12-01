@@ -20,8 +20,16 @@ golden_help_commands = (
     ('地图金榜（国内 + 国外）', ('.clst 金榜 <图名>', '.clst gb <图名>', '.clst gist <图名>')),
     ('按地图 ID 或链接直查', ('.clst 金榜 编号 <ID/链接>', '.clst gb id <ID/链接>')),
     ('玩家金榜', ('.clst 金榜 玩家 <名称>', '.clst gb player <名称>')),
-    ('国内在线玩家', ('.clst 在线', '.clst online')),
-    ('国内 + 国外在线玩家', ('.clst 在线 全部', '.clst online all')),
+    ('国内在线玩家（可加页码）', ('.clst 在线 [页码]', '.clst online [页码]')),
+    ('国内 + 国外在线玩家（可加页码）', ('.clst 在线 全部 [页码]', '.clst online all [页码]')),
+    ('在线玩家帮助', ('.clst 在线 帮助', '.clst online help')),
+)
+
+
+online_help_commands = (
+    ('国内在线玩家（十人一页）', ('.clst 在线 [页码]', '.clst online [页码]')),
+    ('国内 + 国外在线玩家（十人一页）', ('.clst 在线 全部 [页码]', '.clst online all [页码]')),
+    ('查看本帮助', ('.clst 在线 帮助', '.clst online help', '.clst online all help')),
 )
 
 
@@ -69,6 +77,14 @@ help_topic_plain = {
             '查询 goldberries / cngist 双榜与在线玩家；图名支持「<图名> by <作者>」：',
             *(f'{" / ".join(commands)}  {label}' for label, commands in golden_help_commands),
             '历史榜请发：.clst 帮助 历史 / .clst help hist',
+        ]
+    ),
+    'online': '\n'.join(
+        [
+            '【在线玩家 Online】',
+            '以图片形式展示实时在线玩家与混合难度定档（优先 CN 定档，双榜不同时显示 oTx / cnTx / gbTx）：',
+            *(f'{" / ".join(commands)}  {label}' for label, commands in online_help_commands),
+            '金榜完整命令请发：.clst 帮助 金榜 / .clst help golden',
         ]
     ),
     'hist': '\n'.join(

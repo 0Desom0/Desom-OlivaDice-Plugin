@@ -851,10 +851,104 @@ def _online_path(campaign, course):
     return ' > '.join(filter(None, (text(campaign), text(course))))
 
 
-def _online_tier(level, prefix):
-    if (numeric := tier.tier_number(level)) is not None:
-        return f'{prefix}T{numeric}', numeric
-    return (tier.format_gb_tier(level) if text(level) else ''), -1
+def _online_tier(level, prefix=''):
+    # 保持对外旧签名兼容的同时返回混合档位与颜色键。
+    del prefix
+    label, _color_key, rank = tier.format_mixed_tier(level)
+    return label, rank
+
+
+def _gist_online_lookup():
+    indexes = obj(clients.gist_indexes(cache_only=True))
+    if not indexes:
+        return None
+    maps_by_id = indexes.get('maps_by_id', {})
+    campaigns_by_id = indexes.get('campaigns_by_id', {})
+    maps_by_norm = defaultdict(list)
+    for item in maps_by_id.values():
+        for alias in (item.get('name'), item.get('cnName'), *(item.get('searchAliases') or ())):
+            key = normalize(alias)
+            if key:
+                maps_by_norm[key].append(item)
+    campaigns_by_url = {}
+    campaigns_by_norm = defaultdict(list)
+    for camp in campaigns_by_id.values():
+        gb_url = url(camp.get('gameBananaUrl'))
+        if gb_url:
+            campaigns_by_url[gb_url.rstrip('/')] = camp
+        for alias in (camp.get('name'), camp.get('cnName'), camp.get('shortName'), *(camp.get('searchAliases') or ())):
+            key = normalize(alias)
+            if key:
+                campaigns_by_norm[key].append(camp)
+    return {
+        'campaigns_by_id': campaigns_by_id,
+        'challenges_by_map': indexes.get('challenges_by_map', {}),
+        'multi_by_campaign': indexes.get('multi_challenges_by_campaign', {}),
+        'maps_by_norm': maps_by_norm,
+        'campaigns_by_url': campaigns_by_url,
+        'campaigns_by_norm': campaigns_by_norm,
+    }
+
+
+def _match_gb_to_gist(lookup, campaign, course, map_name, label, requires_fc):
+    if not lookup:
+        return '', '', None
+    camp_url = url(campaign.get('url')).rstrip('/')
+    camp_name = text(campaign.get('name'))
+    campaigns_by_id = lookup['campaigns_by_id']
+    matched_camp = lookup['campaigns_by_url'].get(camp_url) if camp_url else None
+    if not matched_camp and camp_name:
+        cands = lookup['campaigns_by_norm'].get(normalize(camp_name), ())
+        if len(cands) == 1:
+            matched_camp = cands[0]
+
+    course_name = text(course.get('name') or map_name)
+    matched_map = None
+    if course_name:
+        cands = lookup['maps_by_norm'].get(normalize(course_name), [])
+        if matched_camp:
+            same_camp = [m for m in cands if m.get('campaignId') == matched_camp.get('id')]
+            if len(same_camp) == 1:
+                matched_map = same_camp[0]
+        if not matched_map and len(cands) == 1:
+            matched_map = cands[0]
+
+    cn_camp = ''
+    cn_map = ''
+    cn_tier = None
+    if matched_map:
+        camp_row = obj(campaigns_by_id.get(matched_map.get('campaignId')))
+        cn_camp = text(camp_row.get('cnName') or camp_row.get('name'))
+        cn_map = text(matched_map.get('cnName') or matched_map.get('name'))
+        challenges = lookup['challenges_by_map'].get(matched_map.get('id'), ())
+        cn_tier = _pick_cn_challenge_tier(challenges, label, requires_fc) or matched_map.get('primaryTier')
+    elif matched_camp:
+        cn_camp = text(matched_camp.get('cnName') or matched_camp.get('name'))
+        cn_map = cn_camp
+        challenges = lookup['multi_by_campaign'].get(matched_camp.get('id'), ())
+        cn_tier = _pick_cn_challenge_tier(challenges, label, requires_fc)
+    return cn_camp, cn_map, cn_tier
+
+
+def _pick_cn_challenge_tier(challenges, label, requires_fc):
+    if not challenges:
+        return None
+    if label:
+        nl = normalize(label)
+        matched = [c for c in challenges if nl and nl in normalize(c.get('name'))]
+        if matched:
+            return matched[0].get('tier')
+    main = [
+        c for c in challenges
+        if 'silver' not in text(c.get('type')).casefold()
+        and 'silver' not in text(c.get('name')).casefold()
+    ]
+    pool = main or list(challenges)
+    if requires_fc:
+        for c in pool:
+            if 'fc' in text(c.get('type')).casefold():
+                return c.get('tier')
+    return pool[0].get('tier')
 
 
 def _online_cn(payload):
@@ -863,19 +957,37 @@ def _online_cn(payload):
             continue
         state = text(row.get('activity')).casefold()
         activity = '带金' if row.get('holdingGolden') or state == 'golden' else '练习'
-        if state in ('push', 'progress', 'progression', 'pushmap', 'pushing', 'hist') and activity != '带金':
+        if state in ('push', 'progress', 'progression', 'pushmap', 'pushing', 'hist', 'clearing') and activity != '带金':
             activity = '推图'
         level = row.get('tier')
-        prefix = 'cn' if row.get('source') == 'hist' or state == 'hist' else 'o'
-        badge, order = _online_tier(level if level is not None else row.get('histStars'), prefix)
-        yield {'name': name, 'activity': activity,
-               'path': _online_path(row.get('campaignCnName') or row.get('campaignName'),
-                                    row.get('mapCnName') or row.get('mapName')),
-               'challenge': text(row.get('challengeName')), 'tier': badge, 'rank': order,
-               'room': text(row.get('room')), 'live_url': url(row.get('liveUrl'))}
+        badge, color_key, order = tier.format_mixed_tier(level, stars=_finite(row.get('histStars')))
+        challenge = text(row.get('challengeName'))
+        pos = number(row.get('position'))
+        total = number(row.get('routeLength'))
+        room = text(row.get('room'))
+        if not room and pos is not None:
+            room = f'{pos}/{total}' if total is not None else str(pos)
+        yield {
+            'source': 'CN',
+            'name': name,
+            'activity': activity,
+            'path': _online_path(
+                row.get('campaignCnName') or row.get('campaignName'),
+                row.get('mapCnName') or row.get('mapName'),
+            ),
+            'challenge': challenge,
+            'challenge_label': '推测挑战' if challenge else '',
+            'tier': badge,
+            'tier_key': color_key,
+            'rank': order,
+            'room': room,
+            'progress_current': pos,
+            'progress_total': total,
+            'live_url': url(row.get('liveUrl')),
+        }
 
 
-def _online_gb(payload):
+def _online_gb(payload, lookup=None):
     for row in records(payload, 'players'):
         name = text(obj(row.get('player')).get('name'))
         if not name or row.get('is_online') is False:
@@ -887,18 +999,44 @@ def _online_gb(payload):
         challenge = obj(latest.get('challenge'))
         course = obj(challenge.get('map'))
         campaign = obj(course.get('campaign')) or obj(challenge.get('campaign'))
-        badge, order = _online_tier(obj(challenge.get('difficulty')).get('sort'), 'gb')
-        room, max_room = number(latest.get('room_number')), number(latest.get('max_room_number'))
-        if room is not None:
-            room = f'{room}/{max_room}' if max_room is not None else str(room)
-        description = text(challenge.get('label') or obj(challenge.get('objective')).get('name'))
+        gb_diff = obj(challenge.get('difficulty')).get('sort')
+        label = text(challenge.get('label'))
+        requires_fc = bool(challenge.get('requires_fc'))
+        cn_camp = cn_map = ''
+        cn_tier = None
         if challenge:
-            description = ' · '.join(filter(None, ('FC' if challenge.get('requires_fc') else 'C', description)))
-        yield {'name': name,
-               'activity': '带金' if latest.get('in_golden_run') else ('练习' if challenge else '推图'),
-               'path': _online_path(campaign.get('name'), course.get('name') or latest.get('map_name')),
-               'challenge': description, 'tier': badge, 'rank': order, 'room': room,
-               'live_url': url(row.get('stream_url'))}
+            cn_camp, cn_map, cn_tier = _match_gb_to_gist(
+                lookup, campaign, course, latest.get('map_name'), label, requires_fc,
+            )
+        badge, color_key, order = tier.format_mixed_tier(cn_tier, gb_diff)
+        room_num, max_room = number(latest.get('room_number')), number(latest.get('max_room_number'))
+        room = (f'{room_num}/{max_room}' if max_room is not None else str(room_num)) if room_num is not None else None
+        obj_name = text(obj(challenge.get('objective')).get('name'))
+        parts = []
+        if obj_name and obj_name != 'Golden Berry':
+            parts.append(obj_name)
+        if label:
+            parts.append(label)
+        if challenge:
+            parts.append('FC' if requires_fc else 'C')
+        description = ' '.join(parts)
+        camp_display = cn_camp or text(campaign.get('name'))
+        map_display = cn_map or text(course.get('name') or latest.get('map_name'))
+        yield {
+            'source': 'GB',
+            'name': name,
+            'activity': '带金' if latest.get('in_golden_run') else ('练习' if challenge else '推图'),
+            'path': _online_path(camp_display, map_display),
+            'challenge': description,
+            'challenge_label': '挑战' if description else '',
+            'tier': badge,
+            'tier_key': color_key,
+            'rank': order,
+            'room': room,
+            'progress_current': room_num,
+            'progress_total': max_room,
+            'live_url': url(row.get('stream_url')),
+        }
 
 
 def online_players(include_gb):
@@ -906,8 +1044,9 @@ def online_players(include_gb):
     foreign = clients.gb_online() if include_gb else None
     if domestic is None and foreign is None:
         return None, ''
+    lookup = _gist_online_lookup() if foreign is not None else None
     players = []
-    for group in (_online_cn(domestic), _online_gb(foreign)):
+    for group in (_online_cn(domestic), _online_gb(foreign, lookup=lookup)):
         players.extend(sorted(group, key=lambda x: (_ONLINE_ACTIVITY_ORDER[x['activity']], -x['rank'], x['name'])))
     unavailable = '国内' if domestic is None else ('国外' if include_gb and foreign is None else '')
     return players, f'{unavailable}金榜暂不可用' if unavailable else ''
@@ -915,6 +1054,8 @@ def online_players(include_gb):
 
 def online_argument(argument):
     words = argument.casefold().split()
+    if any(word in ('help', '帮助') for word in words):
+        return 'help'
     include_gb = bool(words and words[0] in ('all', '全部'))
     if include_gb:
         words.pop(0)
@@ -925,6 +1066,13 @@ def online_argument(argument):
 
 
 def send_online(event, include_gb, page):
+    if page == 'help':
+        return _send(
+            event,
+            lambda _data: render.render_help_topic('online'),
+            lambda _data: message_custom.help_topic_text('online'),
+            None,
+        )
     players, notice = online_players(include_gb)
     if players is None:
         return utils.reply_message(event, message_custom.golden_unavailable)
@@ -939,7 +1087,12 @@ def send_online(event, include_gb, page):
             if utils.reply_markdown(event, text_md):
                 return None
         return utils.reply_message(event, f'发送 {command} <页码>，页码范围 1 至 {pages}。')
-    return _send(event, render.render_online_page, render.format_online_page, players, **arguments)
+    png_bytes = render.render_online_image(players, **arguments)
+    if png_bytes:
+        image_ref = utils.save_online_image(png_bytes)
+        if image_ref and utils.reply_image_only(event, image_ref):
+            return None
+    return utils.reply_long_text(event, render.format_online_page(players, **arguments))
 
 
 def _send(event, render_card, format_card, data, *, images=None, **options):
@@ -1024,6 +1177,8 @@ def run(event, mode, argument, show_candidates, reply_weg):
         parsed = online_argument(argument)
         if parsed is None:
             return utils.reply_message(event, '用法：.clst 在线 [全部] [页码] / .clst online [all] [页码]')
+        if parsed == 'help':
+            return send_online(event, False, 'help')
         return send_online(event, *parsed)
     if not text(argument):
         return _send_topic_help(event, mode)

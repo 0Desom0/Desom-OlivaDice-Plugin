@@ -230,13 +230,14 @@ class GoldenTests(unittest.TestCase):
             {'date': '2026-01-01T00:00:00Z', 'room_number': 1},
         ]}]
         with (mock.patch.object(clients, 'gist_online', return_value=domestic),
-              mock.patch.object(clients, 'gb_online', return_value=foreign)):
+              mock.patch.object(clients, 'gb_online', return_value=foreign),
+              mock.patch.object(clients, 'gist_indexes', return_value=None)):
             rows, _ = golden.online_players(True)
         self.assertEqual([x['name'] for x in rows], ['带金者', '推图者', 'Foreign'])
         self.assertEqual(rows[-1]['room'], '7/10')
         body, board = render.render_online_page(rows, include_gb=True, updated_at='19:50:29')
-        self.assertIn('oT8', body)
-        self.assertIn('gbT20', body)
+        self.assertIn('olT3 / T8', body)
+        self.assertIn('ohT0 / T20', body)
         self.assertIn('更新于 19:50:29', body)
         self.assertIsNone(board)
         body, board = render.render_online_page(rows * 10, include_gb=True, page=2)
@@ -309,28 +310,32 @@ class GoldenTests(unittest.TestCase):
         self.assertIn('回复「结束」', captured['text'])
 
     def test_online_button_passive_reply_uses_click_event_id(self):
-        sender = mock.Mock(return_value={'active': True})
+        md_sender = mock.Mock(return_value={'active': True})
+        msg_sender = mock.Mock(return_value={'active': True})
         event = SimpleNamespace(
             data=SimpleNamespace(
                 button_data='clst:online:pg:all:2', message_id='ORIGIN_CARD', group_id='GROUP', user_id='USER',
                 extend={'event_id': 'CLICK', 'chat_type': 'qq_group', 'chat_id': 'GROUP'},
             ),
-            indeAPI=SimpleNamespace(create_markdown_message=sender),
+            indeAPI=SimpleNamespace(create_markdown_message=md_sender, send_message=msg_sender),
             plugin_info={'func_type': 'button_click'}, platform={'platform': 'qqguild'},
         )
-        players = [{'name': str(i), 'activity': '练习'} for i in range(11)]
+        players = [{'source': 'CN', 'name': str(i), 'activity': '练习', 'tier': 'ohT0 / T20', 'tier_key': 't20'}
+                   for i in range(11)]
         with (mock.patch.object(utils, 'load_global_config', return_value={}),
               mock.patch.object(utils, 'load_bot_config', return_value={}),
               mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT'),
               mock.patch.object(utils, 'check_core_group_enable', return_value=True),
               mock.patch.object(utils, 'is_group_disabled', return_value=False),
-              mock.patch.object(golden, 'online_players', return_value=(players, ''))):
+              mock.patch.object(golden, 'online_players', return_value=(players, '')),
+              mock.patch.object(clients, 'tier_colors', return_value={'t20': '#f874c6'}),
+              mock.patch.object(clients, 'goldenberry_icon_path', return_value=''),
+              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/test.png')):
             message.handle_button_click(event, None)
-        payload = sender.call_args.kwargs
+        md_sender.assert_not_called()
+        payload = msg_sender.call_args.kwargs
         self.assertEqual(payload['event_id'], 'CLICK')
-        self.assertNotIn('msg_id', payload)
-        self.assertIn('第 2/2 页', payload['markdown']['content'])
-        self.assertIn('clst:online:pg:all:1', keyboard_actions(payload['keyboard']))
+        self.assertEqual(payload['message'], '[OP:image,file=CelestePlugin/online/test.png]')
 
     def test_ambiguous_title_reply_selects_requested_map_not_first_match(self):
         first = gb_entry(2694, 'Celestris', 'Billy Bobby Joey', 101)
@@ -453,8 +458,136 @@ class GoldenTests(unittest.TestCase):
             self.assertIn('【金榜 Golden】', onebot_event.reply.call_args.args[0])
             message.dispatch_clst_command(onebot_event, 'help hist')
             self.assertIn('【历史 Hist】', onebot_event.reply.call_args.args[0])
+            message.dispatch_clst_command(onebot_event, 'online help')
+            self.assertIn('【在线玩家 Online】', onebot_event.reply.call_args.args[0])
+            message.dispatch_clst_command(onebot_event, 'online all 帮助')
+            self.assertIn('【在线玩家 Online】', onebot_event.reply.call_args.args[0])
             message.dispatch_clst_command(onebot_event, 'hist player')
             self.assertIn('用法：.clst hist player', onebot_event.reply.call_args.args[0])
+
+    def test_online_mixed_tier_and_cn_gb_diff_formatting(self):
+        self.assertEqual(tier.format_mixed_tier('t20', 20)[:2], ('ohT0 / T20', 't20'))
+        self.assertEqual(tier.format_mixed_tier('t15', 14)[:2], ('omT1 / cnT15 / gbT14', 't15'))
+        self.assertEqual(tier.format_mixed_tier('undetermined', -1)[:2], ('未决定', 'undetermined'))
+        self.assertEqual(tier.format_mixed_tier('trivial')[:2], ('Trivial', 'trivial'))
+
+        snapshot = clients._gist_snapshot({
+            'campaigns': [{'id': 1, 'name': 'Darkmoon Ruins', 'cnName': '暗月遗迹',
+                           'gameBananaUrl': 'https://gamebanana.com/mods/12345'}],
+            'maps': [{'id': 1420, 'campaignId': 1, 'name': 'Darkmoon Ruins', 'cnName': '暗月遗迹', 'primaryTier': 't19'}],
+            'challenges': [{'id': 1, 'mapId': 1420, 'name': 'Silver 2 Pyroxene ~ Hoarfrost [C/FC]',
+                            'type': 'C/FC', 'tier': 't15'}],
+            'multiMapChallenges': [],
+            'players': [],
+            'submissions': [],
+        })
+        foreign = [{
+            'player': {'name': 'PAIN'}, 'is_online': True,
+            'statuses': [{
+                'date': '2026-12-01T12:00:00Z', 'in_golden_run': False,
+                'room_number': 29, 'max_room_number': 34,
+                'challenge': {
+                    'label': 'Pyroxene ~ Hoarfrost', 'requires_fc': False,
+                    'difficulty': {'sort': 14},
+                    'objective': {'name': 'Segment'},
+                    'map': {'name': 'Darkmoon Ruins',
+                            'campaign': {'name': 'Darkmoon Ruins', 'url': 'https://gamebanana.com/mods/12345'}},
+                },
+            }],
+        }]
+        with (mock.patch.object(clients, 'gist_online', return_value={'players': []}),
+              mock.patch.object(clients, 'gb_online', return_value=foreign),
+              mock.patch.object(clients, 'gist_indexes', return_value=snapshot.indexes)):
+            rows, _ = golden.online_players(True)
+        self.assertEqual(rows[0]['tier'], 'omT1 / cnT15 / gbT14')
+        self.assertEqual(rows[0]['tier_key'], 't15')
+        self.assertEqual(rows[0]['path'], '暗月遗迹 > 暗月遗迹')
+        self.assertEqual(rows[0]['progress_current'], 29)
+        self.assertEqual(rows[0]['progress_total'], 34)
+
+    def test_tier_colors_fetch_and_pin_then_reuse_without_refetch(self):
+        def fake_http(url, **_kwargs):
+            if url == 'https://cngist.com':
+                return {'ok': True, 'status': 200,
+                        'content': b'<link rel="stylesheet" href="/assets/index-test.css">'}
+            if url == 'https://cngist.com/assets/index-test.css':
+                return {'ok': True, 'status': 200,
+                        'content': b':root{--tier-undetermined:#d8d8d8;--tier-t20:#f874c6;--tier-t8:#fbf3cf;}'}
+            return {'ok': False, 'status': 404, 'content': b''}
+
+        self.http.side_effect = fake_http
+        with (tempfile.TemporaryDirectory() as folder,
+              mock.patch.object(clients, '_tier_colors_path', return_value=str(Path(folder) / 'tier_colors.json')),
+              mock.patch.object(clients, '_tier_color_cache', None),
+              mock.patch.object(clients, '_tier_color_retry_at', 0.0)):
+            colors = clients.tier_colors({'t20', 't8'})
+            self.assertEqual(colors['t20'], '#f874c6')
+            self.assertEqual(colors['t8'], '#fbf3cf')
+            pinned = json.loads((Path(folder) / 'tier_colors.json').read_text(encoding='utf-8'))
+            self.assertEqual(pinned['colors']['t20'], '#f874c6')
+
+            # 已固定的颜色后续直接复用，不再在线请求（即便网络报错也不会触发）。
+            self.http.reset_mock()
+            self.http.side_effect = AssertionError('should reuse pinned colors')
+            colors2 = clients.tier_colors({'t20', 't8'})
+            self.assertEqual(colors2['t20'], '#f874c6')
+
+            # 缺失新 Tier 时才再次联网补齐，且不覆盖已有固定值。
+            def fake_http_more(url, **_kwargs):
+                if url == 'https://cngist.com':
+                    return {'ok': True, 'status': 200,
+                            'content': b'<link rel="stylesheet" href="/assets/index-new.css">'}
+                if url == 'https://cngist.com/assets/index-new.css':
+                    return {'ok': True, 'status': 200,
+                            'content': b':root{--tier-t20:#111111;--tier-t23:#9933ff;}'}
+                return {'ok': False, 'status': 404, 'content': b''}
+
+            self.http.side_effect = fake_http_more
+            colors3 = clients.tier_colors({'t20', 't23'})
+            self.assertEqual(colors3['t20'], '#f874c6')
+            self.assertEqual(colors3['t23'], '#9933ff')
+
+    def test_online_renders_png_and_sends_pure_image_with_text_fallback(self):
+        players = [
+            {'source': 'GB', 'name': 'Nazrin', 'activity': '带金', 'path': '草莓酱 > 草莓酱',
+             'challenge': 'Full Game Run Beginner Lobby Deathless C', 'challenge_label': '挑战',
+             'tier': 'olT3 / T8', 'tier_key': 't8', 'progress_current': 172, 'progress_total': 321},
+            {'source': 'CN', 'name': 'dsbnfn', 'activity': '练习', 'path': '草莓酱 > 百香万神殿',
+             'challenge': 'C', 'challenge_label': '推测挑战',
+             'tier': 'omT0 / T19', 'tier_key': 't19', 'progress_current': 24, 'progress_total': 25},
+            {'source': 'GB', 'name': 'PAIN', 'activity': '推图', 'path': '暗月遗迹 > 暗月遗迹',
+             'challenge': 'Segment Pyroxene ~ Hoarfrost C', 'challenge_label': '挑战',
+             'tier': 'omT1 / cnT15 / gbT14', 'tier_key': 't15', 'progress_current': 29, 'progress_total': 34},
+        ]
+        with (mock.patch.object(clients, 'tier_colors', return_value={'t8': '#fbf3cf', 't19': '#ff97d8', 't15': '#ff9989'}),
+              mock.patch.object(clients, 'goldenberry_icon_path', return_value='')):
+            png = render.render_online_image(players, include_gb=True, page=1, updated_at='20:42:55')
+        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
+
+        # 验证群聊发送纯图片（不走 Markdown），失败时回退纯文本。
+        md_sender = mock.Mock(return_value={'active': True})
+        event = SimpleNamespace(
+            data=SimpleNamespace(message_id='M9', group_id='G9', user_id='U9',
+                                 extend={'flag_from_qq': True, 'flag_from_direct': False}),
+            indeAPI=SimpleNamespace(create_markdown_message=md_sender),
+            plugin_info={'func_type': 'group_message'},
+            platform={'platform': 'qqguild', 'sdk': 'qqGuildv2_link'},
+            reply=mock.Mock(),
+        )
+        with (mock.patch.object(golden, 'online_players', return_value=(players, '')),
+              mock.patch.object(render, 'render_online_image', return_value=png),
+              mock.patch.object(utils, 'save_online_image', return_value='CelestePlugin/online/p1.png'),
+              mock.patch.object(utils, 'load_global_config', return_value={'markdown_enable_switch': True})):
+            golden.send_online(event, True, 1)
+        md_sender.assert_not_called()
+        self.assertEqual(event.reply.call_args.args[0], '[OP:reply,id=M9][OP:image,file=CelestePlugin/online/p1.png]')
+
+        event.reply.reset_mock()
+        with (mock.patch.object(golden, 'online_players', return_value=(players, '')),
+              mock.patch.object(render, 'render_online_image', return_value=b'')):
+            golden.send_online(event, True, 1)
+        self.assertIn('olT3 / T8', event.reply.call_args.args[0])
+        self.assertIn('omT1 / cnT15 / gbT14', event.reply.call_args.args[0])
 
     def test_disk_stale_snapshot_served_until_background_refresh(self):
         with (tempfile.TemporaryDirectory() as folder,

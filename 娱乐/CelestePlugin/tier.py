@@ -16,7 +16,7 @@ TIER_TO_OLD = {tier: old for old, tier in OLD_TO_TIER.items()}
 
 _OLD_CASEFOLD = {old.casefold(): tier for old, tier in OLD_TO_TIER.items()}
 _NEGATIVE_GROUP = ('ol', 'om', 'oh')
-_SPECIAL = {'undetermined': '未定档', 'trivial': 'Trivial'}
+_SPECIAL = {'undetermined': '未定档', 'untiered': '未定档', 'trivial': 'Trivial'}
 
 
 def old_to_tier(old):
@@ -26,7 +26,7 @@ def old_to_tier(old):
     if not isinstance(old, str):
         return None
     text = old.strip().casefold()
-    if text == '未定档':
+    if text in ('未定档', '未决定'):
         return 'undetermined'
     if text in _SPECIAL:
         return text
@@ -42,6 +42,65 @@ def old_to_tier(old):
         # Python 对超长数字字符串有限制；异常输入不应影响整张卡片。
         return None
     return None
+
+
+def parse_online_tier(value):
+    """把在线榜的整数/字符串档位归一化为正整数或特例标识。"""
+    parsed = old_to_tier(value)
+    if type(parsed) is int:
+        if parsed < 0:
+            return 'undetermined'
+        if parsed == 0:
+            return 'untiered'
+        return parsed
+    return parsed
+
+
+def format_mixed_tier(cn_tier=None, gb_tier=None, *, stars=None) -> tuple[str, str, int]:
+    """生成在线榜右上角混合档位标签：(显示文案, 颜色键, 排序权值)。"""
+    cn_val = parse_online_tier(cn_tier)
+    gb_val = parse_online_tier(gb_tier)
+    primary = cn_val if cn_val is not None else gb_val
+    if type(primary) is int:
+        color_key = f't{primary}'
+        rank = primary
+    elif primary in ('undetermined', 'untiered'):
+        color_key = 'undetermined'
+        rank = -1 if primary == 'undetermined' else -2
+    elif primary == 'trivial':
+        color_key = 'trivial'
+        rank = -2
+    else:
+        color_key = ''
+        rank = -3
+
+    if type(cn_val) is int and type(gb_val) is int and cn_val != gb_val:
+        old = tier_to_old(cn_val)
+        prefix = f'{old} / ' if old != f'T{cn_val}' else ''
+        return f'{prefix}cnT{cn_val} / gbT{gb_val}', color_key, rank
+
+    if cn_val is not None and gb_val is not None and cn_val != gb_val:
+        if type(cn_val) is int:
+            old = tier_to_old(cn_val)
+            cn_part = f'{old} / cnT{cn_val}' if old != f'T{cn_val}' else f'cnT{cn_val}'
+        else:
+            cn_part = 'cn未定' if cn_val in ('undetermined', 'untiered') else str(cn_val)
+        gb_part = f'gbT{gb_val}' if type(gb_val) is int else ('gb未定' if gb_val in ('undetermined', 'untiered') else str(gb_val))
+        return f'{cn_part} / {gb_part}', color_key, rank
+
+    if type(primary) is int:
+        old = tier_to_old(primary)
+        label = f'{old} / T{primary}' if old != f'T{primary}' else f'T{primary}'
+        return label, color_key, rank
+    if primary == 'undetermined':
+        return '未决定', color_key, rank
+    if primary == 'untiered':
+        return '未定档', color_key, rank
+    if primary == 'trivial':
+        return 'Trivial', color_key, rank
+    if stars is not None:
+        return f'{stars:g}★', color_key, rank
+    return '', color_key, rank
 
 
 def tier_number(value) -> int | None:

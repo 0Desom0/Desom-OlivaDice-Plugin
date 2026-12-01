@@ -632,6 +632,66 @@ def reply_message(plugin_event, message_text: str) -> Any:
         return None
 
 
+def reply_image_only(plugin_event, image_resource: str) -> bool:
+    """仅发送纯图片（不拼 Markdown 引文头），保留群原生引用；失败返回 False 以便回退纯文本。"""
+    resource = safe_str(image_resource).strip()
+    if not resource:
+        return False
+    segment = f'[OP:image,file={op_escape(resource)}]'
+    if safe_str((getattr(plugin_event, 'plugin_info', {}) or {}).get('func_type')) == 'button_click':
+        chat_type, chat_id = get_chat_context(plugin_event)
+        sender = getattr(getattr(plugin_event, 'indeAPI', None), 'send_message', None)
+        extend = getattr(getattr(plugin_event, 'data', None), 'extend', None)
+        event_id = safe_str(extend.get('event_id')) if isinstance(extend, dict) else ''
+        if not (chat_type and chat_id and callable(sender)):
+            return False
+        try:
+            result = sender(chat_type=chat_type, chat_id=chat_id, message=segment, event_id=event_id or None)
+        except Exception:
+            return False
+        return not (result is None or (isinstance(result, dict) and not result.get('active', False)))
+    quote_prefix = '' if load_global_config().get('reply_quote_switch', True) is False else build_reply_quote_segment(plugin_event)
+    try:
+        result = plugin_event.reply(f'{quote_prefix}{segment}')
+    except Exception:
+        return False
+    return not (result is False or (isinstance(result, dict) and not result.get('active', False)))
+
+
+def save_online_image(image_bytes: bytes, max_files: int = 20) -> str:
+    """把在线榜 PNG 写入 data/images/CelestePlugin/online/ 并控制数量上限。"""
+    if not image_bytes:
+        return ''
+    folder = os.path.join('data', 'images', 'CelestePlugin', 'online')
+    try:
+        os.makedirs(folder, exist_ok=True)
+        filename = f'online_{int(time.time() * 1000)}_{threading.get_ident()}.png'
+        path = os.path.join(folder, filename)
+        temp_path = path + '.tmp'
+        with open(temp_path, 'wb') as handle:
+            handle.write(image_bytes)
+        os.replace(temp_path, path)
+        entries = []
+        for entry_name in os.listdir(folder):
+            entry_path = os.path.join(folder, entry_name)
+            if os.path.isfile(entry_path) and entry_name.endswith('.png'):
+                try:
+                    entries.append((os.path.getmtime(entry_path), entry_path))
+                except OSError:
+                    continue
+        if len(entries) > max_files:
+            entries.sort()
+            for _mtime, old_path in entries[: len(entries) - max_files]:
+                if old_path != path:
+                    try:
+                        os.remove(old_path)
+                    except OSError:
+                        pass
+        return f'CelestePlugin/online/{filename}'
+    except OSError:
+        return ''
+
+
 def build_reply_quote_segment(plugin_event) -> str:
     """Quote the triggering message for group replies."""
     if not get_group_id_from_event(plugin_event):
