@@ -98,7 +98,7 @@ HELP_TOPIC_LABELS = {
     'endless': ('无尽', 'Endless'),
     'golden': ('金榜', 'Golden'),
     'online': ('在线', 'Online'),
-    'hist': ('历史', 'Hist'),
+    'hist': ('难图', 'Hardlist'),
     'manage': ('管理', 'Manage'),
 }
 HELP_TOPIC_ALIAS = {
@@ -124,12 +124,19 @@ HELP_TOPIC_ALIAS = {
     'online': 'online',
     '在线': 'online',
     'hist': 'hist',
+    'hardlist': 'hist',
+    '难图': 'hist',
+    '难图榜': 'hist',
     '历史': 'hist',
     '历史榜': 'hist',
     'hisy': 'hist',
+    '国外难图': 'hist',
+    '国外难图榜': 'hist',
     '国外历史': 'hist',
     'cnhist': 'hist',
     'histcn': 'hist',
+    '国内难图': 'hist',
+    '国内难图榜': 'hist',
     '国内历史': 'hist',
     'manage': 'manage',
     '管理': 'manage',
@@ -155,7 +162,7 @@ def render_help() -> tuple[str, dict[str, Any] | None]:
             '- **挑图池 Pools** 新老 · 冷热 · 好烂，点一下直接抽',
             '- **无尽 Endless** 连抽通关挑战',
             '- **金榜 Golden** 国内外金榜、玩家与在线',
-            '- **历史 Hist** 国内外历史榜、难度与玩家',
+            '- **难图 Hist** 国内外难图榜（Hardlist）、难度与玩家',
             '- **管理 Manage** 本群开关',
         ]
     )
@@ -170,7 +177,7 @@ def render_help() -> tuple[str, dict[str, Any] | None]:
         ],
         [
             button('金榜', 'clst:help:golden', callback=True),
-            button('历史', 'clst:help:hist', callback=True),
+            button('难图', 'clst:help:hist', callback=True),
         ],
         [button('管理', 'clst:help:manage', callback=True)],
     ]
@@ -334,7 +341,7 @@ def render_help_topic(
             ],
             [
                 button('ID 直查', '.clst 金榜 id '),
-                button('历史榜', 'clst:help:hist', callback=True),
+                button('难图榜', 'clst:help:hist', callback=True),
             ],
             [button('返回帮助', 'clst:help', callback=True)],
         ]
@@ -361,18 +368,18 @@ def render_help_topic(
 
     if key == 'hist':
         lines = _help_command_lines(
-            '## 历史 Hist',
-            '> 查询 hardclears（Hisy）与 celemiao（CNHist）；图名支持 `<图名> by <作者>`',
+            '## 难图 Hist (Hardlist)',
+            '> 查询 hardclears（Hisy）与 celemiao（CNHist）难图榜；图名支持中文与 `<图名> by <作者>`',
             message_custom.hist_help_commands,
         )
         rows = [
             [
-                button('历史查图', '.clst 历史 ', style=1),
-                button('玩家历史', '.clst 历史 玩家 '),
+                button('难图查图', '.clst 难图 ', style=1),
+                button('玩家难图', '.clst 难图 玩家 '),
             ],
             [
-                button('国外历史', '.clst hisy '),
-                button('国内历史', '.clst cnhist '),
+                button('国外难图', '.clst hisy '),
+                button('国内难图', '.clst cnhist '),
             ],
             [
                 button('ID 直查', '.clst hist id '),
@@ -472,8 +479,7 @@ def render_detail(
     lines.append(f'**{title}**')
     lines.append('')
     # 每项信息单独一条列表，正文不再挤成一整段。
-    lines.append(f"- **ID**：{utils.safe_str(detail.get('item_type'), 'Mod')} "
-                 f"{int(detail.get('id', 0) or 0)}")
+    lines.append(f'- **ID**：{function.format_item_id(detail)}')
     lines.append(
         f"- **作者**：{utils.safe_str(detail.get('author'), '未知作者')} · "
         f"**分类**：{_category_text(detail)}"

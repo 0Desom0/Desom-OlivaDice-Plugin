@@ -1482,6 +1482,15 @@ def format_publish_and_update(detail: dict[str, Any]) -> tuple[str, str]:
     return created_text, format_publish_time(updated_raw)
 
 
+def format_item_id(detail: dict[str, Any]) -> str:
+    """Mod 直接显示纯数字 ID；非 Mod 分类保留 Section:ID 便于直查。"""
+    item_id = safe_int(detail.get('id', 0))
+    item_type = utils.safe_str(detail.get('item_type'), 'Mod').strip() or 'Mod'
+    if item_type.casefold() == 'mod':
+        return str(item_id)
+    return f'{item_type}:{item_id}'
+
+
 def format_detail(detail: dict[str, Any], compact: bool = False, heading: str = '') -> str:
     global_config = utils.load_global_config()
     description_limit = int(global_config.get('description_max_length', 320))
@@ -1510,7 +1519,7 @@ def format_detail(detail: dict[str, Any], compact: bool = False, heading: str = 
     lines.extend(
         [
             f'【{detail.get("name", "未知标题")}】',
-            f'ID：{detail.get("item_type", "Mod")} {detail.get("id", 0)}',
+            f'ID：{format_item_id(detail)}',
             f'作者/投稿者：{author_text}',
         ]
     )

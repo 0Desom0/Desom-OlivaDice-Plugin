@@ -1006,8 +1006,11 @@ class CelestePluginFunctionTest(unittest.TestCase):
         self.assertTrue(link_buttons)
         self.assertIn('download/files', link_buttons[0]['action']['data'])
         self.assertIn('**', text)
-        # 详情页每项信息都是列表项。
-        self.assertIn('- **ID**：', text)
+        # 详情页每项信息都是列表项；Mod 只显示纯数字 ID，非 Mod 保留前缀。
+        self.assertIn(f'- **ID**：{detail["id"]}', text)
+        self.assertNotIn('Mod ', text)
+        self.assertEqual(function.format_item_id({'item_type': 'Tool', 'id': 6924}), 'Tool:6924')
+        self.assertIn('ID：424541', function.format_detail({'item_type': 'Mod', 'id': 424541, 'name': 'SJ'}))
         self.assertIn('- **作者**：', text)
         self.assertIn('- **数据**：', text)
         # 封面交给适配器上传，正文只留占位符。
@@ -1081,7 +1084,7 @@ class CelestePluginFunctionTest(unittest.TestCase):
         ):
             message.handle_id(FakeEvent(), '644315')
 
-        self.assertIn('- **ID**：Mod 644315', captured['text'])
+        self.assertIn('- **ID**：644315', captured['text'])
         buttons = [item for row in captured['keyboard']['content']['rows'] for item in row['buttons']]
         self.assertTrue(buttons)
         # 下载/外链都是跳转型按钮（type 0），不是纯文本里的裸链接
@@ -1341,7 +1344,7 @@ class CelestePluginFunctionTest(unittest.TestCase):
         )
         self.assertEqual(
             [item['render_data']['label'] for item in buttons],
-            ['查询', '推荐', '挑图池', '无尽', '金榜', '历史', '管理'],
+            ['查询', '推荐', '挑图池', '无尽', '金榜', '难图', '管理'],
         )
         for row in kb['content']['rows']:
             self.assertLessEqual(len(row['buttons']), 2)
@@ -1380,6 +1383,8 @@ class CelestePluginFunctionTest(unittest.TestCase):
         self.assertEqual(render.resolve_help_topic('gb'), 'golden')
         self.assertEqual(render.resolve_help_topic('在线'), 'online')
         self.assertEqual(render.resolve_help_topic('online'), 'online')
+        self.assertEqual(render.resolve_help_topic('难图'), 'hist')
+        self.assertEqual(render.resolve_help_topic('hardlist'), 'hist')
         self.assertEqual(render.resolve_help_topic('历史'), 'hist')
         self.assertEqual(render.resolve_help_topic('HIST'), 'hist')
         self.assertEqual(render.resolve_help_topic('cnhist'), 'hist')

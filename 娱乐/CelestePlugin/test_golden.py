@@ -385,9 +385,9 @@ class GoldenTests(unittest.TestCase):
     def test_help_lists_working_bilingual_aliases(self):
         home_md, home_board = render.render_help()
         self.assertIn('【金榜 Golden】', message_custom.help_text)
-        self.assertIn('【历史 Hist】', message_custom.help_text)
+        self.assertIn('【难图 Hist】', message_custom.help_text)
         self.assertIn('金榜 Golden', home_md)
-        self.assertIn('历史 Hist', home_md)
+        self.assertIn('难图 Hist', home_md)
         self.assertIn('clst:help:golden', keyboard_actions(home_board))
         self.assertIn('clst:help:hist', keyboard_actions(home_board))
         self._assert_keyboard(home_board)
@@ -410,7 +410,7 @@ class GoldenTests(unittest.TestCase):
         hist_md, hist_board = render.render_help_topic('hist')
         self.assertIn('clst:help', keyboard_actions(hist_board))
         self.assertIn('clst:help:golden', keyboard_actions(hist_board))
-        for chinese, english in (('历史', 'hist'), ('国外历史', 'hisy'), ('国内历史', 'cnhist')):
+        for chinese, english in (('难图', 'hist'), ('国外难图', 'hisy'), ('国内难图', 'cnhist')):
             for body in (hist_plain, hist_md):
                 self.assertIn(f'.clst {chinese}', body)
                 self.assertIn(f'.clst {english}', body)
@@ -431,10 +431,10 @@ class GoldenTests(unittest.TestCase):
         with (mock.patch.object(utils, 'load_global_config', return_value={}),
               mock.patch.object(utils, 'load_bot_config', return_value={}),
               mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT')):
-            message.dispatch_clst_command(qq_event, '帮助 历史')
+            message.dispatch_clst_command(qq_event, '帮助 难图')
         self.assertEqual(sender.call_count, 1)
         payload = sender.call_args.kwargs
-        self.assertIn('## 历史 Hist', payload['markdown']['content'])
+        self.assertIn('## 难图 Hist (Hardlist)', payload['markdown']['content'])
         self.assertIn('clst:help:golden', keyboard_actions(payload['keyboard']))
         qq_event.reply.assert_not_called()
 
@@ -445,7 +445,7 @@ class GoldenTests(unittest.TestCase):
               mock.patch.object(utils, 'load_bot_config', return_value={}),
               mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT')):
             message.dispatch_clst_command(qq_event, 'hist')
-        self.assertIn('【历史 Hist】', qq_event.reply.call_args.args[0])
+        self.assertIn('【难图 Hist (Hardlist)】', qq_event.reply.call_args.args[0])
         self.assertIn('.clst hisy', qq_event.reply.call_args.args[0])
 
         # 第三方 OneBot（无 create_markdown_message）直接发普通文本。
@@ -459,13 +459,25 @@ class GoldenTests(unittest.TestCase):
             message.dispatch_clst_command(onebot_event, '金榜')
             self.assertIn('【金榜 Golden】', onebot_event.reply.call_args.args[0])
             message.dispatch_clst_command(onebot_event, 'help hist')
-            self.assertIn('【历史 Hist】', onebot_event.reply.call_args.args[0])
+            self.assertIn('【难图 Hist (Hardlist)】', onebot_event.reply.call_args.args[0])
             message.dispatch_clst_command(onebot_event, 'online help')
             self.assertIn('【在线玩家 Online】', onebot_event.reply.call_args.args[0])
             message.dispatch_clst_command(onebot_event, 'online all 帮助')
             self.assertIn('【在线玩家 Online】', onebot_event.reply.call_args.args[0])
             message.dispatch_clst_command(onebot_event, 'hist player')
             self.assertIn('用法：.clst hist player', onebot_event.reply.call_args.args[0])
+
+    def test_hist_search_bridges_chinese_title_from_gist(self):
+        gist_entry = golden._entry('gist', {
+            'id': 1420, 'name': 'Darkmoon Ruins', 'cnName': '暗月遗迹',
+            'url': 'https://gamebanana.com/mods/365001',
+        })
+        cnhist_entry = golden._entry('cnhist', {
+            'slug': 'darkmoon-ruins', 'name': 'Darkmoon Ruins', 'author': 'ruins',
+            'publishUrl': 'https://gamebanana.com/mods/365001',
+        })
+        index = golden.TitleIndex([gist_entry, cnhist_entry])
+        self.assertEqual(golden._resolve_history(index, 'hist', '暗月遗迹'), [cnhist_entry])
 
     def test_online_mixed_tier_and_cn_gb_diff_formatting(self):
         self.assertEqual(tier.format_mixed_tier('t20', 20)[:2], ('ohT0 / T20', 't20'))

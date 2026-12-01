@@ -1,5 +1,5 @@
 # -*- encoding: utf-8 -*-
-"""金榜、历史榜及在线榜的跨站匹配与消息编排。"""
+"""金榜、难图榜（Hardlist）及在线榜的跨站匹配与消息编排。"""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -16,8 +16,9 @@ from . import config, function, golden_clients as clients, message_custom, rende
 
 ALIASES = {
     'gb': 'gb', 'gist': 'gb', '金榜': 'gb',
-    'hist': 'hist', '历史': 'hist', 'hisy': 'hisy', '国外历史': 'hisy',
-    'cnhist': 'cnhist', 'histcn': 'cnhist', '国内历史': 'cnhist',
+    'hist': 'hist', 'hardlist': 'hist', '难图': 'hist', '难图榜': 'hist', '历史': 'hist',
+    'hisy': 'hisy', '国外难图': 'hisy', '国外难图榜': 'hisy', '国外历史': 'hisy',
+    'cnhist': 'cnhist', 'histcn': 'cnhist', '国内难图': 'cnhist', '国内难图榜': 'cnhist', '国内历史': 'cnhist',
     'online': 'online', '在线': 'online',
 }
 HISTORY_SOURCES = {'hist': ('hisy', 'cnhist'), 'hisy': ('hisy',), 'cnhist': ('cnhist',)}
@@ -1177,6 +1178,25 @@ def _send_topic_help(event, mode):
     )
 
 
+def _resolve_history(index, mode, query):
+    sources = HISTORY_SOURCES[mode]
+    ranked = rank_maps(index, query, sources)
+    if ranked:
+        return ranked
+    # 难图榜仅含英文名，直接未命中时借用 gist/gb/weg 的中文译名与别名桥接。
+    bridged = []
+    for entry in rank_maps(index, query, (*sources, 'gist', 'gb', 'weg')):
+        if entry.source in sources:
+            target = entry
+        else:
+            target = next((rel for src in sources if (rel := index.related(entry, src)) is not None), None)
+        if target and not any(_same_map(target, prior) for prior in bridged):
+            bridged.append(target)
+        if len(bridged) == 10:
+            break
+    return bridged
+
+
 def run(event, mode, argument, show_candidates, reply_weg):
     if mode == 'online':
         parsed = online_argument(argument)
@@ -1220,7 +1240,7 @@ def run(event, mode, argument, show_candidates, reply_weg):
     if mode == 'gb':
         index, entries, searched = _resolve_golden(index, query)
     else:
-        entries, searched = rank_maps(index, query, HISTORY_SOURCES[mode]), False
+        entries, searched = _resolve_history(index, mode, query), False
     if len(entries) > 1:
         return show_candidates(event, mode, entries)
     if entries:

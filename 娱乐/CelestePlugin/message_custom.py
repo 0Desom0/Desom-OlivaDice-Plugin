@@ -10,7 +10,7 @@ help_text = '''【CelestePlugin 帮助】
 【挑图池 Pools】    .clst 帮助 池子
 【无尽 Endless】    .clst 帮助 无尽
 【金榜 Golden】     .clst 帮助 金榜 / .clst help golden
-【历史 Hist】       .clst 帮助 历史 / .clst help hist
+【难图 Hist】       .clst 帮助 难图 / .clst help hist
 【管理 Manage】     .clst 帮助 管理
 
 有按钮时也可以直接点消息下面的按钮。'''
@@ -34,11 +34,11 @@ online_help_commands = (
 
 
 hist_help_commands = (
-    ('历史榜（国内 + 国外）', ('.clst 历史 <图名>', '.clst hist <图名>')),
-    ('仅国外历史榜', ('.clst 国外历史 <图名>', '.clst hisy <图名>')),
-    ('仅国内历史榜', ('.clst 国内历史 <图名>', '.clst cnhist <图名>', '.clst histcn <图名>')),
-    ('按地图 ID 或链接直查', ('.clst 历史 编号 <ID/链接>', '.clst hist id <ID/链接>')),
-    ('历史榜玩家查询', ('.clst 历史 玩家 <名称>', '.clst hist player <名称>')),
+    ('难图榜（国内 + 国外）', ('.clst 难图 <图名>', '.clst 难图榜 <图名>', '.clst hist <图名>')),
+    ('仅国外难图榜', ('.clst 国外难图 <图名>', '.clst hisy <图名>')),
+    ('仅国内难图榜', ('.clst 国内难图 <图名>', '.clst cnhist <图名>', '.clst histcn <图名>')),
+    ('按地图 ID 或链接直查', ('.clst 难图 编号 <ID/链接>', '.clst hist id <ID/链接>')),
+    ('难图榜玩家查询', ('.clst 难图 玩家 <名称>', '.clst hist player <名称>')),
 )
 
 
@@ -76,7 +76,7 @@ help_topic_plain = {
             '【金榜 Golden】',
             '查询 goldberries / cngist 双榜与在线玩家；图名支持「<图名> by <作者>」：',
             *(f'{" / ".join(commands)}  {label}' for label, commands in golden_help_commands),
-            '历史榜请发：.clst 帮助 历史 / .clst help hist',
+            '难图榜请发：.clst 帮助 难图 / .clst help hist',
         ]
     ),
     'online': '\n'.join(
@@ -89,8 +89,8 @@ help_topic_plain = {
     ),
     'hist': '\n'.join(
         [
-            '【历史 Hist】',
-            '查询 hardclears（Hisy）与 celemiao（CNHist）；图名支持「<图名> by <作者>」：',
+            '【难图 Hist (Hardlist)】',
+            '查询 hardclears（Hisy）与 celemiao（CNHist）难图榜；图名支持中文与「<图名> by <作者>」：',
             *(f'{" / ".join(commands)}  {label}' for label, commands in hist_help_commands),
             '金榜请发：.clst 帮助 金榜 / .clst help golden',
         ]
@@ -127,5 +127,5 @@ endless_help_text = '''【Celeste Endless 帮助】
 
 golden_no_map = '没有对应的图。'
 golden_no_player = '没有对应的玩家。'
-golden_unavailable = '金榜或历史榜数据暂不可用，请稍后再试。'
+golden_unavailable = '金榜或难图榜数据暂不可用，请稍后再试。'
 golden_stale = '数据稍旧。'
