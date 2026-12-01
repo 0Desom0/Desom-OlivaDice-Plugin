@@ -1915,6 +1915,42 @@ class PhaseThreeSuite(PhaseOneSuite):
         lower_share = dict(wordcloud_render._word_sizes(terms, 80, 1042))
         self.assertLess(lower_share['卡古娅'], sizes['卡古娅'])
 
+    def test_wordcloud_fills_plot_box_for_dense_sessions(self):
+        dense = [('kgy', 57, 40.0), ('卡古娅', 54, 38.0), ('喜欢', 21, 18.0), ('知道', 19, 16.0)]
+        dense += [(f'热词{i:02d}', max(2, round(15 * (0.96 ** i))), float(max(2, round(15 * (0.96 ** i)))))
+                  for i in range(95)]
+        sizes = dict(wordcloud_render._word_sizes(dense, 80, 1166))
+        self.assertGreaterEqual(sizes['kgy'], 75)
+        self.assertGreater(sizes['kgy'], sizes['喜欢'])
+        self.assertGreater(sizes['喜欢'], sizes['热词40'])
+
+        with wordcloud_render.rb.Image.new(
+                'RGB', (wordcloud_render._WIDTH, wordcloud_render._HEIGHT), '#ecf2f8') as image:
+            boxes = []
+            real_paste = image.paste
+            try:
+                def capture_paste(color, box, mask):
+                    boxes.append(box)
+                    return real_paste(color, box, mask)
+
+                image.paste = capture_paste
+                placed = wordcloud_render._draw_words(image, dense, 80, 1166)
+            finally:
+                image.paste = real_paste
+            self.assertEqual(placed, 80)
+            span_x = max(b[2] for b in boxes) - min(b[0] for b in boxes)
+            span_y = max(b[3] for b in boxes) - min(b[1] for b in boxes)
+            self.assertGreater(span_x, wordcloud_render._COLS * wordcloud_render._CELL * 0.85)
+            self.assertGreater(span_y, wordcloud_render._ROWS * wordcloud_render._CELL * 0.85)
+
+        long_flat = [(f'测试词条{i:02d}', max(2, 20 - i // 5), 1.0) for i in range(90)]
+        with wordcloud_render.rb.Image.new(
+                'RGB', (wordcloud_render._WIDTH, wordcloud_render._HEIGHT), '#ecf2f8') as image:
+            self.assertEqual(wordcloud_render._draw_words(image, long_flat, 80, 1000), 80)
+
+        single = [('卡古娅', 50, 50.0)]
+        self.assertLessEqual(dict(wordcloud_render._word_sizes(single, 80, 500))['卡古娅'], 80)
+
     def test_wordcloud_engines_and_png(self):
         rows = [{'uid': '7', 'text': '刷屏词'}] * 50
         rows += [{'uid': str(index), 'text': '冰雪列车 [热词系列_赞] https://example.net/path 🙂'}
@@ -2522,6 +2558,7 @@ CASES = (
     (PhaseTwoSuite, 'test_session_logs_account_group_and_room_routing', '按分号和群订阅选择场次日志、续接与保留期'),
     (PhaseThreeSuite, 'test_report_png_privacy_and_sparse', '报告 PNG：完整场次、稀疏板块与营收隐私'),
     (PhaseThreeSuite, 'test_wordcloud_word_size_tracks_session_share', '词云字号按总弹幕占比及单条去重'),
+    (PhaseThreeSuite, 'test_wordcloud_fills_plot_box_for_dense_sessions', '词云密集场次铺满方框与极少词克制缩放'),
     (PhaseThreeSuite, 'test_wordcloud_engines_and_png', '词云 PNG：双分词、清洗、热词及同频排序'),
     (PhaseThreeSuite, 'test_auto_images_async_routing_and_archive', '异步封账推送：分群路由与阈值、复用及存档'),
     (PhaseThreeSuite, 'test_image_commands_and_help_gates', '群报告与词云查询、管理三态、帮助与缺依赖门控'),

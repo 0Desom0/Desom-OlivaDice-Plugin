@@ -284,14 +284,85 @@ def _reserve(grid, mask, focus):
     return slot
 
 
+_BOX_W = _COLS * _CELL
+_BOX_H = _ROWS * _CELL
+_BOX_AREA = _BOX_W * _BOX_H
+_MIN_FONT = 16.0
+_MAX_FONT = 132.0
+_PROBE_FONT = 48
+
+
+def _unit_boxes(words):
+    font = rb.get_font(_PROBE_FONT, bold=True)
+    boxes = []
+    for word in words:
+        x0, y0, x1, y1 = font.getbbox(word)
+        boxes.append((max(1, x1 - x0) / _PROBE_FONT, max(1, y1 - y0) / _PROBE_FONT))
+    return boxes
+
+
+def _filled_area(unit_boxes, ratios, min_size, span):
+    total = 0.0
+    for (uw, uh), ratio in zip(unit_boxes, ratios):
+        size = min(_MAX_FONT, min_size + span * ratio)
+        width = min(_BOX_W - 8, uw * size + 2 * _CELL)
+        height = min(_BOX_H - 8, uh * size + 2 * _CELL)
+        total += width * height
+    return total
+
+
 def _word_sizes(terms, word_limit, denominator):
     # 优先使用高频词；放不下时，只从紧随其后的词里找补位，不扫描全部词表。
-    terms = terms[:word_limit * 2]
-    lead_share = terms[0][1] / denominator
-    # 头部大小随本场占比变化，不能因词多而把全场统一缩小、抵消占比。
-    spread = min(96, 20 + 100 * sqrt(lead_share))
-    for word, hits, _ in terms:
-        yield word, round(16 + spread * (hits / denominator / lead_share) ** 0.75)
+    if not terms or word_limit < 1:
+        return []
+    denominator = max(1, denominator)
+    pool = terms[:word_limit * 2]
+    target = pool[:word_limit]
+    lead_hits = max(1, target[0][1])
+    lead_share = lead_hits / denominator
+    ratios = [(max(0, hits) / denominator / lead_share) ** 0.72 for _, hits, _ in pool]
+
+    base_spread = min(96.0, 20.0 + 100.0 * sqrt(lead_share))
+    base_sizes = [_MIN_FONT + base_spread * ratio for ratio in ratios]
+
+    # 词表过少（如冷清场次只分出几个词）时按弹幕占比克制缩放，不强行撑满整张大画布。
+    sparse_blend = min(1.0, max(0.0, (len(terms) - 6) / 18.0))
+    if sparse_blend <= 0.0:
+        return [(word, round(size)) for (word, _, _), size in zip(pool, base_sizes)]
+
+    unit_boxes = _unit_boxes([word for word, _, _ in target])
+    target_ratios = ratios[:len(target)]
+    target_area = 0.88 * _BOX_AREA * min(1.0, len(target) / 20.0)
+
+    # 先放大头部跨度保持热词层次感，若仍留有明显余白再微抬最小字号铺满边角。
+    min_size = _MIN_FONT
+    lo, hi = 4.0, 260.0
+    if _filled_area(unit_boxes, target_ratios, min_size, lo) >= target_area:
+        span = lo
+    else:
+        for _ in range(20):
+            mid = (lo + hi) / 2
+            if _filled_area(unit_boxes, target_ratios, min_size, mid) < target_area:
+                lo = mid
+            else:
+                hi = mid
+        span = (lo + hi) / 2
+
+    if _filled_area(unit_boxes, target_ratios, min_size, span) < target_area * 0.92:
+        flo, fhi = _MIN_FONT, 22.0
+        for _ in range(10):
+            fmid = (flo + fhi) / 2
+            if _filled_area(unit_boxes, target_ratios, fmid, span) < target_area:
+                flo = fmid
+            else:
+                fhi = fmid
+        min_size = (flo + fhi) / 2
+
+    sized = []
+    for (word, _, _), base_size, ratio in zip(pool, base_sizes, ratios):
+        filled = min(_MAX_FONT, min_size + span * ratio)
+        sized.append((word, round(base_size + sparse_blend * (filled - base_size))))
+    return sized
 
 
 def _draw_words(image, terms, word_limit, denominator):
