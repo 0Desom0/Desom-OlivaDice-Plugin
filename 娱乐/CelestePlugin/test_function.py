@@ -1334,11 +1334,15 @@ class CelestePluginFunctionTest(unittest.TestCase):
                 'clst:help:picks',
                 'clst:help:pools',
                 'clst:help:endless',
+                'clst:help:golden',
+                'clst:help:hist',
                 'clst:help:manage',
             ],
         )
-        self.assertEqual([item['render_data']['label'] for item in buttons],
-                         ['查询', '推荐', '挑图池', '无尽', '管理'])
+        self.assertEqual(
+            [item['render_data']['label'] for item in buttons],
+            ['查询', '推荐', '挑图池', '无尽', '金榜', '历史', '管理'],
+        )
         for row in kb['content']['rows']:
             self.assertLessEqual(len(row['buttons']), 2)
 
@@ -1372,6 +1376,11 @@ class CelestePluginFunctionTest(unittest.TestCase):
         self.assertEqual(render.resolve_help_topic('POOL'), 'pools')
         self.assertEqual(render.resolve_help_topic('池子'), 'pools')
         self.assertEqual(render.resolve_help_topic('无尽'), 'endless')
+        self.assertEqual(render.resolve_help_topic('金榜'), 'golden')
+        self.assertEqual(render.resolve_help_topic('gb'), 'golden')
+        self.assertEqual(render.resolve_help_topic('历史'), 'hist')
+        self.assertEqual(render.resolve_help_topic('HIST'), 'hist')
+        self.assertEqual(render.resolve_help_topic('cnhist'), 'hist')
         self.assertEqual(render.resolve_help_topic('nope'), '')
         text, _kb = render.render_help_topic('nope')
         self.assertIn('Celeste Mod 工具', text)
@@ -1431,6 +1440,8 @@ class CelestePluginFunctionTest(unittest.TestCase):
         ]
         pages = {
             'help': render.render_help()[1],
+            'help_golden': render.render_help_topic('golden')[1],
+            'help_hist': render.render_help_topic('hist')[1],
             'pool_home': render.render_pool_home(pool_list)[1],
             'pool_summary': render.render_pool_summary([detail], '标题', 'new')[1],
             'random_summary': render.render_random_summary([detail])[1],

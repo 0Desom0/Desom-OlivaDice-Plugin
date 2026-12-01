@@ -376,17 +376,85 @@ class GoldenTests(unittest.TestCase):
         self.assertIn('国内金榜：', body)
 
     def test_help_lists_working_bilingual_aliases(self):
-        plain = message_custom.help_topic_text('golden')
-        md, board = render.render_help_topic('gb')
+        home_md, home_board = render.render_help()
         self.assertIn('【金榜 Golden】', message_custom.help_text)
-        self.assertIn('金榜 Golden', render.render_help()[0])
-        self.assertIn('clst:help', keyboard_actions(board))
-        for chinese, english in (('金榜', 'gb'), ('历史', 'hist'), ('国外历史', 'hisy'),
-                                 ('国内历史', 'cnhist'), ('在线', 'online')):
-            for body in (plain, md):
+        self.assertIn('【历史 Hist】', message_custom.help_text)
+        self.assertIn('金榜 Golden', home_md)
+        self.assertIn('历史 Hist', home_md)
+        self.assertIn('clst:help:golden', keyboard_actions(home_board))
+        self.assertIn('clst:help:hist', keyboard_actions(home_board))
+        self._assert_keyboard(home_board)
+
+        golden_plain = message_custom.help_topic_text('golden')
+        golden_md, golden_board = render.render_help_topic('gb')
+        self.assertIn('clst:help', keyboard_actions(golden_board))
+        self.assertIn('clst:online:pg:1', keyboard_actions(golden_board))
+        self.assertIn('clst:online:pg:all:1', keyboard_actions(golden_board))
+        self.assertIn('clst:help:hist', keyboard_actions(golden_board))
+        for chinese, english in (('金榜', 'gb'), ('在线', 'online')):
+            for body in (golden_plain, golden_md):
                 self.assertIn(f'.clst {chinese}', body)
                 self.assertIn(f'.clst {english}', body)
-        self._assert_keyboard(board)
+        self.assertIn('.clst gist', golden_plain)
+        self.assertIn('.clst gist', golden_md)
+        self._assert_keyboard(golden_board)
+
+        hist_plain = message_custom.help_topic_text('hist')
+        hist_md, hist_board = render.render_help_topic('hist')
+        self.assertIn('clst:help', keyboard_actions(hist_board))
+        self.assertIn('clst:help:golden', keyboard_actions(hist_board))
+        for chinese, english in (('历史', 'hist'), ('国外历史', 'hisy'), ('国内历史', 'cnhist')):
+            for body in (hist_plain, hist_md):
+                self.assertIn(f'.clst {chinese}', body)
+                self.assertIn(f'.clst {english}', body)
+        self.assertIn('.clst histcn', hist_plain)
+        self.assertIn('.clst histcn', hist_md)
+        self._assert_keyboard(hist_board)
+
+    def test_golden_and_hist_help_qqguildv2_buttons_fallback_and_onebot_plain(self):
+        sender = mock.Mock(return_value={'active': True})
+        qq_event = SimpleNamespace(
+            data=SimpleNamespace(message_id='M1', group_id='G1', user_id='U1',
+                                 extend={'flag_from_qq': True, 'flag_from_direct': False}),
+            indeAPI=SimpleNamespace(create_markdown_message=sender),
+            plugin_info={'func_type': 'group_message'},
+            platform={'platform': 'qqguild', 'sdk': 'qqGuildv2_link'},
+            reply=mock.Mock(),
+        )
+        with (mock.patch.object(utils, 'load_global_config', return_value={}),
+              mock.patch.object(utils, 'load_bot_config', return_value={}),
+              mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT')):
+            message.dispatch_clst_command(qq_event, '帮助 历史')
+        self.assertEqual(sender.call_count, 1)
+        payload = sender.call_args.kwargs
+        self.assertIn('## 历史 Hist', payload['markdown']['content'])
+        self.assertIn('clst:help:golden', keyboard_actions(payload['keyboard']))
+        qq_event.reply.assert_not_called()
+
+        # qqGuildv2 发送 Markdown 失败时，回退到纯文本帮助。
+        sender.reset_mock()
+        sender.return_value = {'active': False, 'data': {'error': 'denied'}}
+        with (mock.patch.object(utils, 'load_global_config', return_value={}),
+              mock.patch.object(utils, 'load_bot_config', return_value={}),
+              mock.patch.object(utils, 'get_bot_hash_from_event', return_value='BOT')):
+            message.dispatch_clst_command(qq_event, 'hist')
+        self.assertIn('【历史 Hist】', qq_event.reply.call_args.args[0])
+        self.assertIn('.clst hisy', qq_event.reply.call_args.args[0])
+
+        # 第三方 OneBot（无 create_markdown_message）直接发普通文本。
+        onebot_event = SimpleNamespace(
+            data=SimpleNamespace(message_id='M2', group_id='G2', user_id='U2'),
+            plugin_info={'func_type': 'group_message'},
+            platform={'platform': 'qq', 'sdk': 'onebot'},
+            reply=mock.Mock(),
+        )
+        with mock.patch.object(utils, 'load_global_config', return_value={}):
+            message.dispatch_clst_command(onebot_event, '金榜')
+            self.assertIn('【金榜 Golden】', onebot_event.reply.call_args.args[0])
+            message.dispatch_clst_command(onebot_event, 'help hist')
+            self.assertIn('【历史 Hist】', onebot_event.reply.call_args.args[0])
+            message.dispatch_clst_command(onebot_event, 'hist player')
+            self.assertIn('用法：.clst hist player', onebot_event.reply.call_args.args[0])
 
     def test_disk_stale_snapshot_served_until_background_refresh(self):
         with (tempfile.TemporaryDirectory() as folder,

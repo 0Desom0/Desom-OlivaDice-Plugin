@@ -84,14 +84,15 @@ def _category_text(detail: dict[str, Any]) -> str:
     ) or '未分类'
 
 
-HELP_TOPIC_ORDER = ['query', 'picks', 'pools', 'endless', 'manage', 'golden']
+HELP_TOPIC_ORDER = ['query', 'picks', 'pools', 'endless', 'golden', 'hist', 'manage']
 HELP_TOPIC_LABELS = {
     'query': ('查询', 'Query'),
     'picks': ('推荐', 'Picks'),
     'pools': ('挑图池', 'Pools'),
     'endless': ('无尽', 'Endless'),
-    'manage': ('管理', 'Manage'),
     'golden': ('金榜', 'Golden'),
+    'hist': ('历史', 'Hist'),
+    'manage': ('管理', 'Manage'),
 }
 HELP_TOPIC_ALIAS = {
     'query': 'query',
@@ -109,13 +110,24 @@ HELP_TOPIC_ALIAS = {
     '图池': 'pools',
     'endless': 'endless',
     '无尽': 'endless',
+    'golden': 'golden',
+    '金榜': 'golden',
+    'gb': 'golden',
+    'gist': 'golden',
+    'online': 'golden',
+    '在线': 'golden',
+    'hist': 'hist',
+    '历史': 'hist',
+    '历史榜': 'hist',
+    'hisy': 'hist',
+    '国外历史': 'hist',
+    'cnhist': 'hist',
+    'histcn': 'hist',
+    '国内历史': 'hist',
     'manage': 'manage',
     '管理': 'manage',
     'switch': 'manage',
     '开关': 'manage',
-    'golden': 'golden',
-    '金榜': 'golden',
-    'gb': 'golden',
 }
 
 
@@ -135,8 +147,9 @@ def render_help() -> tuple[str, dict[str, Any] | None]:
             '- **推荐 Picks** 随机、发现、今日 Mod、更新索引',
             '- **挑图池 Pools** 新老 · 冷热 · 好烂，点一下直接抽',
             '- **无尽 Endless** 连抽通关挑战',
+            '- **金榜 Golden** 国内外金榜、玩家与在线',
+            '- **历史 Hist** 国内外历史榜、难度与玩家',
             '- **管理 Manage** 本群开关',
-            '- **金榜 Golden** `.clst 帮助 金榜` / `.clst help golden`',
         ]
     )
     rows = [
@@ -147,6 +160,10 @@ def render_help() -> tuple[str, dict[str, Any] | None]:
         [
             button('挑图池', 'clst:help:pools', callback=True),
             button('无尽', 'clst:help:endless', callback=True),
+        ],
+        [
+            button('金榜', 'clst:help:golden', callback=True),
+            button('历史', 'clst:help:hist', callback=True),
         ],
         [button('管理', 'clst:help:manage', callback=True)],
     ]
@@ -294,13 +311,64 @@ def render_help_topic(
         return text, keyboard(rows)
 
     if key == 'golden':
-        lines = ['## 金榜 Golden']
-        for label, commands in message_custom.golden_help_commands:
-            aliases = ' / '.join(f'`{command}`' for command in commands)
-            lines.append(f'- {aliases} {label}')
-        return '\n'.join(lines), keyboard([[button('返回帮助', 'clst:help', callback=True)]])
+        lines = _help_command_lines(
+            '## 金榜 Golden',
+            '> 查询 goldberries / cngist 双榜与在线玩家；图名支持 `<图名> by <作者>`',
+            message_custom.golden_help_commands,
+        )
+        rows = [
+            [
+                button('国内在线', 'clst:online:pg:1', style=1, callback=True),
+                button('全部在线', 'clst:online:pg:all:1', callback=True),
+            ],
+            [
+                button('地图金榜', '.clst 金榜 '),
+                button('玩家金榜', '.clst 金榜 玩家 '),
+            ],
+            [
+                button('ID 直查', '.clst 金榜 id '),
+                button('历史榜', 'clst:help:hist', callback=True),
+            ],
+            [button('返回帮助', 'clst:help', callback=True)],
+        ]
+        return '\n'.join(lines), keyboard(rows)
+
+    if key == 'hist':
+        lines = _help_command_lines(
+            '## 历史 Hist',
+            '> 查询 hardclears（Hisy）与 celemiao（CNHist）；图名支持 `<图名> by <作者>`',
+            message_custom.hist_help_commands,
+        )
+        rows = [
+            [
+                button('历史查图', '.clst 历史 ', style=1),
+                button('玩家历史', '.clst 历史 玩家 '),
+            ],
+            [
+                button('国外历史', '.clst hisy '),
+                button('国内历史', '.clst cnhist '),
+            ],
+            [
+                button('ID 直查', '.clst hist id '),
+                button('金榜', 'clst:help:golden', callback=True),
+            ],
+            [button('返回帮助', 'clst:help', callback=True)],
+        ]
+        return '\n'.join(lines), keyboard(rows)
 
     return render_help()
+
+
+def _help_command_lines(
+    heading: str,
+    subtitle: str,
+    commands: tuple[tuple[str, tuple[str, ...]], ...],
+) -> list[str]:
+    lines = [heading, subtitle, '']
+    for label, aliases in commands:
+        formatted = ' / '.join(f'`{command}`' for command in aliases)
+        lines.append(f'- {formatted} {label}')
+    return lines
 
 
 def render_list(

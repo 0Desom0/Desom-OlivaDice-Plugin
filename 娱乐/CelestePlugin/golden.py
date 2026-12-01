@@ -1009,15 +1009,28 @@ def detail(event, source, key, reply_weg):
     return _send_history(event, *_history_card(index, source, entry, key, hide_detail=True))
 
 
+def _send_topic_help(event, mode):
+    topic = 'golden' if mode == 'gb' else 'hist'
+    return _send(
+        event,
+        lambda _data: render.render_help_topic(topic),
+        lambda _data: message_custom.help_topic_text(topic),
+        None,
+    )
+
+
 def run(event, mode, argument, show_candidates, reply_weg):
     if mode == 'online':
         parsed = online_argument(argument)
         if parsed is None:
-            return utils.reply_message(event, '用法：.clst online [all] [页码]')
+            return utils.reply_message(event, '用法：.clst 在线 [全部] [页码] / .clst online [all] [页码]')
         return send_online(event, *parsed)
+    if not text(argument):
+        return _send_topic_help(event, mode)
     operation, query = parse_argument(argument)
     if not query:
-        return utils.reply_message(event, f'用法：.clst {mode} <图名> / id <编号或链接> / player <玩家>')
+        target = '编号或链接' if operation == 'id' else '玩家名称'
+        return utils.reply_message(event, f'用法：.clst {mode} {operation} <{target}>')
     if operation == 'player':
         card, stale = (golden_player(query), False) if mode == 'gb' else hist_player(mode, query)
         if not card['sections']:

@@ -9,23 +9,28 @@ help_text = '''【CelestePlugin 帮助】
 【推荐 Picks】      .clst 帮助 推荐
 【挑图池 Pools】    .clst 帮助 池子
 【无尽 Endless】    .clst 帮助 无尽
-【管理 Manage】     .clst 帮助 管理
 【金榜 Golden】     .clst 帮助 金榜 / .clst help golden
+【历史 Hist】       .clst 帮助 历史 / .clst help hist
+【管理 Manage】     .clst 帮助 管理
 
-也可以直接点消息下面的按钮。'''
+有按钮时也可以直接点消息下面的按钮。'''
 
 
 golden_help_commands = (
-    ('地图金榜', ('.clst 金榜 <图名>', '.clst gb <图名>', '.clst gist <图名>')),
+    ('地图金榜（国内 + 国外）', ('.clst 金榜 <图名>', '.clst gb <图名>', '.clst gist <图名>')),
     ('按地图 ID 或链接直查', ('.clst 金榜 编号 <ID/链接>', '.clst gb id <ID/链接>')),
     ('玩家金榜', ('.clst 金榜 玩家 <名称>', '.clst gb player <名称>')),
+    ('国内在线玩家', ('.clst 在线', '.clst online')),
+    ('国内 + 国外在线玩家', ('.clst 在线 全部', '.clst online all')),
+)
+
+
+hist_help_commands = (
     ('历史榜（国内 + 国外）', ('.clst 历史 <图名>', '.clst hist <图名>')),
     ('仅国外历史榜', ('.clst 国外历史 <图名>', '.clst hisy <图名>')),
     ('仅国内历史榜', ('.clst 国内历史 <图名>', '.clst cnhist <图名>', '.clst histcn <图名>')),
-    ('历史榜按 ID 直查', ('.clst 历史 编号 <ID/链接>', '.clst hist id <ID/链接>')),
+    ('按地图 ID 或链接直查', ('.clst 历史 编号 <ID/链接>', '.clst hist id <ID/链接>')),
     ('历史榜玩家查询', ('.clst 历史 玩家 <名称>', '.clst hist player <名称>')),
-    ('国内在线', ('.clst 在线', '.clst online')),
-    ('国内 + 国外在线', ('.clst 在线 全部', '.clst online all')),
 )
 
 
@@ -59,7 +64,20 @@ help_topic_plain = {
 .clst 更新 / update           骰主限定：手动重建本地索引
 群主、群管或骰主可修改开关。''',
     'golden': '\n'.join(
-        ['【金榜 Golden】', *(f'{" / ".join(commands)}  {label}' for label, commands in golden_help_commands)]
+        [
+            '【金榜 Golden】',
+            '查询 goldberries / cngist 双榜与在线玩家；图名支持「<图名> by <作者>」：',
+            *(f'{" / ".join(commands)}  {label}' for label, commands in golden_help_commands),
+            '历史榜请发：.clst 帮助 历史 / .clst help hist',
+        ]
+    ),
+    'hist': '\n'.join(
+        [
+            '【历史 Hist】',
+            '查询 hardclears（Hisy）与 celemiao（CNHist）；图名支持「<图名> by <作者>」：',
+            *(f'{" / ".join(commands)}  {label}' for label, commands in hist_help_commands),
+            '金榜请发：.clst 帮助 金榜 / .clst help golden',
+        ]
     ),
 }
 
