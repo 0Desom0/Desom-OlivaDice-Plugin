@@ -11,9 +11,9 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 
-WIDTH = 900
-MARGIN_X = 27
-CARD_RIGHT = 878
+WIDTH = 760
+MARGIN_X = 24
+CARD_RIGHT = WIDTH - MARGIN_X  # 736
 CARD_LEFT = MARGIN_X
 STRIPE_W = 5
 HEADER_H = 138
@@ -184,7 +184,7 @@ def render_online_png(
     font_badge = _load_font(16, bold=True)
     font_name = _load_font(23, bold=True)
     font_act = _load_font(16, bold=True)
-    font_tier = _load_font(16, bold=True)
+    font_tier = _load_font(18, bold=True)
     font_path = _load_font(19, bold=False)
     font_chal_lbl = _load_font(16, bold=False)
     font_chal_val = _load_font(17, bold=False)
@@ -251,6 +251,9 @@ def render_online_png(
     else:
         for index, player in enumerate(page_items):
             y0 = LIST_TOP + index * ROW_H
+            row_bg = BG_CARD if index % 2 == 0 else BG_MAIN
+            draw.rectangle((CARD_LEFT + 1, y0, CARD_RIGHT - 1, y0 + ROW_H - 1), fill=row_bg)
+
             tier_label = str(player.get('tier') or '').strip()
             tier_key = str(player.get('tier_key') or '').strip().lower()
             if not tier_label:
@@ -263,27 +266,28 @@ def render_online_png(
 
             # 左侧难度色条
             stripe_color = tier_color
-            draw.rectangle((CARD_LEFT, y0, CARD_LEFT + STRIPE_W - 1, y0 + ROW_H - 2), fill=stripe_color)
+            draw.rectangle((CARD_LEFT, y0, CARD_LEFT + STRIPE_W - 1, y0 + ROW_H - 1), fill=stripe_color)
 
             # 右上角 Tier 标签（自右向左自适应宽度，常规 ohT0 / T20 对齐 145px）
-            tier_right = 857
-            tier_left = 712
+            tier_right = CARD_RIGHT - 20
+            tier_min_left = tier_right - 145
+            tier_left = tier_min_left
             if tier_label:
                 tw = _text_size(draw, tier_label, font_tier)[0]
-                tier_w = max(145, tw + 26)
+                tier_w = max(145, tw + 28)
                 tier_left = tier_right - tier_w
                 draw.rounded_rectangle(
-                    (tier_left, y0 + 14, tier_right, y0 + 42),
+                    (tier_left, y0 + 13, tier_right, y0 + 43),
                     radius=6,
-                    fill=BG_CARD,
+                    fill=row_bg,
                     outline=tier_color,
                     width=2,
                 )
-                _draw_centered_text(draw, (tier_left, y0 + 14, tier_right, y0 + 42), tier_label, font_tier, tier_color)
+                _draw_centered_text(draw, (tier_left, y0 + 13, tier_right, y0 + 43), tier_label, font_tier, tier_color)
 
             # 活动胶囊（带金 / 练习 / 推图）
             act_w = 106
-            act_x2 = min(602, tier_left - 18) if tier_label else 602
+            act_x2 = min(tier_min_left - 34, tier_left - 16)
             act_x1 = act_x2 - act_w
             act_box = (act_x1, y0 + 12, act_x2, y0 + 44)
             activity = player.get('activity', '练习')
@@ -294,11 +298,11 @@ def render_online_png(
                 else:
                     _draw_centered_text(draw, act_box, '带金', font_act, BG_MAIN)
             elif activity == '推图':
-                draw.rounded_rectangle(act_box, radius=16, fill=BG_CARD, outline=COLOR_PUSH_BORDER, width=1)
+                draw.rounded_rectangle(act_box, radius=16, fill=row_bg, outline=COLOR_PUSH_BORDER, width=1)
                 _draw_push_icon(draw, act_x1 + 24, y0 + 28, 7, COLOR_PUSH_TEXT)
                 _draw_centered_text(draw, (act_x1 + 37, y0 + 12, act_x2 - 8, y0 + 44), '推图', font_act, COLOR_PUSH_TEXT)
             else:
-                draw.rounded_rectangle(act_box, radius=16, fill=BG_CARD, outline=COLOR_PRAC_BORDER, width=1)
+                draw.rounded_rectangle(act_box, radius=16, fill=row_bg, outline=COLOR_PRAC_BORDER, width=1)
                 _draw_crosshair(draw, act_x1 + 24, y0 + 28, 8, COLOR_SUB, width=2)
                 _draw_centered_text(draw, (act_x1 + 37, y0 + 12, act_x2 - 8, y0 + 44), '练习', font_act, COLOR_SUB)
 
@@ -321,9 +325,9 @@ def render_online_png(
             prog_cur = player.get('progress_current')
             prog_tot = player.get('progress_total')
             has_progress = isinstance(prog_cur, int) and isinstance(prog_tot, int) and prog_tot > 0
-            right_limit = (tier_left if tier_label else 712) - 20
+            right_limit = min(tier_left, tier_min_left) - 18
             if has_progress:
-                bar_x1, bar_x2 = 712, 856
+                bar_x1, bar_x2 = tier_min_left, tier_right - 1
                 prog_text = f'{prog_cur} / {prog_tot}'
                 _draw_centered_text(draw, (bar_x1, y0 + 52, bar_x2, y0 + 74), prog_text, font_prog, COLOR_MUTED)
                 bar_y1, bar_y2 = y0 + 82, y0 + 87
@@ -360,10 +364,10 @@ def render_online_png(
     # 4. Footer
     y_foot = list_bottom + 20
     foot_left = '两站练习、带金玩家 · Tier 优先使用 CN 定档' if include_gb else '仅 CN 金榜在线玩家'
-    draw.text((36, y_foot), foot_left, font=font_foot, fill=COLOR_MUTED)
+    draw.text((34, y_foot), foot_left, font=font_foot, fill=COLOR_MUTED)
     page_note = f'第 {page}/{pages} 页'
     pw = _text_size(draw, page_note, font_foot)[0]
-    draw.text((868 - pw, y_foot), page_note, font=font_foot, fill=COLOR_MUTED)
+    draw.text((CARD_RIGHT - 10 - pw, y_foot), page_note, font=font_foot, fill=COLOR_MUTED)
 
     cmd = '.clst online all' if include_gb else '.clst online'
     if pages > 1:
@@ -371,7 +375,7 @@ def render_online_png(
         foot_tip = f'共 {total} 人 · 使用 {cmd} 页码 翻页，例如 {cmd} {next_page}'
     else:
         foot_tip = f'共 {total} 人 · 使用 {cmd} help 查看帮助'
-    draw.text((36, y_foot + 30), foot_tip, font=font_foot, fill=COLOR_MUTED)
+    draw.text((34, y_foot + 30), foot_tip, font=font_foot, fill=COLOR_MUTED)
 
     buf = io.BytesIO()
     img.save(buf, format='PNG')

@@ -568,11 +568,14 @@ class GoldenTests(unittest.TestCase):
               mock.patch.object(clients, 'goldenberry_icon_path', return_value='')):
             png = render.render_online_image(players, include_gb=True, page=1, updated_at='20:42:55')
         self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
-        # 第 4 行无 Tier 玩家也应渲染灰色未决定色条（#d8d8d8）和灰框。
+        # 第 4 行无 Tier 玩家也应渲染灰色未决定色条（#d8d8d8）和灰框，且奇偶行背景深浅交替。
         from PIL import Image
         import io
         rendered = Image.open(io.BytesIO(png))
-        self.assertEqual(rendered.getpixel((29, 198 + 3 * 124 + 40))[:3], (216, 216, 216))
+        self.assertEqual(rendered.width, 760)
+        self.assertEqual(rendered.getpixel((26, 198 + 3 * 124 + 40))[:3], (216, 216, 216))
+        self.assertEqual(rendered.getpixel((380, 198 + 0 * 124 + 15))[:3], (20, 21, 23))
+        self.assertEqual(rendered.getpixel((380, 198 + 1 * 124 + 15))[:3], (16, 17, 19))
 
         # 官方机器人单页：Markdown 发本地图片，无翻页按钮；多页：一排上一页/下一页/跳页按钮。
         md_sender = mock.Mock(return_value={'active': True})
