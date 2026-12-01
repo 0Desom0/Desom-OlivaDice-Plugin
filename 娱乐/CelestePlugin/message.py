@@ -64,6 +64,8 @@ subcommand_alias_dict = {
     '好图': 'good',
     'bad': 'bad',
     'worst': 'bad',
+    '小众图': 'bad',
+    '小众': 'bad',
     '烂图': 'bad',
     'pools': 'pools',
     'pool': 'pools',
@@ -831,7 +833,7 @@ def handle_pools(plugin_event) -> None:
             f"{pool.get('label', '池子')} · {pool.get('rule', '')} · "
             f"池内 {int(pool.get('pool_size', 0) or 0):,} 张"
         )
-    lines.append('发送 .clst 新图 / 老图 / 热门 / 冷门 / 好图 / 烂图 [张数] 抽取。')
+    lines.append('发送 .clst 新图 / 老图 / 热门 / 冷门 / 好图 / 小众图 [张数] 抽取。')
     utils.reply_long_text(plugin_event, '\n'.join(lines))
 
 

@@ -88,7 +88,7 @@ default_global_config = {
     'reply_quote_switch': True,
     'random_max_count': 10,
     'hot_download_threshold': 1000,
-    # 挑图池口径（.clst 发现）：发布天数、冷门下载上限、好/烂图的 赞/下载 百分比
+    # 挑图池口径（.clst 发现）：发布天数、冷门下载上限、好图/小众图的 赞/下载 百分比
     'pool_new_days': 30,
     'pool_old_days': 1095,
     'pool_cold_max_downloads': 100,

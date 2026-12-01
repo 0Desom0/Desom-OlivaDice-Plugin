@@ -430,9 +430,9 @@ class CelestePluginFunctionTest(unittest.TestCase):
                     self.pool_index_item(5, item_type='Tool', downloads=9000, likes=900, age_days=2),
                     # 冷门（下载 5）
                     self.pool_index_item(6, downloads=5, likes=0, age_days=1200),
-                    # 烂图（0%），下载 >= 508
+                    # 小众图（0%），下载 >= 508
                     self.pool_index_item(7, downloads=600, likes=0, age_days=1200),
-                    # 下载 < 508，不参与好/烂
+                    # 下载 < 508，不参与好图/小众
                     self.pool_index_item(8, downloads=400, likes=0, age_days=1200),
                 ]
             },
@@ -459,7 +459,7 @@ class CelestePluginFunctionTest(unittest.TestCase):
         self.assertEqual([item['id'] for item in cold_pool['pool']], [6])
         # 好图：下载 >= 508 且 赞/下载 >= 2%
         self.assertEqual([item['id'] for item in good_pool['pool']], [1])
-        # 烂图：下载 >= 508 且 赞/下载 <= 0.5%
+        # 小众图：下载 >= 508 且 赞/下载 <= 0.5%
         self.assertEqual([item['id'] for item in bad_pool['pool']], [7])
         self.assertIn('赞/下载 ≥ 2%', good_pool['rule'])
         self.assertIn('赞/下载 ≤ 0.5%', bad_pool['rule'])
@@ -515,7 +515,7 @@ class CelestePluginFunctionTest(unittest.TestCase):
         with mock.patch.object(function, 'load_index', return_value=self.pool_index_items()):
             pools = function.build_all_pools()
         self.assertEqual([pool['key'] for pool in pools], ['new', 'old', 'hot', 'cold', 'good', 'bad'])
-        self.assertEqual([pool['short'] for pool in pools], ['新图', '老图', '热门', '冷门', '好图', '烂图'])
+        self.assertEqual([pool['short'] for pool in pools], ['新图', '老图', '热门', '冷门', '好图', '小众图'])
         self.assertTrue(all(pool['heading'] for pool in pools))
 
     def test_pool_mods_returns_pool_size_and_details(self):
@@ -704,11 +704,12 @@ class CelestePluginFunctionTest(unittest.TestCase):
             message.dispatch_clst_command(object(), '热门')
             message.dispatch_clst_command(object(), '冷门 3')
             message.dispatch_clst_command(object(), '好图')
-            message.dispatch_clst_command(object(), '烂图 5')
+            message.dispatch_clst_command(object(), '小众图 5')
+            message.dispatch_clst_command(object(), '小众 3')
             message.dispatch_clst_command(object(), '发现')
         self.assertEqual(
             [call[0][1:] for call in pool_mock.call_args_list],
-            [('new', ''), ('old', '2'), ('hot', ''), ('cold', '3'), ('good', ''), ('bad', '5')],
+            [('new', ''), ('old', '2'), ('hot', ''), ('cold', '3'), ('good', ''), ('bad', '5'), ('bad', '3')],
         )
         pools_mock.assert_called_once()
 
@@ -1304,7 +1305,7 @@ class CelestePluginFunctionTest(unittest.TestCase):
         self.assertEqual([item['action']['data'] for item in buttons], payloads + ['clst:help'])
         self.assertEqual(
             [item['render_data']['label'] for item in buttons],
-            ['新图', '老图', '热门', '冷门', '好图', '烂图', '返回帮助'],
+            ['新图', '老图', '热门', '冷门', '好图', '小众图', '返回帮助'],
         )
 
     def test_render_pool_home_marks_empty_pool(self):

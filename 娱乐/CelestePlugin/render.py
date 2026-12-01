@@ -159,7 +159,7 @@ def render_help() -> tuple[str, dict[str, Any] | None]:
             '',
             '- **查询 Query** 标题 / ID / 作者 / 分类 / 标签',
             '- **推荐 Picks** 随机、发现、今日 Mod、更新索引',
-            '- **挑图池 Pools** 新老 · 冷热 · 好烂，点一下直接抽',
+            '- **挑图池 Pools** 新老 · 冷热 · 好图/小众，点一下直接抽',
             '- **无尽 Endless** 连抽通关挑战',
             '- **金榜 Golden** 国内外金榜、玩家与在线',
             '- **难图 Hist** 国内外难图榜（Hardlist）、难度与玩家',

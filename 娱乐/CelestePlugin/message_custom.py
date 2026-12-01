@@ -58,7 +58,7 @@ help_topic_plain = {
 .clst 更新 / update           骰主限定：手动重建本地索引''',
     'pools': '''【挑图池 Pools】
 .clst 发现 / pools            挑图池总入口（显示每个池子多少张）
-.clst 新图|老图|热门|冷门|好图|烂图 [1-10]
+.clst 新图|老图|热门|冷门|好图|小众图 [1-10]
       / new|old|hot|cold|good|bad   在对应池子里随机抽图
 池子里张数不够时按实际数量给。''',
     'endless': '''【无尽挑战 Endless】
