@@ -253,12 +253,16 @@ def render_online_png(
             y0 = LIST_TOP + index * ROW_H
             tier_label = str(player.get('tier') or '').strip()
             tier_key = str(player.get('tier_key') or '').strip().lower()
+            if not tier_label:
+                tier_label = '未决定'
+                if not tier_key:
+                    tier_key = 'undetermined'
             tier_color = colors.get(tier_key, '') if tier_key else ''
-            if not tier_color and tier_label:
-                tier_color = COLOR_MUTED
+            if not tier_color:
+                tier_color = colors.get('undetermined', '#d8d8d8') if tier_key == 'undetermined' else COLOR_MUTED
 
             # 左侧难度色条
-            stripe_color = tier_color or COLOR_DEFAULT_STRIPE
+            stripe_color = tier_color
             draw.rectangle((CARD_LEFT, y0, CARD_LEFT + STRIPE_W - 1, y0 + ROW_H - 2), fill=stripe_color)
 
             # 右上角 Tier 标签（自右向左自适应宽度，常规 ohT0 / T20 对齐 145px）

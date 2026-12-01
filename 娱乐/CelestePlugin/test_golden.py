@@ -560,11 +560,19 @@ class GoldenTests(unittest.TestCase):
             {'source': 'GB', 'name': 'PAIN', 'activity': '推图', 'path': '暗月遗迹 > 暗月遗迹',
              'challenge': 'Segment Pyroxene ~ Hoarfrost C', 'challenge_label': '挑战',
              'tier': 'omT1 / cnT15 / gbT14', 'tier_key': 't15', 'progress_current': 29, 'progress_total': 34},
+            {'source': 'CN', 'name': 'NoTierPlayer', 'activity': '推图', 'path': '新年月 > 新年月',
+             'room': 'e-0010', 'tier': '', 'tier_key': ''},
         ]
-        with (mock.patch.object(clients, 'tier_colors', return_value={'t8': '#fbf3cf', 't19': '#ff97d8', 't15': '#ff9989'}),
+        with (mock.patch.object(clients, 'tier_colors',
+                                return_value={'t8': '#fbf3cf', 't19': '#ff97d8', 't15': '#ff9989', 'undetermined': '#d8d8d8'}),
               mock.patch.object(clients, 'goldenberry_icon_path', return_value='')):
             png = render.render_online_image(players, include_gb=True, page=1, updated_at='20:42:55')
         self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
+        # 第 4 行无 Tier 玩家也应渲染灰色未决定色条（#d8d8d8）和灰框。
+        from PIL import Image
+        import io
+        rendered = Image.open(io.BytesIO(png))
+        self.assertEqual(rendered.getpixel((29, 198 + 3 * 124 + 40))[:3], (216, 216, 216))
 
         # 官方机器人单页：Markdown 发本地图片，无翻页按钮；多页：一排上一页/下一页/跳页按钮。
         md_sender = mock.Mock(return_value={'active': True})

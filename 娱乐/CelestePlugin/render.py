@@ -1056,9 +1056,8 @@ def render_online_image(
     if online_image is None:
         return b''
     needed = {
-        str(player.get('tier_key')).strip().lower()
+        str(player.get('tier_key') or 'undetermined').strip().lower()
         for player in players
-        if player.get('tier_key')
     }
     colors = golden_clients.tier_colors(needed)
     berry_path = golden_clients.goldenberry_icon_path()
