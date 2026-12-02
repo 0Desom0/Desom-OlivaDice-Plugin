@@ -16,18 +16,24 @@ TIER_TO_OLD = {tier: old for old, tier in OLD_TO_TIER.items()}
 
 _OLD_CASEFOLD = {old.casefold(): tier for old, tier in OLD_TO_TIER.items()}
 _NEGATIVE_GROUP = ('ol', 'om', 'oh')
-_SPECIAL = {'undetermined': '未定档', 'untiered': '未定档', 'trivial': 'Trivial'}
+_SPECIAL = {'undetermined': '未定档', 'untiered': '无意义', 'trivial': '无意义'}
 
 
 def old_to_tier(old):
-    """返回数字档、标准特例标识或 None。"""
+    """返回正整数档位、标准特例标识或 None。"""
     if type(old) is int:
+        if old < 0:
+            return 'undetermined'
+        if old == 0:
+            return 'untiered'
         return old
     if not isinstance(old, str):
         return None
     text = old.strip().casefold()
     if text in ('未定档', '未决定'):
         return 'undetermined'
+    if text == '无意义':
+        return 'untiered'
     if text in _SPECIAL:
         return text
     if text in _OLD_CASEFOLD:
@@ -37,7 +43,12 @@ def old_to_tier(old):
         if negative:
             return 21 + 3 * (int(negative[2]) - 1) + _NEGATIVE_GROUP.index(negative[1])
         if re.fullmatch(r't?-?[0-9]+', text):
-            return int(text.removeprefix('t'))
+            value = int(text.removeprefix('t'))
+            if value < 0:
+                return 'undetermined'
+            if value == 0:
+                return 'untiered'
+            return value
     except ValueError:
         # Python 对超长数字字符串有限制；异常输入不应影响整张卡片。
         return None
@@ -46,14 +57,7 @@ def old_to_tier(old):
 
 def parse_online_tier(value):
     """把在线榜的整数/字符串档位归一化为正整数或特例标识。"""
-    parsed = old_to_tier(value)
-    if type(parsed) is int:
-        if parsed < 0:
-            return 'undetermined'
-        if parsed == 0:
-            return 'untiered'
-        return parsed
-    return parsed
+    return old_to_tier(value)
 
 
 def format_mixed_tier(cn_tier=None, gb_tier=None, *, stars=None) -> tuple[str, str, int]:
@@ -64,10 +68,10 @@ def format_mixed_tier(cn_tier=None, gb_tier=None, *, stars=None) -> tuple[str, s
     if type(primary) is int:
         color_key = f't{primary}'
         rank = primary
-    elif primary in ('undetermined', 'untiered'):
+    elif primary == 'undetermined':
         color_key = 'undetermined'
-        rank = -1 if primary == 'undetermined' else -2
-    elif primary == 'trivial':
+        rank = -1
+    elif primary in ('untiered', 'trivial'):
         color_key = 'trivial'
         rank = -2
     else:
@@ -79,25 +83,21 @@ def format_mixed_tier(cn_tier=None, gb_tier=None, *, stars=None) -> tuple[str, s
         prefix = f'{old} / ' if old != f'T{cn_val}' else ''
         return f'{prefix}cnT{cn_val} / gbT{gb_val}', color_key, rank
 
-    if cn_val is not None and gb_val is not None and cn_val != gb_val:
+    if cn_val is not None and gb_val is not None and _SPECIAL.get(cn_val, cn_val) != _SPECIAL.get(gb_val, gb_val):
         if type(cn_val) is int:
             old = tier_to_old(cn_val)
             cn_part = f'{old} / cnT{cn_val}' if old != f'T{cn_val}' else f'cnT{cn_val}'
         else:
-            cn_part = 'cn未定' if cn_val in ('undetermined', 'untiered') else str(cn_val)
-        gb_part = f'gbT{gb_val}' if type(gb_val) is int else ('gb未定' if gb_val in ('undetermined', 'untiered') else str(gb_val))
+            cn_part = f'cn{_SPECIAL.get(cn_val, cn_val)}'
+        gb_part = f'gbT{gb_val}' if type(gb_val) is int else f'gb{_SPECIAL.get(gb_val, gb_val)}'
         return f'{cn_part} / {gb_part}', color_key, rank
 
     if type(primary) is int:
         old = tier_to_old(primary)
         label = f'{old} / T{primary}' if old != f'T{primary}' else f'T{primary}'
         return label, color_key, rank
-    if primary == 'undetermined':
-        return '未决定', color_key, rank
-    if primary == 'untiered':
-        return '未定档', color_key, rank
-    if primary == 'trivial':
-        return 'Trivial', color_key, rank
+    if primary in _SPECIAL:
+        return _SPECIAL[primary], color_key, rank
     if stars is not None:
         return f'{stars:g}★', color_key, rank
     return '', color_key, rank

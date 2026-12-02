@@ -257,7 +257,7 @@ def render_online_png(
             tier_label = str(player.get('tier') or '').strip()
             tier_key = str(player.get('tier_key') or '').strip().lower()
             if not tier_label:
-                tier_label = '未决定'
+                tier_label = '未定档'
                 if not tier_key:
                     tier_key = 'undetermined'
             tier_color = colors.get(tier_key, '') if tier_key else ''

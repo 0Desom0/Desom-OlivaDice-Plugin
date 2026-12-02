@@ -48,12 +48,20 @@ class GoldenTests(unittest.TestCase):
         self.assertEqual([tier.tier_to_old(x) for x in (21, 22, 23, 24, 28)],
                          ['olT-1', 'omT-1', 'ohT-1', 'olT-2', 'omT-3'])
         self.assertEqual(tier.tier_to_old('undetermined'), '未定档')
+        self.assertEqual(tier.tier_to_old('untiered'), '无意义')
         self.assertEqual(tier.old_to_tier('未定档'), 'undetermined')
-        self.assertEqual(tier.tier_to_old('trivial'), 'Trivial')
+        self.assertEqual(tier.old_to_tier('未决定'), 'undetermined')
+        self.assertEqual(tier.old_to_tier('无意义'), 'untiered')
+        self.assertEqual(tier.tier_to_old('trivial'), '无意义')
         self.assertEqual(tier.old_to_tier('Trivial'), 'trivial')
         self.assertEqual(tier.format_gist_tier('t20'), 'ohT0/T20')
         self.assertEqual(tier.format_gist_tier('t20', False), 'T20')
+        self.assertEqual(tier.format_gist_tier('undetermined'), '未定档')
+        self.assertEqual(tier.format_gist_tier('untiered'), '无意义')
+        self.assertEqual(tier.format_gist_tier('trivial'), '无意义')
         self.assertEqual(tier.format_gb_tier(8), 'T8')
+        self.assertEqual(tier.format_gb_tier(-1), '未定档')
+        self.assertEqual(tier.format_gb_tier(0), '无意义')
 
     def test_title_matching_real_names_and_aliases(self):
         titles = (
@@ -278,6 +286,20 @@ class GoldenTests(unittest.TestCase):
         self.assertIn('T5 [C] Start ~ Curiosity（0） · 喜欢 20', md)
         self.assertIn('T22 [C] Platinum Berry（0） · 喜欢 133', md)
 
+        # GB difficulty.sort == -1 / 0 应显示为 未定档 / 无意义，而不是 T-1 / T0。
+        undetermined_gb = dict(gb, challenges=[
+            {'id': 3, 'difficulty': {'sort': 19}, 'requires_fc': True, 'likes': 12, 'submissions': []},
+            {'id': 4, 'difficulty': {'sort': -1}, 'requires_fc': False, 'likes': 2, 'submissions': []},
+            {'id': 5, 'difficulty': {'sort': 0}, 'requires_fc': False, 'likes': 0, 'submissions': []},
+        ])
+        undetermined_md, _ = render.render_golden_card(
+            golden._make_golden_card(golden.TitleIndex([]), undetermined_gb, None, tags_cache_only=True)
+        )
+        self.assertIn('T19 [FC]（0） · 喜欢 12', undetermined_md)
+        self.assertIn('未定档 [C]（0） · 喜欢 2', undetermined_md)
+        self.assertIn('无意义 [C]（0） · 喜欢 0', undetermined_md)
+        self.assertNotIn('T-1', undetermined_md)
+
     def test_golden_selection_page_has_cancel_button_and_plain_hint(self):
         entries = [gb_entry(str(i), f'Map{i}') for i in range(1, 4)]
         session = {
@@ -482,8 +504,9 @@ class GoldenTests(unittest.TestCase):
     def test_online_mixed_tier_and_cn_gb_diff_formatting(self):
         self.assertEqual(tier.format_mixed_tier('t20', 20)[:2], ('ohT0 / T20', 't20'))
         self.assertEqual(tier.format_mixed_tier('t15', 14)[:2], ('omT1 / cnT15 / gbT14', 't15'))
-        self.assertEqual(tier.format_mixed_tier('undetermined', -1)[:2], ('未决定', 'undetermined'))
-        self.assertEqual(tier.format_mixed_tier('trivial')[:2], ('Trivial', 'trivial'))
+        self.assertEqual(tier.format_mixed_tier('undetermined', -1)[:2], ('未定档', 'undetermined'))
+        self.assertEqual(tier.format_mixed_tier('untiered', 0)[:2], ('无意义', 'trivial'))
+        self.assertEqual(tier.format_mixed_tier('trivial')[:2], ('无意义', 'trivial'))
 
         snapshot = clients._gist_snapshot({
             'campaigns': [{'id': 1, 'name': 'Darkmoon Ruins', 'cnName': '暗月遗迹',
@@ -580,7 +603,7 @@ class GoldenTests(unittest.TestCase):
               mock.patch.object(clients, 'goldenberry_icon_path', return_value='')):
             png = render.render_online_image(players, include_gb=True, page=1, updated_at='20:42:55')
         self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
-        # 第 4 行无 Tier 玩家也应渲染灰色未决定色条（#d8d8d8）和灰框，且奇偶行背景深浅交替。
+        # 第 4 行无 Tier 玩家也应渲染灰色未定档色条（#d8d8d8）和灰框，且奇偶行背景深浅交替。
         from PIL import Image
         import io
         rendered = Image.open(io.BytesIO(png))
