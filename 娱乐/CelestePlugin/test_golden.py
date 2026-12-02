@@ -167,9 +167,9 @@ class GoldenTests(unittest.TestCase):
     def test_collectibles_prefers_variant_and_groups_other_kinds(self):
         rows = [
             ['3', '14', '', '', ''], ['14', '1', '', '', ''], ['14', '8', '', '120', ''],
-            ['99', '123', '', '2', ''], ['6', '123', '', '', ''],
+            ['99', '123', '', '2', ''], ['6', '123', '', '', ''], ['5', '', '', '1', ''],
         ]
-        self.assertEqual(golden.collectibles(rows), '软盘 ×1 · 钥匙 ×1 · 其它 ×122 · 磁带 ×1')
+        self.assertEqual(golden.collectibles(rows), '软盘 ×1 · 钥匙 ×1 · 其它 ×122 · 磁带 ×1 · 铂金草莓 ×1')
 
     def test_numeric_map_404_checks_campaign_before_weg_and_has_one_cover(self):
         index = golden.TitleIndex([gb_entry(1, 'Celesterraria')])
@@ -797,6 +797,30 @@ class GoldenTests(unittest.TestCase):
         self.assertIn('图包：Earthquake Sides', candidate_text)
         self.assertIn('图包：The D-Sides Pack', candidate_text)
         self.assertIn('图包：Celeste', candidate_text)
+
+    def test_player_hardest_clears_layout_has_no_backslash_and_splits_lines(self):
+        rows = [
+            {'map': {'stars': 5, 'name': 'Plasma Deck'}},
+            {'map': {'stars': 4, 'name': 'Until Dawn'}},
+            {'map': {'stars': 4, 'name': 'Penumbra'}},
+        ]
+        section = golden._hist_player_section(rows, 'cnhist')
+        card = {'title': 'the_rebels_bastard', 'sections': {'CNHist': section}, 'links': []}
+        md, _ = render.render_golden_player(card)
+        plain = render.format_golden_player(card)
+        expected_block = '\n· 最难：\n　5★ [Clear] Plasma Deck\n　4★ [Clear] Until Dawn\n　4★ [Clear] Penumbra\n'
+        self.assertIn(expected_block, md)
+        self.assertIn(expected_block, plain)
+        self.assertNotIn('\\[Clear]', md)
+
+        # 单条最难保持单行，图名里的方括号仍然做 Markdown 转义。
+        gist_card = {
+            'title': 'player',
+            'sections': {'Gist': {'记录': 1, '最难': [('ohT0/T20', 'FC', '[Test] Map')]}},
+            'links': [],
+        }
+        gist_md, _ = render.render_golden_player(gist_card)
+        self.assertIn('· 最难：ohT0/T20 [FC] \\[Test] Map', gist_md)
 
 
 if __name__ == '__main__':

@@ -851,16 +851,34 @@ def _golden_heading(text: str, markdown: bool) -> str:
     return f'**{text}**' if markdown else f'{text}：'
 
 
+def _format_golden_entry(item: tuple[Any, Any, Any] | str, markdown: bool) -> str:
+    if isinstance(item, tuple) and len(item) == 3:
+        tier_text, kind, name = item
+        badge = _golden_text(tier_text, markdown)
+        tag = f'[{_golden_text(kind, markdown)}]' if kind else ''
+        title = _golden_text(name, markdown)
+        return ' '.join(part for part in (badge, tag, title) if part)
+    return _golden_text(item, markdown)
+
+
 def _golden_fields(fields: dict[str, Any], markdown: bool, *, bullet: bool = False) -> list[str]:
     lines = []
     for label, value in fields.items():
-        if value is None or value == '':
+        if value is None or value == '' or value == []:
             continue
         label = _golden_text(label, markdown)
         if markdown and not bullet:
             label = f'**{label}**'
         # 不用 "- "：QQ 会把列表块后面的段落并进同一段，改用纯文本圆点。
         prefix = '· ' if bullet else ''
+        if isinstance(value, list):
+            items = [_format_golden_entry(item, markdown) for item in value]
+            if len(items) == 1:
+                lines.append(f'{prefix}{label}：{items[0]}')
+            else:
+                lines.append(f'{prefix}{label}：')
+                lines.extend(f'　{item}' for item in items)
+            continue
         lines.append(f'{prefix}{label}：{_golden_text(value, markdown)}')
     return lines
 

@@ -453,7 +453,7 @@ def parse_id(argument):
 # goldberries 前端的 GV 枚举：完整主类别及常用变体。
 _COLLECTIBLES = {
     '0': '金草莓', '1': '银草莓', '2': '草莓', '3': '月莓', '4': '飞行金草莓', '7': '水晶心',
-    '5': '白金草莓', '6': '磁带', '10': '竞速草莓', '13': '特殊草莓', '14': '其它',
+    '5': '铂金草莓', '6': '磁带', '10': '竞速草莓', '13': '特殊草莓', '14': '其它',
 }
 _COLLECTIBLE_VARIANTS = {
     ('2', '9'): '蓝莓', ('3', '14'): '软盘', ('4', '3'): '飞行银草莓', ('7', '1'): '红心', ('7', '2'): '黄心',
@@ -691,10 +691,12 @@ def _gb_player_section(stats, submissions):
         difficulty_tiers[text(difficulty.get('id'))] = difficulty.get('sort')
         name = text(obj(challenge.get('map')).get('name') or obj(challenge.get('campaign')).get('name'))
         if name:
-            highest.append((number(difficulty.get('sort')) or 0, 'FC' if challenge.get('requires_fc') else 'C', name))
+            sort_value = difficulty.get('sort')
+            highest.append((tier.tier_number(sort_value) or 0, sort_value,
+                            'FC' if challenge.get('requires_fc') else 'C', name))
     if highest:
-        top = sorted(set(highest), key=lambda x: (-x[0], x[1], x[2]))[:3]
-        result['最难'] = ' · '.join(f'{tier.format_gb_tier(t)} [{kind}] {name}' for t, kind, name in top)
+        top = sorted(set(highest), key=lambda x: (-x[0], x[2], x[3]))[:3]
+        result['最难'] = [(tier.format_gb_tier(sort_value), kind, name) for _, sort_value, kind, name in top]
     counts = [(number(difficulty_tiers.get(text(key))) or 0, number(value) or 0)
               for key, value in obj(stats.get('count_by_difficulty')).items() if text(key) in difficulty_tiers]
     if counts:
@@ -727,7 +729,7 @@ def _gist_player_section(player):
     result = {'记录': len(runs)}
     if highest:
         _, formatted, kind, name = max(highest)
-        result['最难'] = f'{formatted} [{kind}] {name}'
+        result['最难'] = [(formatted, kind, name)]
     if live := url(player.get('bilibiliUrl')):
         result['B 站'] = live
     return result
@@ -892,9 +894,9 @@ def _hist_player_section(rows, source):
             top.append((level, name, kind))
     result = {'记录': sum(counts.values())}
     if top:
-        result['最难'] = ' · '.join(
-            f'{level:g}★ {name} [{kind}]' for level, name, kind in sorted(set(top), reverse=True)[:3]
-        )
+        result['最难'] = [
+            (f'{level:g}★', kind, name) for level, name, kind in sorted(set(top), reverse=True)[:3]
+        ]
     result.update((label, counts[label]) for label in _HIST_COUNTS)
     return result
 
