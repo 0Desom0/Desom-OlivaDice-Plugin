@@ -1297,7 +1297,7 @@ class PhaseTwoSuite(Suite):
         latest = live_stats.room_summary('2', '1024')['session']
         expected = {'danmu': 2, 'text_danmu': 1, 'emoticon_danmu': 1, 'free_count': 4,
                     'gift_gold': 2205, 'sc_gold': 30000, 'guard_gold': 396000, 'gold': 428205,
-                    'entry': 3, 'unique_entry': 2, 'follow': 1, 'share': 1, 'like': 5,
+                    'entry': 2, 'unique_entry': 2, 'follow': 1, 'share': 1, 'like': 5,
                     'online_peak': 55, 'watched_peak': 100}
         self.assertEqual({key: latest[key] for key in expected}, expected)
         detail = live_stats.session_detail(sid)
@@ -1305,7 +1305,7 @@ class PhaseTwoSuite(Suite):
         self.assertEqual(detail['guard_levels'], {1: 0, 2: 0, 3: 2})
         self.assertEqual([row['text'] for row in detail['danmu_rows']], ['晚安'])
         self.assertEqual(detail['minutes'], [{'minute': 1020, 'danmu': 2, 'gold': 428205, 'online_peak': 55,
-                                              'entry': 3}])
+                                              'entry': 2}])
         self.assertEqual(live_stats.room_ranking('2', 'box')[0]['value'], 1501)
         self.assertEqual(live_stats.room_ranking('2', 'like')[0]['value'], 2)
         user = live_stats.user_summary('2', user_name='小粉丝')
@@ -1361,6 +1361,33 @@ class PhaseTwoSuite(Suite):
             }, now=1061)
         ranks = live_stats.session_detail(sid)['rankings']['danmu']
         self.assertEqual({row['uid']: row['uname'] for row in ranks}, {'9': '', '10': '结构化观众', '11': ''})
+
+    def test_stats_entry_dedup_window_and_reentry(self):
+        sid, _ = live_stats.on_live_start('2', '1024', start_at=1000)
+
+        def interact_v2(uid, uname, msg_type, ts):
+            raw = uname.encode()
+            pb = b'\x08' + bytes([uid]) + b'\x12' + bytes([len(raw)]) + raw + b'\x28' + bytes([msg_type])
+            live_stats.record_event('2', '1024', {'cmd': 'INTERACT_WORD_V2', 'data': {'pb': base64.b64encode(pb).decode()}}, now=ts)
+
+        # 同一观众单次进房先后触发 INTERACT_WORD_V2 与 ENTRY_EFFECT（含跨 flush 批次），只计 1 次且补齐昵称。
+        interact_v2(7, '', 1, 1001)
+        live_stats.flush()
+        live_stats.record_event('2', '1024', {'cmd': 'ENTRY_EFFECT', 'data': {'uid': 7, 'copy_writing': '欢迎 <%老观众%> 进入直播间'}}, now=1003)
+        # 紧随其后的关注事件（msg_type=2）不应受进房去重影响。
+        interact_v2(7, '老观众', 2, 1004)
+        # 同秒另一位观众及两条匿名进场（无 UID）应各自计入。
+        interact_v2(8, '新朋友', 1, 1003)
+        for ts in (1003, 1004):
+            live_stats.record_event('2', '1024', {'cmd': 'ENTRY_EFFECT', 'data': {'uid': 0, 'is_mystery': True}}, now=ts)
+        # 超出 10 秒去重窗口后的再次进房（含紧接着的特效包）应再计 1 次。
+        interact_v2(7, '老观众', 1, 1015)
+        live_stats.record_event('2', '1024', {'cmd': 'ENTRY_EFFECT', 'data': {'uid': 7, 'copy_writing': '欢迎 <%老观众%> 进入直播间'}}, now=1016)
+
+        detail = live_stats.session_detail(sid)
+        self.assertEqual((detail['entry'], detail['unique_entry'], detail['follow']), (5, 2, 1))
+        entries = {row['uid']: (row['uname'], row['value']) for row in detail['rankings']['entry']}
+        self.assertEqual(entries, {'7': ('老观众', 2), '8': ('新朋友', 1)})
 
     def test_stats_gift_v2_broadcast(self):
         def varint(value):
@@ -2546,6 +2573,7 @@ CASES = (
     (PhaseTwoSuite, 'test_stats_events_and_persistence', '直播全事件计量、WAL 持久化及弹幕清理'),
     (PhaseTwoSuite, 'test_stats_danmu_sender_precedence', '弹幕发送者优先级与匿名归属'),
     (PhaseTwoSuite, 'test_stats_danmu_does_not_borrow_mismatched_nickname', '弹幕昵称不跨 UID 补录、不还原匿名昵称'),
+    (PhaseTwoSuite, 'test_stats_entry_dedup_window_and_reentry', '进房短窗口去重、昵称补齐与重进计数'),
     (PhaseTwoSuite, 'test_stats_gift_v2_broadcast', '新版礼物：批量、付费/免费、盲盒金额与匿名归属'),
     (PhaseTwoSuite, 'test_stats_resume_and_scoped_likes', '断流续接、过期封账及跨场点赞增量'),
     (PhaseTwoSuite, 'test_stats_background_flush', '事件达到数量或计时阈值时后台提交、直播中途补建'),

@@ -17,6 +17,7 @@ from . import store
 _BATCH_SIZE = 50
 _BATCH_SECONDS = 5
 _NAME_CACHE_SIZE = 4096
+_ENTRY_DEDUP_SECONDS = 10
 _MAX_EVENT_NUMBER = (1 << 53) - 1
 _FLEET_END_MAX_DELAY = 5 * 60
 _LOG = logging.getLogger(__name__)
@@ -147,6 +148,7 @@ _buffers = {}
 _worker = None
 _cache_lock = threading.Lock()
 _names = OrderedDict()
+_recent_entries = OrderedDict()  # 仅在 _db_lock 内（_drain）访问，按 (path, sid, uid) 记录上次计入进房的时间戳。
 
 
 def _db_path():
@@ -296,6 +298,26 @@ def _writer(stop):
             retry_at.pop(ready, None)
 
 
+def _is_duplicate_entry(path, sid, uid, ts, entry_seen):
+    """同一场次同一 UID 在去重窗口内的重复进房广播（如 INTERACT_WORD* 与 ENTRY_EFFECT 并推）只计一次。"""
+    if not uid:
+        return False
+    key = (path, sid, uid)
+    prev = entry_seen[key] if key in entry_seen else _recent_entries.get(key)
+    if prev is not None and 0 <= ts - prev < _ENTRY_DEDUP_SECONDS:
+        return True
+    entry_seen[key] = ts
+    return False
+
+
+def _remember_entries(entry_seen):
+    for key, ts in entry_seen.items():
+        _recent_entries[key] = ts
+        _recent_entries.move_to_end(key)
+        if len(_recent_entries) > _NAME_CACHE_SIZE:
+            _recent_entries.popitem(last=False)
+
+
 def _drain(path, db=None, *, limit=None):
     # 调用方持有 _db_lock；SQLite 改动和提交期间接收端仍可入队。
     with _queue_lock:
@@ -314,10 +336,12 @@ def _drain(path, db=None, *, limit=None):
         with _queue_lock:
             batch = tuple(islice(queue, size))
         logs = {}
+        entry_seen = {}
         with db:
             rooms = {}
             for event in batch:
-                _apply_event(db, path, rooms, event, logs)
+                _apply_event(db, path, rooms, event, logs, entry_seen)
+        _remember_entries(entry_seen)
         with _queue_lock:
             for _ in batch:
                 queue.popleft()
@@ -901,7 +925,9 @@ def _like(db, sid, *, clicks=None, counter=None):
                           WHERE id = ? AND like_high < ?''', (counter, counter, sid, counter))
 
 
-def _apply_event(db, path, rooms, event, logs):
+def _apply_event(db, path, rooms, event, logs, entry_seen=None):
+    if entry_seen is None:
+        entry_seen = {}
     _, streamer, room, msg, name, title, area, ts, warm, log_bots = event
     cmd = msg['cmd'].partition(':')[0]
     if room not in rooms:
@@ -972,6 +998,11 @@ def _apply_event(db, path, rooms, event, logs):
             if online:
                 _add(db, 'session_minutes', {'session_id': sid, 'minute': int(ts // 60) * 60}, {'online_peak': value})
     _cache_name(path, *user)
+    if 'entry' in metrics and _is_duplicate_entry(path, sid, user[0], ts, entry_seen):
+        metrics.pop('entry')
+        if user[1]:
+            db.execute("UPDATE session_users SET uname = ? WHERE session_id = ? AND uid = ? AND uname = ''",
+                       (user[1], sid, user[0]))
     if metrics:
         _credit(db, sid, ts, user, metrics)
     if audit:
