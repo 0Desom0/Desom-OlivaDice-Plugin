@@ -2,7 +2,7 @@
 """金榜、难图榜（Hardlist）及在线榜的跨站匹配与消息编排。"""
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import math
 import os
@@ -140,6 +140,8 @@ class Entry:
     gamebanana_id: int | None
     titles: tuple
     raw: dict
+    campaign: str = ''
+    campaign_titles: tuple = ()
 
     @property
     def primary(self):
@@ -172,28 +174,107 @@ def _entry(source, raw, campaign=None):
     titles = tuple(dict.fromkeys((''.join(words), words) for name in names if (words := tokens(name))))
     if not text(key) or not titles:
         return None
+    camp_obj = obj(campaign)
+    if source == 'gist':
+        camp_en = text(camp_obj.get('name'))
+        camp_cn = text(camp_obj.get('cnName'))
+        camp_name = ' / '.join(filter(None, (camp_en, camp_cn if camp_cn != camp_en else '')))
+        camp_aliases = camp_obj.get('searchAliases')
+        camp_names = (camp_obj.get('name'), camp_obj.get('cnName'), camp_obj.get('shortName'),
+                      *(camp_aliases if isinstance(camp_aliases, list) else ()))
+    else:
+        camp_name = text(camp_obj.get('name'))
+        camp_names = (camp_obj.get('name'),)
+    campaign_titles = tuple(dict.fromkeys((''.join(words), words) for name in camp_names if (words := tokens(name))))
     date = text(raw.get('releaseDate') or raw.get('date_created') or raw.get('createdAt'))
     if not date and (created := number(raw.get('created_at'))) and created < 10_000_000_000:
         date = datetime.fromtimestamp(created, timezone.utc).strftime('%Y')
     year = _YEAR.search(date)
     return Entry(source, text(key), text(raw.get('name') or raw.get('cnName')), text(author),
-                 year[0] if year else '', mod_id(link), titles, raw)
+                 year[0] if year else '', mod_id(link), titles, raw, camp_name, campaign_titles)
 
 
-def _score_entry(entry, query, words, author, year):
+def _word_matches(q_word, target_words):
+    return any(
+        q_word == t_word or (
+            len(q_word) >= 3 and (t_word.startswith(q_word) or (len(t_word) >= 3 and q_word.startswith(t_word)))
+        )
+        for t_word in target_words
+    )
+
+
+def _campaign_score(rem_query, rem_words, camp, camp_words):
+    if len(camp) <= 2 and camp.isascii():
+        if rem_query == camp:
+            return 100
+        return 90 if camp in rem_words else 0
+    score = title_score(rem_query, rem_words, camp, camp_words)
+    if rem_words:
+        hits = sum(1 for word in rem_words if _word_matches(word, camp_words))
+        if hits == len(rem_words):
+            score = max(score, 75 + min(15, round(15 * hits / max(1, len(camp_words)))))
+        elif hits > 0 and any(len(word) >= 3 and _word_matches(word, camp_words) for word in rem_words):
+            score = max(score, 45 + round(25 * hits / max(len(rem_words), len(camp_words))))
+    return score
+
+
+def _score_entry(entry, query, words, author, year, *, extra_words=(), strict_author=True):
     entry_author = normalize(entry.author)
-    if author and entry_author and author not in entry_author:
+    author_match = bool(author and entry_author and author in entry_author)
+    camp_qualifier = 0
+    if author and not strict_author and entry.campaign_titles:
+        camp_qualifier = max(
+            _campaign_score(author, extra_words or (author,), camp, camp_words)
+            for camp, camp_words in entry.campaign_titles
+        )
+    if strict_author:
+        if author and entry_author and not author_match:
+            return 0
+    elif author and not author_match and camp_qualifier < 70:
         return 0
     if year and entry.year and year != entry.year:
         return 0
-    score = max(title_score(query, words, title, title_words) for title, title_words in entry.titles)
+    base_map = max(title_score(query, words, title, title_words) for title, title_words in entry.titles)
+    score = 125 if base_map == 100 and any(query == title for title, _ in entry.titles) else base_map
+    if score < 125 and entry.campaign_titles:
+        for title, title_words in entry.titles:
+            if len(words) >= 2:
+                map_words = [word for word in words if _word_matches(word, title_words)]
+                raw_rem = [word for word in words if not _word_matches(word, title_words)]
+                rem_words = [word for word in raw_rem if word not in ('a', 'an', 'the')] or raw_rem
+                if map_words and rem_words:
+                    part_map = title_score(''.join(map_words), tuple(map_words), title, title_words)
+                    if part_map > 0:
+                        rem_query = ''.join(rem_words)
+                        for camp, camp_words in entry.campaign_titles:
+                            camp_best = _campaign_score(rem_query, tuple(rem_words), camp, camp_words)
+                            hits = sum(1 for word in rem_words if _word_matches(word, camp_words))
+                            if camp_best >= 70 or hits == len(rem_words):
+                                score = max(score, 80 + (part_map + camp_best) // 5)
+                            elif camp_best >= 50:
+                                score = max(score, 85 + round(15 * hits / max(len(rem_words), len(camp_words))))
+            if (len(title) >= 2 or ord(title[0]) > 127) and len(title) < len(query):
+                pos = query.find(title)
+                if pos >= 0:
+                    rem = query[:pos] + query[pos + len(title):]
+                    if rem:
+                        camp_best = max(title_score(rem, (rem,), camp, camp_words)
+                                        for camp, camp_words in entry.campaign_titles)
+                        if camp_best >= 70:
+                            score = max(score, 80 + (100 + camp_best) // 5)
+        if score < 55:
+            pure_camp = max(title_score(query, words, camp, camp_words) for camp, camp_words in entry.campaign_titles)
+            if pure_camp >= 75:
+                score = max(score, 40)
     if entry_author:
-        if author and author in entry_author:
+        if author_match:
             score += 10 if score else 0
         elif query.endswith(entry_author) and len(query) > len(entry_author):
             short = query[:-len(entry_author)]
             if any(short == title for title, _ in entry.titles):
-                score = max(score, 110)
+                score = max(score, 120)
+    if score and camp_qualifier >= 70:
+        score += 10
     if score and year and entry.year == year:
         score += 8
     return score
@@ -254,23 +335,33 @@ class TitleIndex:
 
 def rank_maps(index, query, sources):
     """返回唯一地图或最多十个歧义候选（两排五列）；不把同包不同地图当作同名图。"""
-    title, *qualifiers = re.split(r'\s+by\s+|[|｜]', query, maxsplit=1, flags=re.I)
-    extra = qualifiers[0] if qualifiers else ''
+    qualifier_match = re.search(r'\s+by\s+|[|｜]', query, flags=re.I)
+    if qualifier_match:
+        title = query[:qualifier_match.start()]
+        extra = query[qualifier_match.end():]
+        strict_author = qualifier_match.group(0).strip().lower() == 'by'
+    else:
+        title, extra, strict_author = query, '', True
     year = _YEAR.search(extra) if extra else None
-    author = normalize(_YEAR.sub('', extra))
+    extra_clean = _YEAR.sub('', extra)
+    author = normalize(extra_clean)
+    extra_words = tokens(extra_clean)
     words = tokens(title)
     combined = ''.join(words)
     scored = []
     for entry in index.entries:
         if entry.source not in sources:
             continue
-        score = _score_entry(entry, combined, words, author, year[0] if year else '')
+        score = _score_entry(
+            entry, combined, words, author, year[0] if year else '',
+            extra_words=extra_words, strict_author=strict_author,
+        )
         if score:
             scored.append((score, entry))
     scored.sort(key=lambda x: (-x[0], sources.index(x[1].source), not x[1].author, x[1].name.casefold(), x[1].key))
     best = []
     for score, entry in scored:
-        if best and len(best) == 1 and best[0][0] - score >= 8:
+        if best and ((len(best) == 1 and best[0][0] - score >= 8) or best[0][0] - score >= 20):
             break
         if any(_same_map(entry, previous) for _, previous in best):
             continue
@@ -1197,6 +1288,20 @@ def _resolve_history(index, mode, query):
     return bridged
 
 
+def _with_campaigns(index, entries):
+    enriched = []
+    for entry in entries:
+        campaign = entry.campaign
+        if entry.source != 'gist':
+            gist = index.related(entry, 'gist')
+            if gist and gist.campaign:
+                campaign = gist.campaign
+            elif not campaign and (gb := index.related(entry, 'gb')) and gb.campaign:
+                campaign = gb.campaign
+        enriched.append(replace(entry, campaign=campaign) if campaign != entry.campaign else entry)
+    return enriched
+
+
 def run(event, mode, argument, show_candidates, reply_weg):
     if mode == 'online':
         parsed = online_argument(argument)
@@ -1231,7 +1336,7 @@ def run(event, mode, argument, show_candidates, reply_weg):
         else:
             entries = _unique_entries(_history_ids(index, mode, kind, key))
             if len(entries) > 1:
-                return show_candidates(event, mode, entries)
+                return show_candidates(event, mode, _with_campaigns(index, entries))
             entry = entries[0] if entries else None
             slug = key if kind in (*HISTORY_SOURCES[mode], 'slug') else None
             if entry or slug:
@@ -1242,7 +1347,7 @@ def run(event, mode, argument, show_candidates, reply_weg):
     else:
         entries, searched = _resolve_history(index, mode, query), False
     if len(entries) > 1:
-        return show_candidates(event, mode, entries)
+        return show_candidates(event, mode, _with_campaigns(index, entries))
     if entries:
         return reply_for_entry(event, mode, entries[0], index=index, searched=searched)
     return utils.reply_message(event, message_custom.golden_no_map)

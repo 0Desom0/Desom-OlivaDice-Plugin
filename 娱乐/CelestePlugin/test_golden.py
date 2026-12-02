@@ -709,6 +709,72 @@ class GoldenTests(unittest.TestCase):
             value = clients.hisy_map('reckoning')
         self.assertEqual(value['map']['runs'][0]['type'], 'CLEAR')
 
+    def test_golden_search_matches_campaign_and_selection_shows_pack(self):
+        summit_celeste = golden._entry('gb', {
+            'id': 10, 'name': 'The Summit', 'author_gb_name': 'EXOK',
+            'url': 'https://gamebanana.com/mods/100',
+            'campaign': {'id': 1, 'name': 'Celeste', 'url': 'https://gamebanana.com/mods/100'},
+        }, {'id': 1, 'name': 'Celeste', 'url': 'https://gamebanana.com/mods/100'})
+        summit_d = golden._entry('gb', {
+            'id': 20, 'name': 'The Summit', 'author_gb_name': 'Monika523',
+            'url': 'https://gamebanana.com/mods/200',
+            'campaign': {'id': 2, 'name': 'The D-Sides Pack', 'url': 'https://gamebanana.com/mods/200'},
+        }, {'id': 2, 'name': 'The D-Sides Pack', 'url': 'https://gamebanana.com/mods/200'})
+        summit_eq = golden._entry('gb', {
+            'id': 30, 'name': 'The Summit', 'author_gb_name': 'Earthquake',
+            'url': 'https://gamebanana.com/mods/300',
+            'campaign': {'id': 3, 'name': 'Earthquake Sides', 'url': 'https://gamebanana.com/mods/300'},
+        }, {'id': 3, 'name': 'Earthquake Sides', 'url': 'https://gamebanana.com/mods/300'})
+        summit_sj_gist = golden._entry('gist', {
+            'id': 40, 'name': 'Summit', 'cnName': '山顶', 'author': 'Mapper',
+            'url': 'https://gamebanana.com/mods/400', 'campaignId': 4,
+        }, {'id': 4, 'name': 'Strawberry Jam', 'cnName': '草莓酱', 'shortName': 'SJ',
+            'gameBananaUrl': 'https://gamebanana.com/mods/400'})
+        summit_compact1 = golden._entry('gb', {
+            'id': 45, 'name': 'The summit', 'author_gb_name': 'erou',
+            'url': 'https://gamebanana.com/mods/450',
+            'campaign': {'id': 45, 'name': 'Compact sides', 'url': 'https://gamebanana.com/mods/450'},
+        }, {'id': 45, 'name': 'Compact sides', 'url': 'https://gamebanana.com/mods/450'})
+        summit_compact2 = golden._entry('gb', {
+            'id': 46, 'name': 'Summit', 'author_gb_name': 'DestroG',
+            'url': 'https://gamebanana.com/mods/460',
+            'campaign': {'id': 46, 'name': "Destro's Compact Sides", 'url': 'https://gamebanana.com/mods/460'},
+        }, {'id': 46, 'name': "Destro's Compact Sides", 'url': 'https://gamebanana.com/mods/460'})
+        sj_lobby = golden._entry('gb', {
+            'id': 50, 'name': 'Strawberry Jam', 'author_gb_name': 'SJ Team',
+            'url': 'https://gamebanana.com/mods/500',
+            'campaign': {'id': 5, 'name': 'Strawberry Jam', 'url': 'https://gamebanana.com/mods/500'},
+        }, {'id': 5, 'name': 'Strawberry Jam', 'url': 'https://gamebanana.com/mods/500'})
+        index = golden.TitleIndex([
+            summit_celeste, summit_d, summit_eq, summit_sj_gist, summit_compact1, summit_compact2, sj_lobby,
+        ])
+
+        for query, expected in (
+            ('the summit earthquake side', [summit_eq]),
+            ('earthquake side the summit', [summit_eq]),
+            ('the summit | earthquake side', [summit_eq]),
+            ('summit d side', [summit_d]),
+            ('summit compact', [summit_compact1, summit_compact2]),
+            ('草莓酱 山顶', [summit_sj_gist]),
+            ('草莓酱山顶', [summit_sj_gist]),
+            ('summit sj', [summit_sj_gist]),
+            ('Strawberry Jam', [sj_lobby]),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(golden.rank_maps(index, query, ('gb', 'gist', 'weg')), expected)
+
+        # 纯搜 the summit 会列多个同名图，选择页必须显示所属图包。
+        event = SimpleNamespace(reply=mock.Mock())
+        with (mock.patch.object(golden, 'get_index', return_value=index),
+              mock.patch.object(utils, 'load_global_config', return_value={}),
+              mock.patch.object(message, 'selection_session_dict', {}),
+              mock.patch.object(message, 'build_selection_key', return_value='BOT|GROUP|USER')):
+            message.dispatch_clst_command(event, 'gb the summit')
+        candidate_text = event.reply.call_args.args[0]
+        self.assertIn('图包：Earthquake Sides', candidate_text)
+        self.assertIn('图包：The D-Sides Pack', candidate_text)
+        self.assertIn('图包：Celeste', candidate_text)
+
 
 if __name__ == '__main__':
     unittest.main()

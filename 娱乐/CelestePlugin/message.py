@@ -560,7 +560,8 @@ def reply_search_result(
 
 
 def send_golden_candidates(plugin_event, mode, entries):
-    items = [{'name': entry.name, 'author': entry.author, 'entry': entry} for entry in entries]
+    items = [{'name': entry.name, 'author': entry.author, 'campaign': entry.campaign, 'entry': entry}
+             for entry in entries]
     session = save_selection_session(plugin_event, items, len(items), '匹配到多张地图')
     session.update(golden_mode=mode, golden_token=uuid.uuid4().hex[:12], page_size=5)
     send_selection_page(plugin_event, session)
@@ -573,7 +574,9 @@ def send_golden_selection_page(plugin_event, session):
     token = session['golden_token']
     for index, item in enumerate(session['results'], 1):
         entry = item['entry']
-        metadata = '｜'.join(filter(None, (entry.author or '作者未知', entry.year)))
+        campaign = item.get('campaign') or getattr(entry, 'campaign', '')
+        pack = f'图包：{campaign}' if campaign else ''
+        metadata = '｜'.join(filter(None, (pack, entry.author or '作者未知', entry.year)))
         lines.append(f'{index}. {entry.name}｜{metadata}')
         buttons.append(render.button(f'选 {index}', f'clst:{action}:pick:{token}:{index}', callback=True))
     if utils.can_send_markdown(plugin_event):
