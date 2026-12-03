@@ -241,8 +241,33 @@ class GoldenTests(unittest.TestCase):
               mock.patch.object(clients, 'gb_online', return_value=foreign),
               mock.patch.object(clients, 'gist_indexes', return_value=None)):
             rows, _ = golden.online_players(True)
-        self.assertEqual([x['name'] for x in rows], ['带金者', '推图者', 'Foreign'])
-        self.assertEqual(rows[-1]['room'], '7/10')
+        self.assertEqual([x['name'] for x in rows], ['Foreign', '带金者', '推图者'])
+        self.assertEqual(rows[0]['room'], '7/10')
+
+        mixed_cn = {'players': [
+            {'playerName': 'CN推图T28', 'activity': 'push', 'tier': 't28'},
+            {'playerName': 'CN练习T25', 'activity': 'practice', 'tier': 't25'},
+            {'playerName': 'CN带金T8', 'holdingGolden': True, 'tier': 't8'},
+        ]}
+        mixed_gb = [
+            {'player': {'name': 'GB带金T20'}, 'is_online': True, 'statuses': [
+                {'date': '2026-01-02T00:00:00Z', 'in_golden_run': True, 'challenge': {'difficulty': {'sort': 20}}},
+            ]},
+            {'player': {'name': 'GB练习T27'}, 'is_online': True, 'statuses': [
+                {'date': '2026-01-02T00:00:00Z', 'in_golden_run': False, 'challenge': {'difficulty': {'sort': 27}}},
+            ]},
+            {'player': {'name': 'GB推图无难度'}, 'is_online': True, 'statuses': [
+                {'date': '2026-01-02T00:00:00Z', 'in_golden_run': False},
+            ]},
+        ]
+        with (mock.patch.object(clients, 'gist_online', return_value=mixed_cn),
+              mock.patch.object(clients, 'gb_online', return_value=mixed_gb),
+              mock.patch.object(clients, 'gist_indexes', return_value=None)):
+            mixed_rows, _ = golden.online_players(True)
+        self.assertEqual(
+            [x['name'] for x in mixed_rows],
+            ['GB带金T20', 'CN带金T8', 'GB练习T27', 'CN练习T25', 'CN推图T28', 'GB推图无难度'],
+        )
         body, board = render.render_online_page(rows, include_gb=True, updated_at='19:50:29')
         self.assertIn('olT3 / T8', body)
         self.assertIn('ohT0 / T20', body)

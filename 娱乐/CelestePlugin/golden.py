@@ -1139,9 +1139,8 @@ def online_players(include_gb):
     if domestic is None and foreign is None:
         return None, ''
     lookup = _gist_online_lookup() if foreign is not None else None
-    players = []
-    for group in (_online_cn(domestic), _online_gb(foreign, lookup=lookup)):
-        players.extend(sorted(group, key=lambda x: (_ONLINE_ACTIVITY_ORDER[x['activity']], -x['rank'], x['name'])))
+    players = [*_online_cn(domestic), *_online_gb(foreign, lookup=lookup)]
+    players.sort(key=lambda x: (_ONLINE_ACTIVITY_ORDER[x['activity']], -x['rank'], x['name'], x['source']))
     unavailable = '国内' if domestic is None else ('国外' if include_gb and foreign is None else '')
     return players, f'{unavailable}金榜暂不可用' if unavailable else ''
 
