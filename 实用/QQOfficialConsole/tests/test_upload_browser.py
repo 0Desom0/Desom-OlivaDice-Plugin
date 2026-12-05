@@ -496,6 +496,15 @@ def test_upload_file_entry_is_visible_and_opens_multiple_chooser(console_page, w
     expect(upload).to_be_visible()
     expect(upload).to_be_enabled()
     expect(upload).to_be_in_viewport()
+    toolbar = ui.frame.locator('.tools')
+    expect(upload).to_have_text('')
+    icons = toolbar.locator('#mention, #stickers, #image, #uploadFile')
+    assert icons.evaluate_all('''buttons => {
+        const rects = buttons.map(button => button.getBoundingClientRect());
+        return buttons.map(button => button.id).join(',') === 'mention,stickers,image,uploadFile'
+            && rects.every(rect => rect.width === rects[0].width && rect.height === rects[0].height)
+            && rects.every((rect, i) => i === 0 || rect.left >= rects[i - 1].right);
+    }''')
     assert upload.evaluate('''button => {
         const rect = button.getBoundingClientRect();
         const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);

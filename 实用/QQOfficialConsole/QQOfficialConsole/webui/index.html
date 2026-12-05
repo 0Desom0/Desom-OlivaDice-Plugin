@@ -390,22 +390,21 @@
       .tools {
         flex-wrap: wrap;
       }
-      .tools #uploadFile {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
+      .tool-icons {
+        display: flex;
+        gap: 4px;
         flex: none;
-        padding: 6px 10px;
-        border: 1px solid var(--line);
-        background: var(--at-bg);
-        color: var(--accent);
-        font-size: 14px;
-        font-weight: 600;
-        white-space: nowrap;
+      }
+      .tools button:not(#history) {
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        flex: none;
       }
       #uploadFile svg {
-        width: 18px;
-        height: 18px;
+        width: 1em;
+        height: 1em;
+        vertical-align: -0.125em;
       }
       .drop-target {
         outline: 2px dashed var(--accent);
@@ -1831,9 +1830,10 @@
               <option value="markdown" selected>Markdown</option>
               <option value="text">文本</option>
               <option value="card">卡片</option></select
-            ><button id="mention" title="提及成员">＠</button><button id="image" title="上传图片">▧</button
-            ><button id="uploadFile" title="上传文件（支持多选）" aria-label="上传文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/><path d="M12 17v-6m-3 3 3-3 3 3"/></svg><span>上传文件</span></button
-            ><button id="stickers" title="表情包">☺</button><button id="history" title="消息记录">◷</button>
+            ><span class="tool-icons"><button id="mention" title="提及成员">＠</button><button id="stickers" title="表情包">☺</button
+            ><button id="image" title="上传图片">▧</button
+            ><button id="uploadFile" title="上传文件（支持多选）" aria-label="上传文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/><path d="M12 17v-6m-3 3 3-3 3 3"/></svg></button
+            ></span><button id="history" title="消息记录">◷</button>
           </div>
           <div id="cardFields" hidden>
             <input id="cardTitle" placeholder="卡片标题（1–50 字）" maxlength="50" /><textarea
