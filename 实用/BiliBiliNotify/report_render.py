@@ -144,7 +144,7 @@ _RANK_ROW = 34
 
 def _tiles_height(count, columns):
     rows = (count + columns - 1) // columns
-    return rows * (_TILE + _TILE_GAP) - _TILE_GAP
+    return rows * (_TILE + _TILE_GAP) - _TILE_GAP if rows else 0
 
 
 def _tiles(draw, x, y, w, metrics, columns):
@@ -187,6 +187,7 @@ class _Section:
     metrics: tuple
     columns: int
     ranks: tuple = ()
+    total: str = ''
 
     @property
     def height(self):
@@ -199,6 +200,9 @@ class _Section:
         _rect(draw, x, y, w, h, _PAPER, radius=22, outline=_BORDER)
         left, width = x + _PAD, w - 2 * _PAD
         _text(draw, left, y + 15, self.title, 27, bold=True)
+        if self.total:
+            _line(draw, left + width // 2, y + 20, width - width // 2, self.total, 20,
+                  color=_MUTED, align='right', min_size=15)
         _tiles(draw, left, y + _PANEL_TOP, width, self.metrics, self.columns)
         if self.ranks:
             rank_y = y + _PANEL_TOP + _tiles_height(len(self.metrics), self.columns) + _GAP
@@ -353,14 +357,15 @@ def _gift_panels(detail, full):
         (paid if gift.get('coin_type') == 'gold' else free).append(gift)
     free_count = detail.get('free_count', 0)
     paid_count = max(0, detail.get('gift_count', 0) - free_count)
-    paid_metrics = [('送出件数', f'{paid_count:,} 件')]
+    paid_metrics = []
     if full:
         paid_metrics.append(('礼物金额', _money(detail.get('gift_gold', 0))))
     paid_metrics.extend(_gift_totals(paid))
-    free_metrics = [('送出件数', f'{free_count:,} 件'), *_gift_totals(free)]
+    free_metrics = _gift_totals(free)
     entries = _rankings(detail, 'gift', _money) if full else ()
-    return (_Section('付费礼物', tuple(paid_metrics), 2, (('礼物贡献榜', entries),) if entries else ()),
-            _Section('免费礼物', tuple(free_metrics), 2))
+    return (_Section('付费礼物', tuple(paid_metrics), 2, (('礼物贡献榜', entries),) if entries else (),
+                     total=f'{paid_count:,} 件'),
+            _Section('免费礼物', free_metrics, 2, total=f'{free_count:,} 件'))
 
 
 def _commerce(detail, gift_display):

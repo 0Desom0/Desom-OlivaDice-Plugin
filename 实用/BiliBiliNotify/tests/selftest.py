@@ -1887,9 +1887,11 @@ class PhaseThreeSuite(PhaseOneSuite):
 
         def render(session_id, **kwargs):
             labels = []
+            positions = []
 
             def capture(draw, xy, text, *args, **options):
                 labels.append(text)
+                positions.append((text, draw.textbbox(xy, text, font=options['font'])))
                 return actual_text(draw, xy, text, *args, **options)
             detail = live_stats.session_detail(session_id)
             if session_id == full:
@@ -1897,6 +1899,15 @@ class PhaseThreeSuite(PhaseOneSuite):
             with patch.object(ImageDraw.ImageDraw, 'text', capture):
                 path = report_render.render_live_report(detail, **kwargs)
             self.assertIsNotNone(path)
+            if kwargs.get('gift_display') != 'hidden':
+                free_count = detail.get('free_count', 0)
+                for title, count in (('付费礼物', detail.get('gift_count', 0) - free_count), ('免费礼物', free_count)):
+                    heading = next(box for text, box in positions if text == title)
+                    totals = [box for text, box in positions if text == f'{count:,} 件'
+                              and heading[2] < box[0] < heading[0] + 396 and abs(box[1] - heading[1]) < 10]
+                    self.assertEqual(len(totals), 1)
+                    self.assertGreater(totals[0][0], heading[2])
+                    self.assertLessEqual(totals[0][2], 932)
             try:
                 return self.png(path), ' '.join(labels)
             finally:
