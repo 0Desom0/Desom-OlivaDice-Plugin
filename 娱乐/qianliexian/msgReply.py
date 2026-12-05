@@ -54,6 +54,7 @@ def unity_init(plugin_event, Proc):
 def data_init(plugin_event, Proc):
     """数据初始化"""
     qianliexian.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    qianliexian.msgCustomManager.register_webui_reply_fields(Proc)
 
 def clean_temp_folder(Proc):
     """清理temp文件夹,保持文件数不超过20"""

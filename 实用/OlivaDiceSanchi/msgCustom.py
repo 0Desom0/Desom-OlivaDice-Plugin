@@ -236,6 +236,1233 @@ dictStrCustomNote = {
     'strDifficultyExprError': '【三尺通用】\n难度表达式错误'
 }
 
+dictReplyFields = {
+    'strTQResult': {
+        'note': '【.tq】指令；单次铜钱占卜结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与最终枚数展示',
+            },
+            'tOriginalNumber': {
+                'label': '初始铜钱数',
+                'description': '应用劣势增枚前的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '总铜钱数',
+                'description': '含劣势增枚后的总计铜钱枚数',
+            },
+            'tExtraCoinsText': {
+                'label': '额外铜钱说明',
+                'description': '劣势转换额外增加铜钱时的说明文本',
+            },
+            'tResult': {
+                'label': '铜钱结果',
+                'description': '各枚铜钱的阴阳爻及转换详情文本',
+            },
+            'tYinNumber': {
+                'label': '阴爻次数',
+                'description': '转换结算后的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻次数',
+                'description': '转换结算后的阳爻总数量',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQResultMore': {
+        'note': '【.tq】指令；多次铜钱占卜结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与枚数展示文本',
+            },
+            'tTime': {
+                'label': '投掷次数',
+                'description': '本次连续执行占卜的总次数',
+            },
+            'tOriginalNumber': {
+                'label': '单次铜钱数',
+                'description': '每次占卜的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '含增枚铜钱数',
+                'description': '初始枚数加上全部额外铜钱的合计数',
+            },
+            'tAllExtraCoinsText': {
+                'label': '累计增枚说明',
+                'description': '多次占卜劣势转换累计增加铜钱的说明',
+            },
+            'tResult': {
+                'label': '多次占卜详情',
+                'description': '按次排列的铜钱结果与阴阳统计列表',
+            },
+            'tYinNumber': {
+                'label': '阴爻总数',
+                'description': '所有次数合计的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻总数',
+                'description': '所有次数合计的阳爻总数量',
+            },
+            'tBPText': {
+                'label': '优劣转换说明',
+                'description': '每次占卜附带的优势或劣势转换说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQError': {
+        'note': '【.tq】指令；铜钱占卜错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前占卜对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '铜钱数越界、次数越界或解析失败说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHide': {
+        'note': '【.tqh】指令；单次暗中占卜私聊结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与最终枚数展示',
+            },
+            'tOriginalNumber': {
+                'label': '初始铜钱数',
+                'description': '应用劣势增枚前的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '总铜钱数',
+                'description': '含劣势增枚后的总计铜钱枚数',
+            },
+            'tExtraCoinsText': {
+                'label': '额外铜钱说明',
+                'description': '劣势转换额外增加铜钱时的说明文本',
+            },
+            'tResult': {
+                'label': '铜钱结果',
+                'description': '各枚铜钱的阴阳爻及转换详情文本',
+            },
+            'tYinNumber': {
+                'label': '阴爻次数',
+                'description': '转换结算后的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻次数',
+                'description': '转换结算后的阳爻总数量',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideShow': {
+        'note': '【.tqh】指令；单次暗中占卜群内提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideMore': {
+        'note': '【.tqh】指令；多次暗中占卜私聊结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与枚数展示文本',
+            },
+            'tTime': {
+                'label': '投掷次数',
+                'description': '本次连续执行占卜的总次数',
+            },
+            'tOriginalNumber': {
+                'label': '单次铜钱数',
+                'description': '每次占卜的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '含增枚铜钱数',
+                'description': '初始枚数加上全部额外铜钱的合计数',
+            },
+            'tAllExtraCoinsText': {
+                'label': '累计增枚说明',
+                'description': '多次占卜劣势转换累计增加铜钱的说明',
+            },
+            'tResult': {
+                'label': '多次占卜详情',
+                'description': '按次排列的铜钱结果与阴阳统计列表',
+            },
+            'tYinNumber': {
+                'label': '阴爻总数',
+                'description': '所有次数合计的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻总数',
+                'description': '所有次数合计的阳爻总数量',
+            },
+            'tBPText': {
+                'label': '优劣转换说明',
+                'description': '每次占卜附带的优势或劣势转换说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideShowMore': {
+        'note': '【.tqh】指令；多次暗中占卜群内提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tTime': {
+                'label': '投掷次数',
+                'description': '本次连续执行占卜的总次数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAtOther': {
+        'note': '【.tq】代骰指令；代他人单次铜钱占卜',
+        'fields': {
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与最终枚数展示',
+            },
+            'tOriginalNumber': {
+                'label': '初始铜钱数',
+                'description': '应用劣势增枚前的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '总铜钱数',
+                'description': '含劣势增枚后的总计铜钱枚数',
+            },
+            'tExtraCoinsText': {
+                'label': '额外铜钱说明',
+                'description': '劣势转换额外增加铜钱时的说明文本',
+            },
+            'tResult': {
+                'label': '铜钱结果',
+                'description': '各枚铜钱的阴阳爻及转换详情文本',
+            },
+            'tYinNumber': {
+                'label': '阴爻次数',
+                'description': '转换结算后的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻次数',
+                'description': '转换结算后的阳爻总数量',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAtOtherMore': {
+        'note': '【.tq】代骰指令；代他人多次铜钱占卜',
+        'fields': {
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与枚数展示文本',
+            },
+            'tTime': {
+                'label': '投掷次数',
+                'description': '本次连续执行占卜的总次数',
+            },
+            'tOriginalNumber': {
+                'label': '单次铜钱数',
+                'description': '每次占卜的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '含增枚铜钱数',
+                'description': '初始枚数加上全部额外铜钱的合计数',
+            },
+            'tAllExtraCoinsText': {
+                'label': '累计增枚说明',
+                'description': '多次占卜劣势转换累计增加铜钱的说明',
+            },
+            'tResult': {
+                'label': '多次占卜详情',
+                'description': '按次排列的铜钱结果与阴阳统计列表',
+            },
+            'tYinNumber': {
+                'label': '阴爻总数',
+                'description': '所有次数合计的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻总数',
+                'description': '所有次数合计的阳爻总数量',
+            },
+            'tBPText': {
+                'label': '优劣转换说明',
+                'description': '每次占卜附带的优势或劣势转换说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideAtOther': {
+        'note': '【.tqh】代骰指令；代他人单次暗占卜结果',
+        'fields': {
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与最终枚数展示',
+            },
+            'tOriginalNumber': {
+                'label': '初始铜钱数',
+                'description': '应用劣势增枚前的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '总铜钱数',
+                'description': '含劣势增枚后的总计铜钱枚数',
+            },
+            'tExtraCoinsText': {
+                'label': '额外铜钱说明',
+                'description': '劣势转换额外增加铜钱时的说明文本',
+            },
+            'tResult': {
+                'label': '铜钱结果',
+                'description': '各枚铜钱的阴阳爻及转换详情文本',
+            },
+            'tYinNumber': {
+                'label': '阴爻次数',
+                'description': '转换结算后的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻次数',
+                'description': '转换结算后的阳爻总数量',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideShowAtOther': {
+        'note': '【.tqh】代骰指令；代他人单次暗占卜提示',
+        'fields': {
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideAtOtherMore': {
+        'note': '【.tqh】代骰指令；代他人多次暗占卜结果',
+        'fields': {
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tExprShow': {
+                'label': '铜钱数算式',
+                'description': '铜钱数量表达式与枚数展示文本',
+            },
+            'tTime': {
+                'label': '投掷次数',
+                'description': '本次连续执行占卜的总次数',
+            },
+            'tOriginalNumber': {
+                'label': '单次铜钱数',
+                'description': '每次占卜的初始铜钱枚数',
+            },
+            'tNumber': {
+                'label': '含增枚铜钱数',
+                'description': '初始枚数加上全部额外铜钱的合计数',
+            },
+            'tAllExtraCoinsText': {
+                'label': '累计增枚说明',
+                'description': '多次占卜劣势转换累计增加铜钱的说明',
+            },
+            'tResult': {
+                'label': '多次占卜详情',
+                'description': '按次排列的铜钱结果与阴阳统计列表',
+            },
+            'tYinNumber': {
+                'label': '阴爻总数',
+                'description': '所有次数合计的阴爻总数量',
+            },
+            'tYangNumber': {
+                'label': '阳爻总数',
+                'description': '所有次数合计的阳爻总数量',
+            },
+            'tBPText': {
+                'label': '优劣转换说明',
+                'description': '每次占卜附带的优势或劣势转换说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQHideShowAtOtherMore': {
+        'note': '【.tqh】代骰指令；代他人多次暗占卜提示',
+        'fields': {
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tTime': {
+                'label': '投掷次数',
+                'description': '本次连续执行占卜的总次数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAResult': {
+        'note': '【.tqa】指令；三尺之下检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tAttrResult': {
+                'label': '属性结果',
+                'description': '属性表达式替换与计算后的展示文本',
+            },
+            'tDifficultyResult': {
+                'label': '难度结果',
+                'description': '难度表达式替换与计算后的展示文本',
+            },
+            'tLevelDesc': {
+                'label': '要求阳爻等级',
+                'description': '按属性与难度差值判定的所需阳爻档位',
+            },
+            'tExtraDifficultyText': {
+                'label': '额外劣势提示',
+                'description': '难度超出属性超过2时的自动劣势提示',
+            },
+            'tCoinsResult': {
+                'label': '铜钱结果',
+                'description': '本次投掷的各枚铜钱阴阳爻列表',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+            'tYangCount': {
+                'label': '阳爻数量',
+                'description': '转换结算后最终得到的阳爻个数',
+            },
+            'tRequiredYang': {
+                'label': '所需阳爻数',
+                'description': '本次检定达成成功所需的阳爻个数',
+            },
+            'tSuccessText': {
+                'label': '检定结论',
+                'description': '按难度等级生成的成功或失败结果文案',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAHideShow': {
+        'note': '【.tqah】指令；暗检定群内提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAHide': {
+        'note': '【.tqah】指令；暗检定私聊结果',
+        'fields': {
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tAttrResult': {
+                'label': '属性结果',
+                'description': '属性表达式替换与计算后的展示文本',
+            },
+            'tDifficultyResult': {
+                'label': '难度结果',
+                'description': '难度表达式替换与计算后的展示文本',
+            },
+            'tLevelDesc': {
+                'label': '要求阳爻等级',
+                'description': '按属性与难度差值判定的所需阳爻档位',
+            },
+            'tExtraDifficultyText': {
+                'label': '额外劣势提示',
+                'description': '难度超出属性超过2时的自动劣势提示',
+            },
+            'tCoinsResult': {
+                'label': '铜钱结果',
+                'description': '本次投掷的各枚铜钱阴阳爻列表',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+            'tYangCount': {
+                'label': '阳爻数量',
+                'description': '转换结算后最终得到的阳爻个数',
+            },
+            'tRequiredYang': {
+                'label': '所需阳爻数',
+                'description': '本次检定达成成功所需的阳爻个数',
+            },
+            'tSuccessText': {
+                'label': '检定结论',
+                'description': '按难度等级生成的成功或失败结果文案',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAAtOther': {
+        'note': '【.tqa】代骰指令；代他人三尺之下检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tAttrResult': {
+                'label': '属性结果',
+                'description': '属性表达式替换与计算后的展示文本',
+            },
+            'tDifficultyResult': {
+                'label': '难度结果',
+                'description': '难度表达式替换与计算后的展示文本',
+            },
+            'tLevelDesc': {
+                'label': '要求阳爻等级',
+                'description': '按属性与难度差值判定的所需阳爻档位',
+            },
+            'tExtraDifficultyText': {
+                'label': '额外劣势提示',
+                'description': '难度超出属性超过2时的自动劣势提示',
+            },
+            'tCoinsResult': {
+                'label': '铜钱结果',
+                'description': '本次投掷的各枚铜钱阴阳爻列表',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+            'tYangCount': {
+                'label': '阳爻数量',
+                'description': '转换结算后最终得到的阳爻个数',
+            },
+            'tRequiredYang': {
+                'label': '所需阳爻数',
+                'description': '本次检定达成成功所需的阳爻个数',
+            },
+            'tSuccessText': {
+                'label': '检定结论',
+                'description': '按难度等级生成的成功或失败结果文案',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAHideShowAtOther': {
+        'note': '【.tqah】代骰指令；代他人暗检定群内提示',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAHideAtOther': {
+        'note': '【.tqah】代骰指令；代他人暗检定私聊结果',
+        'fields': {
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tAttrResult': {
+                'label': '属性结果',
+                'description': '属性表达式替换与计算后的展示文本',
+            },
+            'tDifficultyResult': {
+                'label': '难度结果',
+                'description': '难度表达式替换与计算后的展示文本',
+            },
+            'tLevelDesc': {
+                'label': '要求阳爻等级',
+                'description': '按属性与难度差值判定的所需阳爻档位',
+            },
+            'tExtraDifficultyText': {
+                'label': '额外劣势提示',
+                'description': '难度超出属性超过2时的自动劣势提示',
+            },
+            'tCoinsResult': {
+                'label': '铜钱结果',
+                'description': '本次投掷的各枚铜钱阴阳爻列表',
+            },
+            'tTransformText': {
+                'label': '转换说明',
+                'description': '优势或劣势转换的补充说明文本',
+            },
+            'tYangCount': {
+                'label': '阳爻数量',
+                'description': '转换结算后最终得到的阳爻个数',
+            },
+            'tRequiredYang': {
+                'label': '所需阳爻数',
+                'description': '本次检定达成成功所需的阳爻个数',
+            },
+            'tSuccessText': {
+                'label': '检定结论',
+                'description': '按难度等级生成的成功或失败结果文案',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAError': {
+        'note': '【.tqa】保留的三尺之下检定错误提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTQAFormatError': {
+        'note': '【.tqa】指令；缺少#分隔符时的格式错误',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAVResult': {
+        'note': '【.tqav】指令；三尺之下对抗检定结果',
+        'fields': {
+            'tName': {
+                'label': '己方人物卡名称',
+                'description': '己方人物卡名称；无卡时为用户名称',
+            },
+            'tName01': {
+                'label': '对方人物卡名称',
+                'description': '对方人物卡名称；无卡时为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '对方用户名称',
+                'description': '被对抗目标的用户名称',
+            },
+            'tMyAttrResult': {
+                'label': '己方属性算式',
+                'description': '己方属性表达式的计算展示文本',
+            },
+            'tMyAttrValue': {
+                'label': '己方属性值',
+                'description': '己方参与对抗的属性数值',
+            },
+            'tMyCoinsResult': {
+                'label': '己方铜钱结果',
+                'description': '己方投掷得到的铜钱阴阳爻列表',
+            },
+            'tMyYangCount': {
+                'label': '己方阳爻数',
+                'description': '己方铜钱结算后的阳爻个数',
+            },
+            'tMyTotal': {
+                'label': '己方总计值',
+                'description': '己方阳爻数加属性值的对抗总分',
+            },
+            'tMyTransformText': {
+                'label': '己方转换说明',
+                'description': '己方优势或劣势转换的补充说明',
+            },
+            'tOtherAttrResult': {
+                'label': '对方属性算式',
+                'description': '对方属性表达式的计算展示文本',
+            },
+            'tOtherAttrValue': {
+                'label': '对方属性值',
+                'description': '对方参与对抗的属性数值',
+            },
+            'tOtherCoinsResult': {
+                'label': '对方铜钱结果',
+                'description': '对方投掷得到的铜钱阴阳爻列表',
+            },
+            'tOtherYangCount': {
+                'label': '对方阳爻数',
+                'description': '对方铜钱结算后的阳爻个数',
+            },
+            'tOtherTotal': {
+                'label': '对方总计值',
+                'description': '对方阳爻数加属性值的对抗总分',
+            },
+            'tOtherTransformText': {
+                'label': '对方转换说明',
+                'description': '对方优势或劣势转换的补充说明',
+            },
+            'tContestResult': {
+                'label': '对抗胜负结论',
+                'description': '双方总分比较后的获胜方或平手结论',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAVError': {
+        'note': '【.tqav】保留的三尺之下对抗错误提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTQAVNoAtError': {
+        'note': '【.tqav】指令；未@对抗目标时的错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTQAVFormatError': {
+        'note': '【.tqav】指令；缺少#分隔符时的格式错误',
+        'fields': {
+            'tName': {
+                'label': '己方人物卡名称',
+                'description': '己方人物卡名称；无卡时为用户名称',
+            },
+            'tName01': {
+                'label': '对方人物卡名称',
+                'description': '对方人物卡名称；无卡时为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '对方用户名称',
+                'description': '被对抗目标的用户名称',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strHexagramResult': {
+        'note': '【.摇卦】指令；命数摇卦占卜结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tHexagramNum': {
+                'label': '卦象序号',
+                'description': '摇出的六十四卦序号，如第1卦',
+            },
+            'tHexagramName': {
+                'label': '卦象名称',
+                'description': '摇出的六十四卦卦名',
+            },
+            'tHexagramDesc': {
+                'label': '卦象描述',
+                'description': '对应卦象的判词与命数解读文本',
+            },
+            'tUpperBagua': {
+                'label': '上卦信息',
+                'description': '上卦名称、卦符及对应五行属性',
+            },
+            'tLowerBagua': {
+                'label': '下卦信息',
+                'description': '下卦名称、卦符及对应五行属性',
+            },
+            'tAttributes': {
+                'label': '五行属性',
+                'description': '结算波动后的金木水火土数值汇总',
+            },
+            'tFluctuationResults': {
+                'label': '波动检定结果',
+                'description': '各波动属性投掷铜钱取值的明细',
+            },
+            'tLifespan': {
+                'label': '角色寿数',
+                'description': '按卦象固定值或五行总和算出的寿数',
+            },
+            'tSpecial': {
+                'label': '特殊能力',
+                'description': '该卦象附带的特殊能力说明或无',
+            },
+            'tTraits': {
+                'label': '角色特质',
+                'description': '对应卦象的角色性格特质描述',
+            },
+            'tNameExamples': {
+                'label': '姓名范例',
+                'description': '对应卦象的推荐角色姓名列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strHexagramError': {
+        'note': '【.摇卦】指令；摇卦占卜失败提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tError': {
+                'label': '失败原因',
+                'description': '铜钱投掷、卦象生成或属性检定失败原因',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCoinRollError': {
+        'note': '【.tqa/.tqav】铜钱投掷出错提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定或己方的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMyExprError': {
+        'note': '【.tqav】指令；己方属性表达式错误提示',
+        'fields': {
+            'tName': {
+                'label': '己方人物卡名称',
+                'description': '己方人物卡名称；无卡时为用户名称',
+            },
+            'tName01': {
+                'label': '对方人物卡名称',
+                'description': '对方人物卡名称；无卡时为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '对方用户名称',
+                'description': '被对抗目标的用户名称',
+            },
+            'tRollPara': {
+                'label': '出错表达式',
+                'description': '解析失败的己方属性表达式原文',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '己方属性表达式解析失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strOtherExprError': {
+        'note': '【.tqav】指令；对方属性表达式错误提示',
+        'fields': {
+            'tName': {
+                'label': '己方人物卡名称',
+                'description': '己方人物卡名称；无卡时为用户名称',
+            },
+            'tName01': {
+                'label': '对方人物卡名称',
+                'description': '对方人物卡名称；无卡时为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tUserName01': {
+                'label': '对方用户名称',
+                'description': '被对抗目标的用户名称',
+            },
+            'tRollPara': {
+                'label': '出错表达式',
+                'description': '解析失败的对方属性表达式原文',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '对方属性表达式解析失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAttrExprError': {
+        'note': '【.tqa】指令；属性表达式解析错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRollPara': {
+                'label': '出错表达式',
+                'description': '解析失败的属性表达式原文',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '属性表达式解析失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strDifficultyExprError': {
+        'note': '【.tqa】指令；难度表达式解析错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRollPara': {
+                'label': '出错表达式',
+                'description': '解析失败的难度表达式原文',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '难度表达式解析失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strDivinationResult': {
+        'note': '【.投签】指令；因果执念投签结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tPastIdentity': {
+                'label': '凡世身份片段',
+                'description': '投签生成的凡世身份展示片段',
+            },
+            'tPastTragedy': {
+                'label': '动机片段',
+                'description': '投签生成的动机展示片段',
+            },
+            'tCurrentGoal': {
+                'label': '执念片段',
+                'description': '投签生成的执念展示片段',
+            },
+            'tOfficialPosition': {
+                'label': '三官官职片段',
+                'description': '投签生成的三官官职展示片段',
+            },
+            'tLuckyPoints': {
+                'label': '吉点数量片段',
+                'description': '投签生成的吉点数量展示片段',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strDivinationError': {
+        'note': '【.投签】指令；投签失败错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tError': {
+                'label': '失败原因',
+                'description': '投签过程中发生的错误原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPastIdentity': {
+        'note': '【.投签】凡世身份子片段',
+        'fields': {
+            'tCoinsPastIdentity': {
+                'label': '凡世身份铜钱',
+                'description': '决定凡世身份的三枚铜钱阴阳顺序',
+            },
+            'tPastIdentityDesc': {
+                'label': '凡世身份内容',
+                'description': '对应的凡世身份类别与子项说明',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPastTragedy': {
+        'note': '【.投签】动机子片段',
+        'fields': {
+            'tCoinsPastTragedy': {
+                'label': '动机铜钱',
+                'description': '决定寻缘客动机的三枚铜钱阴阳顺序',
+            },
+            'tPastTragedyDesc': {
+                'label': '动机内容',
+                'description': '对应成为寻缘客的原因描述文本',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCurrentGoal': {
+        'note': '【.投签】执念子片段',
+        'fields': {
+            'tCoinsCurrentGoal': {
+                'label': '执念铜钱',
+                'description': '决定角色执念的三枚铜钱阴阳顺序',
+            },
+            'tCurrentGoalDesc': {
+                'label': '执念内容',
+                'description': '对应难以割舍的执念描述文本',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strOfficialPosition': {
+        'note': '【.投签】三官官职子片段',
+        'fields': {
+            'tOfficialPositionDesc': {
+                'label': '三官官职内容',
+                'description': '1D3掷出的天官、地官或水官官职说明',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strLuckyPoints': {
+        'note': '【.投签】吉点数量子片段',
+        'fields': {
+            'tCoinsLuckyPoints': {
+                'label': '吉点铜钱',
+                'description': '决定初始吉点的三枚铜钱阴阳结果',
+            },
+            'tLuckyPointsCount': {
+                'label': '吉点数量',
+                'description': '三枚铜钱中阳爻对应的初始吉点数',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+}
+
 dictHelpDocTemp = {
     'sanchi': '''【三尺之下】
 

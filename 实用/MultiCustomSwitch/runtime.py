@@ -63,6 +63,24 @@ def _original_command(event):
     return command_text(event, command_name='str') is not None
 
 
+def register_webui_reply_fields(proc):
+    """只向已启用且支持 v1 接口的 WebUI 注册；不主动加载 WebUI。"""
+    loaded = set(proc.get_plugin_list())
+    for namespace in ('OlivaDiceWebUI', 'OlivaDiceWebUIStandalone'):
+        if namespace not in loaded:
+            continue
+        module = sys.modules.get(namespace)
+        if getattr(module, 'REPLY_FIELD_API_VERSION', None) != 1:
+            continue
+        register = getattr(module, 'register_reply_fields', None)
+        if not callable(register):
+            continue
+        try:
+            register('MultiCustomSwitch', msgCustom.dictReplyFields)
+        except Exception as exc:
+            proc.log(3, f'MultiCustomSwitch: {namespace} 回复字段说明注册失败：{exc}')
+
+
 def install(proc):
     global STORE, INIT_ERROR
     uninstall()
@@ -118,6 +136,7 @@ def install(proc):
                 CONTEXT.reset(token)
 
         _patch(proc, 'plugin_event_router', types.MethodType(router, proc))
+    register_webui_reply_fields(proc)
     # 网络调用不持有文件锁。以账号登录信息获取真实 Bot 名。
     for bot, info in STORE.bots.items():
         try:

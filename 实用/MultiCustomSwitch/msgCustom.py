@@ -10,6 +10,34 @@ dictStrCustomNote = {
     'strMcsRecommend': 'MultiCustomSwitch 模糊匹配候选；{tSearchResult} 为候选列表。',
     'strMcsNotFound': 'MultiCustomSwitch 未匹配到回复或选择无效。',
 }
+dictReplyFields = {
+    'strMcsResult': {
+        'note': '【.mcs】多自定义回复切换指令结果',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tMcsResult': {'label': '结果正文', 'description': '指令执行后生成的结果内容'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMcsRecommend': {
+        'note': '【.mcs】模糊匹配候选回复提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tSearchResult': {'label': '候选列表', 'description': '带序号的模糊匹配回复列表'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMcsNotFound': {
+        'note': '【.mcs】未匹配到回复或选择无效提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
 COMMAND_HELP = """多自定义回复切换（MultiCustomSwitch）
 .mcs [回复名或序号]：本群切换，仅群主/管理员/当前 bot 的骰主
 .mcs global [回复名或序号]：当前 bot 的全局默认切换，仅骰主

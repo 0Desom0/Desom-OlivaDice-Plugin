@@ -87,6 +87,7 @@ def unity_init(plugin_event, Proc):
 def data_init(plugin_event, Proc):
     # 数据初始化，加载自定义回复
     OlivaDiceLexNinjutsu.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDiceLexNinjutsu.msgCustomManager.register_webui_reply_fields(Proc)
 
 def unity_reply(plugin_event, Proc):
     OlivaDiceCore.userConfig.setMsgCount()

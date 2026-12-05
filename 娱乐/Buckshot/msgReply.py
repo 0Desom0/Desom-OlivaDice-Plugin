@@ -22,6 +22,7 @@ def data_init(plugin_event, Proc):
     Buckshot.function.get_buckshot_data_path()
     # 这里是数据初始化，通常用于加载数据等
     Buckshot.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    Buckshot.msgCustomManager.register_webui_reply_fields(Proc)
 
 
 def unity_reply(plugin_event, Proc):

@@ -8,6 +8,7 @@ import OlivaDiceCore
 import OlivaDiceTA
 import os
 import json
+import sys
 
 has_NativeGUI = False
 try:
@@ -41,3 +42,21 @@ def formatReplySTR(tmp_str, dictTValue):
     格式化回复字符串，替换其中的模板变量
     """
     return OlivaDiceCore.msgCustomManager.formatReplySTR(tmp_str, dictTValue)
+
+
+def register_webui_reply_fields(Proc):
+    """只向已启用且支持 v1 接口的 WebUI 注册；不主动加载 WebUI。"""
+    loaded = set(Proc.get_plugin_list())
+    for namespace in ('OlivaDiceWebUI', 'OlivaDiceWebUIStandalone'):
+        if namespace not in loaded:
+            continue
+        module = sys.modules.get(namespace)
+        if getattr(module, 'REPLY_FIELD_API_VERSION', None) != 1:
+            continue
+        register = getattr(module, 'register_reply_fields', None)
+        if not callable(register):
+            continue
+        try:
+            register('OlivaDiceTA', OlivaDiceTA.msgCustom.dictReplyFields)
+        except Exception as exc:
+            Proc.log(3, 'OlivaDiceTA: %s 回复字段说明注册失败：%s' % (namespace, exc))

@@ -8,6 +8,7 @@ import OlivaDiceCore
 import OlivaDiceBackpack
 import os
 import json
+import sys
 
 has_NativeGUI = False
 try:
@@ -35,3 +36,25 @@ def initMsgCustom(bot_info_dict):
     OlivaDiceCore.msgCustom.dictTValue.update(OlivaDiceBackpack.msgCustom.dictTValue)
     if has_NativeGUI:
         OlivaDiceNativeGUI.msgCustom.dictStrCustomNote.update(OlivaDiceBackpack.msgCustom.dictStrCustomNote)
+
+
+def register_webui_reply_fields(Proc):
+    """只向已启用且支持 v1 接口的 WebUI 注册；不主动加载 WebUI。"""
+    loaded = set(Proc.get_plugin_list())
+    replies = OlivaDiceBackpack.msgCustom.dictReplyFields
+    if 'OlivaDiceManager' in loaded:
+        # strNoTarget 与 OlivaDiceManager 共用，共存时由后者注册以避免键冲突。
+        replies = {k: v for k, v in replies.items() if k != 'strNoTarget'}
+    for namespace in ('OlivaDiceWebUI', 'OlivaDiceWebUIStandalone'):
+        if namespace not in loaded:
+            continue
+        module = sys.modules.get(namespace)
+        if getattr(module, 'REPLY_FIELD_API_VERSION', None) != 1:
+            continue
+        register = getattr(module, 'register_reply_fields', None)
+        if not callable(register):
+            continue
+        try:
+            register('OlivaDiceBackpack', replies)
+        except Exception as exc:
+            Proc.log(3, 'OlivaDiceBackpack: %s 回复字段说明注册失败：%s' % (namespace, exc))

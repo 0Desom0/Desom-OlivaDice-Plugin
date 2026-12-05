@@ -70,6 +70,437 @@ dictStrCustomNote = {
     'strShSetInvalid': '【.sh set】指令\n默认挑战值参数错误'
 }
 
+dictReplyFields = {
+    'strShResult': {
+        'note': '【.sh】指令；狩魂者检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tFrontResult': {
+                'label': '出值结果',
+                'description': '前式掷骰过程与最终出值',
+            },
+            'tBackResult': {
+                'label': '挑战值结果',
+                'description': '后式掷骰过程与最终挑战值',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次狩魂者检定的成功或失败文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '检定成功时的成功等级附加文本',
+            },
+            'tShmAdd': {
+                'label': 'SHM变化片段',
+                'description': '携带~参数时的SHM累计附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShHideShow': {
+        'note': '【.sh】指令；暗狩魂者检定群内提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShHide': {
+        'note': '【.sh】指令；暗狩魂者检定私聊结果',
+        'fields': {
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tFrontResult': {
+                'label': '出值结果',
+                'description': '前式掷骰过程与最终出值',
+            },
+            'tBackResult': {
+                'label': '挑战值结果',
+                'description': '后式掷骰过程与最终挑战值',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次狩魂者检定的成功或失败文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '检定成功时的成功等级附加文本',
+            },
+            'tShmAdd': {
+                'label': 'SHM变化片段',
+                'description': '携带~参数时的SHM累计附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShResultAtOther': {
+        'note': '【.sh】代骰指令；代他人狩魂者检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tFrontResult': {
+                'label': '出值结果',
+                'description': '前式掷骰过程与最终出值',
+            },
+            'tBackResult': {
+                'label': '挑战值结果',
+                'description': '后式掷骰过程与最终挑战值',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次狩魂者检定的成功或失败文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '检定成功时的成功等级附加文本',
+            },
+            'tShmAdd': {
+                'label': 'SHM变化片段',
+                'description': '携带~参数时的SHM累计附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShHideShowAtOther': {
+        'note': '【.sh】代骰指令；代他人暗检定群内提示',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShHideAtOther': {
+        'note': '【.sh】代骰指令；代他人暗检定私聊结果',
+        'fields': {
+            'tGroupId': {
+                'label': '群标识',
+                'description': '当前场景的群号或群标识',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tFrontResult': {
+                'label': '出值结果',
+                'description': '前式掷骰过程与最终出值',
+            },
+            'tBackResult': {
+                'label': '挑战值结果',
+                'description': '后式掷骰过程与最终挑战值',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次狩魂者检定的成功或失败文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '检定成功时的成功等级附加文本',
+            },
+            'tShmAdd': {
+                'label': 'SHM变化片段',
+                'description': '携带~参数时的SHM累计附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShSuccessLevel': {
+        'note': '【.sh】指令；成功等级显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tFrontResult': {
+                'label': '出值结果',
+                'description': '前式掷骰过程与最终出值',
+            },
+            'tBackResult': {
+                'label': '挑战值结果',
+                'description': '后式掷骰过程与最终挑战值',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次狩魂者检定的成功或失败文本',
+            },
+            'tSuccessLevelInt': {
+                'label': '成功等级详情',
+                'description': '最终成功等级及奖惩修正计算过程',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strShShmAdd': {
+        'note': '【.sh】指令；SHM增加显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tFrontResult': {
+                'label': '出值结果',
+                'description': '前式掷骰过程与最终出值',
+            },
+            'tBackResult': {
+                'label': '挑战值结果',
+                'description': '后式掷骰过程与最终挑战值',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次狩魂者检定的成功或失败文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '检定成功时的成功等级附加文本',
+            },
+            'tShmOld': {
+                'label': '原SHM值',
+                'description': '更新前人物卡上的SHM数值',
+            },
+            'tShmAddValue': {
+                'label': 'SHM增加值',
+                'description': '本次~表达式计算出的SHM增量',
+            },
+            'tShmNew': {
+                'label': '新SHM值',
+                'description': '累加更新后人物卡上的SHM数值',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strShError': {
+        'note': '【.sh】指令；狩魂者检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tRollPara': {
+                'label': '出错表达式',
+                'description': '触发检定错误的骰点表达式',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '检定解析或掷骰失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShSetSuccess': {
+        'note': '【.sh set】指令；设置默认挑战值成功',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tChallengeValue': {
+                'label': '默认挑战值',
+                'description': '新保存的默认挑战值表达式',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShSetShow': {
+        'note': '【.sh set show】指令；查看当前默认挑战值',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tChallengeValue': {
+                'label': '默认挑战值',
+                'description': '当前已设置的默认挑战值表达式',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShSetShowDefault': {
+        'note': '【.sh set show】指令；未设置时的默认挑战值提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tChallengeValue': {
+                'label': '默认挑战值',
+                'description': '系统内置的初始默认挑战值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShSetReset': {
+        'note': '【.sh set reset】指令；重置默认挑战值',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+            'tChallengeValue': {
+                'label': '默认挑战值',
+                'description': '重置后恢复的系统默认挑战值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShSetInvalid': {
+        'note': '【.sh set】指令；默认挑战值参数错误',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeScope': {
+                'label': '挑战范围',
+                'description': '当前场景范围，如本群或当前私聊',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     '狩魂者': '''【狩魂者模块 - 总帮助】
 

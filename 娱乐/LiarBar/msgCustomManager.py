@@ -1,4 +1,5 @@
 # -*- encoding: utf-8 -*-
+import sys
 import OlivaDiceCore
 import LiarBar
 
@@ -34,3 +35,21 @@ def initMsgCustom(bot_info_dict):
         OlivaDiceNativeGUI.msgCustom.dictStrCustomNote.update(LiarBar.msgCustom.dictStrCustomNote)
     except Exception:
         pass
+
+
+def register_webui_reply_fields(Proc):
+    """只向已启用且支持 v1 接口的 WebUI 注册；不主动加载 WebUI。"""
+    loaded = set(Proc.get_plugin_list())
+    for namespace in ('OlivaDiceWebUI', 'OlivaDiceWebUIStandalone'):
+        if namespace not in loaded:
+            continue
+        module = sys.modules.get(namespace)
+        if getattr(module, 'REPLY_FIELD_API_VERSION', None) != 1:
+            continue
+        register = getattr(module, 'register_reply_fields', None)
+        if not callable(register):
+            continue
+        try:
+            register('LiarBar', LiarBar.msgCustom.dictReplyFields)
+        except Exception as exc:
+            Proc.log(3, 'LiarBar: %s 回复字段说明注册失败：%s' % (namespace, exc))

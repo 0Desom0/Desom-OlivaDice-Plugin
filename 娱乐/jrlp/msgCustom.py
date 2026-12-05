@@ -36,6 +36,116 @@ dictStrCustomNote = {
     'jrlpNoAvailable': '【今日老婆】无可抽取对象\n纯爱模式下没有可抽取对象时的回复'
 }
 
+dictReplyFields = {
+    'jrlpMode': {
+        'note': '【今日老婆】纯爱模式开关；0 为普通模式，1 为纯爱模式',
+        'fields': {},
+        'capabilities': [],
+    },
+    'jrlpFirst': {
+        'note': '【.jrlp / .今日老婆】首次抽取今日老婆时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'name': {
+                'label': '今日老婆昵称',
+                'description': '今日抽中对象的群名片或昵称',
+            },
+            'qq': {
+                'label': '今日老婆账号',
+                'description': '今日抽中对象的用户账号标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'jrlpRepeat': {
+        'note': '【.jrlp / .今日老婆】当日重复查看今日老婆时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'name': {
+                'label': '今日老婆昵称',
+                'description': '今日抽中对象的群名片或昵称',
+            },
+            'qq': {
+                'label': '今日老婆账号',
+                'description': '今日抽中对象的用户账号标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'jrlpRobot': {
+        'note': '【.jrlp / .今日老婆】首次抽取命中机器人自身时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'name': {
+                'label': '今日老婆昵称',
+                'description': '今日抽中对象的群名片或昵称',
+            },
+            'qq': {
+                'label': '今日老婆账号',
+                'description': '今日抽中对象的用户账号标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'jrlpSelf': {
+        'note': '【.jrlp / .今日老婆】首次抽取命中本人时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'name': {
+                'label': '今日老婆昵称',
+                'description': '今日抽中对象的群名片或昵称',
+            },
+            'qq': {
+                'label': '今日老婆账号',
+                'description': '今日抽中对象的用户账号标识',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'jrlpNoAvailable': {
+        'note': '【.jrlp / .今日老婆】纯爱模式下暂无可抽取对象时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     '今日老婆': '''【今日老婆帮助】
 查看今天的群老婆，

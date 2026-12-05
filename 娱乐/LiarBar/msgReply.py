@@ -19,6 +19,7 @@ def unity_init(plugin_event, Proc):
 def data_init(plugin_event, Proc):
     LiarBar.function.get_liarbar_data_path()
     LiarBar.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    LiarBar.msgCustomManager.register_webui_reply_fields(Proc)
 
 
 def unity_reply(plugin_event, Proc):

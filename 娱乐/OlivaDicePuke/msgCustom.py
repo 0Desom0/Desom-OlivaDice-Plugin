@@ -90,6 +90,606 @@ dictStrCustomNote = {
     'strPukeChangeNeedSpecify': '【.puke change】指令\n未指定两张牌',
 }
 
+dictReplyFields = {
+    'strPukeDraw': {
+        'note': '【.puke】随机抽牌成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDrawCount': {
+                'label': '抽牌数量',
+                'description': '本次尝试抽取的扑克牌张数',
+            },
+            'tDrawnCards': {
+                'label': '抽到的牌',
+                'description': '本次成功抽出的扑克牌列表',
+            },
+            'tRandomPool': {
+                'label': '随机池牌面',
+                'description': '当前随机池中的扑克牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeDrawError': {
+        'note': '【.puke】抽牌数量超过剩余牌堆张数时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDrawCount': {
+                'label': '抽牌数量',
+                'description': '本次尝试抽取的扑克牌张数',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '当前个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeDeckEmpty': {
+        'note': '【.puke】个人牌堆已空时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeInvalidNumber': {
+        'note': '【.puke】抽牌数量超出 1 至 54 范围时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeReset': {
+        'note': '【.puke reset】重置牌堆、随机池与手牌后的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeShowSuit': {
+        'note': '【.puke hand】展示当前持有手牌时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tHandCards': {
+                'label': '手牌列表',
+                'description': '当前持有的全部手牌列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeShowEmpty': {
+        'note': '【.puke hand / deck】手牌或花色分组为空时的显示文本',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeDeckHeader': {
+        'note': '【.puke deck】查看剩余牌堆详情时的标题片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '当前个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPukeDeckSuit': {
+        'note': '【.puke deck】剩余牌堆按花色展示的单项片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '当前个人牌堆中剩余的牌数',
+            },
+            'tSuit': {
+                'label': '花色名称',
+                'description': '当前分组对应的扑克花色名称',
+            },
+            'tCards': {
+                'label': '花色牌面',
+                'description': '该花色下剩余的牌面列表或空提示',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPukeDrawSpecific': {
+        'note': '【.puke <牌名>】指定抽牌全部成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCardsToDraw': {
+                'label': '目标牌名',
+                'description': '本次指定抽取的扑克牌列表',
+            },
+            'tDrawnCards': {
+                'label': '抽到的牌',
+                'description': '本次成功抽出的扑克牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeDrawSpecificNotFound': {
+        'note': '【.puke <牌名>】指定抽牌均不在牌堆中时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCardsToDraw': {
+                'label': '目标牌名',
+                'description': '本次指定抽取的扑克牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '当前个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeDrawSpecificPartial': {
+        'note': '【.puke <牌名>】指定抽牌仅部分成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCardsToDraw': {
+                'label': '目标牌名',
+                'description': '本次指定抽取的扑克牌列表',
+            },
+            'tDrawnCards': {
+                'label': '抽到的牌',
+                'description': '本次成功抽出的扑克牌列表',
+            },
+            'tNotFoundCards': {
+                'label': '未找到的牌',
+                'description': '当前牌堆中缺失的目标牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeInvalidCard': {
+        'note': '【.puke】输入的牌名无效时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tInvalidCard': {
+                'label': '无效牌名',
+                'description': '格式错误的扑克牌名称列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeAddCard': {
+        'note': '【.puke add】添加指定牌到手牌全部成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tAddedCards': {
+                'label': '已添加手牌',
+                'description': '本次成功加入手牌的扑克牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeAddCardNotFound': {
+        'note': '【.puke add】待添加的牌均不在牌堆中时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCardsToAdd': {
+                'label': '目标牌名',
+                'description': '牌堆中缺失的待添加牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '当前个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeAddCardPartial': {
+        'note': '【.puke add】添加指定牌仅部分成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tAddedCards': {
+                'label': '已添加手牌',
+                'description': '本次成功加入手牌的扑克牌列表',
+            },
+            'tNotFoundCards': {
+                'label': '未找到的牌',
+                'description': '当前牌堆中缺失的目标牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeAddCardDuplicate': {
+        'note': '【.puke add】添加重复牌时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strPukeEnd': {
+        'note': '【.puke end】结束本轮抽牌并将手牌放回牌堆时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeClr': {
+        'note': '【.puke clr】清空随机池与手牌时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeRandomPoolHeader': {
+        'note': '【.puke pool】展示随机池牌面时的标题片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPukeRandomPoolEmpty': {
+        'note': '【.puke pool】随机池为空时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeCheck': {
+        'note': '【.puke ck】同时查看手牌与随机池时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tHandCards': {
+                'label': '手牌列表',
+                'description': '当前持有的全部手牌列表',
+            },
+            'tRandomPool': {
+                'label': '随机池牌面',
+                'description': '当前随机池中的扑克牌列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeChangeSuccess': {
+        'note': '【.puke change】手牌与牌库交换成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tHandCard': {
+                'label': '手牌名称',
+                'description': '参与交换的指定手牌名称',
+            },
+            'tDeckCard': {
+                'label': '牌库牌名',
+                'description': '参与交换的指定牌库牌名称',
+            },
+        },
+        'capabilities': ['message_output'],
+    },
+    'strPukeChangeNotInHand': {
+        'note': '【.puke change】指定手牌缺失时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tHandCard': {
+                'label': '手牌名称',
+                'description': '参与交换的指定手牌名称',
+            },
+            'tDeckCard': {
+                'label': '牌库牌名',
+                'description': '参与交换的指定牌库牌名称',
+            },
+        },
+        'capabilities': ['message_output'],
+    },
+    'strPukeChangeNotInDeck': {
+        'note': '【.puke change】指定牌库牌缺失时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tHandCard': {
+                'label': '手牌名称',
+                'description': '参与交换的指定手牌名称',
+            },
+            'tDeckCard': {
+                'label': '牌库牌名',
+                'description': '参与交换的指定牌库牌名称',
+            },
+        },
+        'capabilities': ['message_output'],
+    },
+    'strPukeRemoveCard': {
+        'note': '【.puke rm】移除手牌放回牌堆全部成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRemovedCards': {
+                'label': '已放回牌名',
+                'description': '本次从手牌放回牌堆的牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeRemoveCardNotInHand': {
+        'note': '【.puke rm】待移除牌均不在手牌中时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCardsToRemove': {
+                'label': '未持有牌名',
+                'description': '手牌中缺失的待移除牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '当前个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeRemoveCardPartial': {
+        'note': '【.puke rm】移除手牌仅部分成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRemovedCards': {
+                'label': '已放回牌名',
+                'description': '本次从手牌放回牌堆的牌列表',
+            },
+            'tNotInHand': {
+                'label': '未持有牌名',
+                'description': '手牌中未找到的待移除牌列表',
+            },
+            'tDeckCount': {
+                'label': '剩余牌堆张数',
+                'description': '操作后个人牌堆中剩余的牌数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeAddCardNeedSpecify': {
+        'note': '【.puke add】未填写待添加牌名时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeRemoveCardNeedSpecify': {
+        'note': '【.puke rm】未填写待移除牌名时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPukeChangeNeedSpecify': {
+        'note': '【.puke change】未提供两张牌名时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictTValue = {}
 
 # 帮助文档

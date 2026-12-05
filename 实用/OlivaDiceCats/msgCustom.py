@@ -55,6 +55,395 @@ dictStrCustomNote = {
     'strCatsaError': '【.catsa】指令\n检定错误提示'
 }
 
+dictReplyFields = {
+    'strCatsResult': {
+        'note': '【.cats】指令；喵影奇谋检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '幸运骰数量',
+                'description': '本次参与统计的幸运骰颗数',
+            },
+            'tLuckDiceList': {
+                'label': '幸运骰列表',
+                'description': '本次投掷得到的幸运骰详情列表',
+            },
+            'tRerollInfo': {
+                'label': '重投提示',
+                'description': '出现大成功或大失败重投时的说明',
+            },
+            'tFrontResult': {
+                'label': '前式结果',
+                'description': '检定前式的属性替换与计算过程',
+            },
+            'tLuckDiceResult': {
+                'label': '选中幸运骰',
+                'description': '本次选定用于计算的幸运骰结果',
+            },
+            'tTotalResult': {
+                'label': '总出值',
+                'description': '前式加幸运骰后的总出值与难度级',
+            },
+            'tBackResult': {
+                'label': '挑战难度',
+                'description': '挑战难度的计算过程与对应难度级',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次检定的成功或失败结果文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '由成功等级模板拼接得到的展示文本',
+            },
+            'tSuccessLevelInt': {
+                'label': '成功等级数值',
+                'description': '折半取整后的最终成功等级数值',
+            },
+            'tSuccessLevelProcess': {
+                'label': '成功等级过程',
+                'description': '成功等级与奖惩修正的计算式',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsCriticalResult': {
+        'note': '【.cats】指令；直接大成功或大失败结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '幸运骰数量',
+                'description': '本次实际投掷的幸运骰总颗数',
+            },
+            'tLuckDiceList': {
+                'label': '幸运骰列表',
+                'description': '全部幸运骰及重投判定的详情列表',
+            },
+            'tRerollInfo': {
+                'label': '重投提示',
+                'description': '大成功或大失败重投的统计文本',
+            },
+            'tFrontResult': {
+                'label': '前式结果',
+                'description': '检定前式的属性替换与计算过程',
+            },
+            'tLuckDiceResult': {
+                'label': '选中幸运骰',
+                'description': '触发直接判定的幸运骰点数说明',
+            },
+            'tTotalResult': {
+                'label': '总出值',
+                'description': '前式加幸运骰后的总出值与难度级',
+            },
+            'tBackResult': {
+                'label': '挑战难度',
+                'description': '挑战难度的计算过程与对应难度级',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次大成功或大失败的判定文案',
+            },
+            'tSuccessLevelInt': {
+                'label': '成功等级数值',
+                'description': '折半取整后的最终成功等级数值',
+            },
+            'tSuccessLevelProcess': {
+                'label': '成功等级过程',
+                'description': '成功等级与奖惩修正的计算式',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsLuckDice': {
+        'note': '【.cats】指令；显示幸运骰并等待选择',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '可选骰数',
+                'description': '可供玩家挑选的幸运骰数量',
+            },
+            'tLuckDiceList': {
+                'label': '可选幸运骰列表',
+                'description': '带序号的可选幸运骰点数与重投详情',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsError': {
+        'note': '【.cats】指令；检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '检定表达式解析或执行失败的原因',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsInvalidSelection': {
+        'note': '【.cats】指令；幸运骰选择无效或超时提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '可选骰数',
+                'description': '本次可供挑选的幸运骰数量',
+            },
+            'tLuckDiceList': {
+                'label': '可选幸运骰列表',
+                'description': '本次等待选择时的幸运骰详情列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsSuccessLevel': {
+        'note': '【.cats/.catsa】指令；成功等级显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '幸运骰数量',
+                'description': '本次参与统计的幸运骰颗数',
+            },
+            'tLuckDiceList': {
+                'label': '幸运骰列表',
+                'description': '本次投掷得到的幸运骰详情列表',
+            },
+            'tRerollInfo': {
+                'label': '重投提示',
+                'description': '出现大成功或大失败重投时的说明',
+            },
+            'tFrontResult': {
+                'label': '前式结果',
+                'description': '检定前式的属性替换与计算过程',
+            },
+            'tLuckDiceResult': {
+                'label': '选中幸运骰',
+                'description': '本次选定用于计算的幸运骰结果',
+            },
+            'tTotalResult': {
+                'label': '总出值',
+                'description': '前式加幸运骰后的总出值与难度级',
+            },
+            'tBackResult': {
+                'label': '挑战难度',
+                'description': '挑战难度的计算过程与对应难度级',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次检定的成功或失败结果文本',
+            },
+            'tSuccessLevelInt': {
+                'label': '成功等级数值',
+                'description': '折半取整后的最终成功等级数值',
+            },
+            'tSuccessLevelProcess': {
+                'label': '成功等级过程',
+                'description': '成功等级与奖惩修正的计算式',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCatsaResult': {
+        'note': '【.catsa】指令；自动最高值检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '幸运骰数量',
+                'description': '本次实际投掷的幸运骰总颗数',
+            },
+            'tLuckDiceList': {
+                'label': '幸运骰列表',
+                'description': '含自动最高值标记的幸运骰详情列表',
+            },
+            'tRerollInfo': {
+                'label': '重投提示',
+                'description': '出现大成功或大失败重投时的说明',
+            },
+            'tFrontResult': {
+                'label': '前式结果',
+                'description': '检定前式的属性替换与计算过程',
+            },
+            'tLuckDiceResult': {
+                'label': '选中幸运骰',
+                'description': '自动选中的最高值幸运骰结果',
+            },
+            'tTotalResult': {
+                'label': '总出值',
+                'description': '前式加幸运骰后的总出值与难度级',
+            },
+            'tBackResult': {
+                'label': '挑战难度',
+                'description': '挑战难度的计算过程与对应难度级',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次检定的成功或失败结果文本',
+            },
+            'tSuccessLevel': {
+                'label': '成功等级片段',
+                'description': '由成功等级模板拼接得到的展示文本',
+            },
+            'tSuccessLevelInt': {
+                'label': '成功等级数值',
+                'description': '折半取整后的最终成功等级数值',
+            },
+            'tSuccessLevelProcess': {
+                'label': '成功等级过程',
+                'description': '成功等级与奖惩修正的计算式',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsaCriticalResult': {
+        'note': '【.catsa】指令；自动最高值大成功或大失败',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChallengeTarget': {
+                'label': '挑战目标',
+                'description': '携带@目标时的挑战对象说明文本',
+            },
+            'tLuckValue': {
+                'label': '幸运骰数量',
+                'description': '本次实际投掷的幸运骰总颗数',
+            },
+            'tLuckDiceList': {
+                'label': '幸运骰列表',
+                'description': '含自动选中标记的幸运骰详情列表',
+            },
+            'tRerollInfo': {
+                'label': '重投提示',
+                'description': '大成功或大失败重投的统计文本',
+            },
+            'tFrontResult': {
+                'label': '前式结果',
+                'description': '检定前式的属性替换与计算过程',
+            },
+            'tLuckDiceResult': {
+                'label': '选中幸运骰',
+                'description': '触发直接判定的幸运骰点数说明',
+            },
+            'tTotalResult': {
+                'label': '总出值',
+                'description': '前式加幸运骰后的总出值与难度级',
+            },
+            'tBackResult': {
+                'label': '挑战难度',
+                'description': '挑战难度的计算过程与对应难度级',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次大成功或大失败的判定文案',
+            },
+            'tSuccessLevelInt': {
+                'label': '成功等级数值',
+                'description': '折半取整后的最终成功等级数值',
+            },
+            'tSuccessLevelProcess': {
+                'label': '成功等级过程',
+                'description': '成功等级与奖惩修正的计算式',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCatsaError': {
+        'note': '【.catsa】指令；自动最高值检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '检定表达式解析或执行失败的原因',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     '喵影奇谋': '''【喵影奇谋模块 - 总帮助】
 

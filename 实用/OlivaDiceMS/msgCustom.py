@@ -123,6 +123,748 @@ dictStrCustomNote = {
 }
 
 
+dictReplyFields = {
+    'strMSGenerate': {
+        'note': '【.ms】指令；母舰人物作成结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tMSResult': {
+                'label': '人物作成结果',
+                'description': '生成的母舰角色属性与生命信用文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMSGenerateAtOther': {
+        'note': '【.ms】代骰指令；代他人母舰人物作成结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tMSResult': {
+                'label': '人物作成结果',
+                'description': '生成的母舰角色属性与生命信用文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMSGenerateError': {
+        'note': '【.ms】指令；母舰人物作成错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '次数非法或掷骰失败时的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strRMResult': {
+        'note': '【.rm】指令；无技能名检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRMTitle': {
+                'label': '检定标题',
+                'description': '本次属性、豁免或休息检定的标题',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '本次检定的数值展示文本',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '本次D100掷骰过程与目标阈值对比',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的成功或失败结果文本',
+            },
+            'tStressChange': {
+                'label': '压力变化片段',
+                'description': '检定后压力增减或无变化的文本片段',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '本次检定结算前的压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '本次检定结算后的压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '超出压力上限时累计的溢出点数',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '减压触及压力下限时的补充提示',
+            },
+            'tExtra': {
+                'label': '附加信息',
+                'description': '预留的额外补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strRMResultAtOther': {
+        'note': '【.rm】代骰指令；代他人无技能名检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tRMTitle': {
+                'label': '检定标题',
+                'description': '本次属性、豁免或休息检定的标题',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '本次检定的数值展示文本',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '本次D100掷骰过程与目标阈值对比',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的成功或失败结果文本',
+            },
+            'tStressChange': {
+                'label': '压力变化片段',
+                'description': '检定后压力增减或无变化的文本片段',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '本次检定结算前的压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '本次检定结算后的压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '超出压力上限时累计的溢出点数',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '减压触及压力下限时的补充提示',
+            },
+            'tExtra': {
+                'label': '附加信息',
+                'description': '预留的额外补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strRMResultWithSkillName': {
+        'note': '【.rm】指令；带技能名检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRMTitle': {
+                'label': '检定标题',
+                'description': '本次属性、豁免或休息检定的标题',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '参与本次检定的属性或豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '检定阈值或带修正表达式的计算展示',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值拼接后的展示文本',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '本次D100掷骰过程与目标阈值对比',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的成功或失败结果文本',
+            },
+            'tStressChange': {
+                'label': '压力变化片段',
+                'description': '检定后压力增减或无变化的文本片段',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '本次检定结算前的压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '本次检定结算后的压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '超出压力上限时累计的溢出点数',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '减压触及压力下限时的补充提示',
+            },
+            'tExtra': {
+                'label': '附加信息',
+                'description': '预留的额外补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strRMResultWithSkillNameAtOther': {
+        'note': '【.rm】代骰指令；代他人带技能名检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tRMTitle': {
+                'label': '检定标题',
+                'description': '本次属性、豁免或休息检定的标题',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '参与本次检定的属性或豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '检定阈值或带修正表达式的计算展示',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值拼接后的展示文本',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '本次D100掷骰过程与目标阈值对比',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的成功或失败结果文本',
+            },
+            'tStressChange': {
+                'label': '压力变化片段',
+                'description': '检定后压力增减或无变化的文本片段',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '本次检定结算前的压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '本次检定结算后的压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '超出压力上限时累计的溢出点数',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '减压触及压力下限时的补充提示',
+            },
+            'tExtra': {
+                'label': '附加信息',
+                'description': '预留的额外补充说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strRMDeathResult': {
+        'note': '【.rm 死亡】指令；死亡豁免结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '死亡豁免1D10的掷骰结果文本',
+            },
+            'tDeathText': {
+                'label': '死亡豁免效果',
+                'description': '按D10点数结算后的死亡豁免结果',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strRMDeathResultAtOther': {
+        'note': '【.rm 死亡】代骰指令；代他人死亡豁免结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '死亡豁免1D10的掷骰结果文本',
+            },
+            'tDeathText': {
+                'label': '死亡豁免效果',
+                'description': '按D10点数结算后的死亡豁免结果',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMSDeathSave0': {
+        'note': '【.rm 死亡】D10为0时的死亡豁免片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '死亡豁免1D10的掷骰结果文本',
+            },
+            '2D10': {
+                'label': '醒来分钟数',
+                'description': '2D10掷骰得出的昏迷苏醒分钟数',
+            },
+            '1D5': {
+                'label': '生命上限减值',
+                'description': '1D5掷骰得出的永久生命上限减值',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strMSDeathSave1to4': {
+        'note': '【.rm 死亡】D10为1至4时的死亡豁免片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '死亡豁免1D10的掷骰结果文本',
+            },
+            '1D5': {
+                'label': '倒计时轮数',
+                'description': '1D5掷骰得出的生命垂危倒计时轮数',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strMSDeathSave5plus': {
+        'note': '【.rm 死亡】D10不低于5时的死亡豁免片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '死亡豁免1D10的掷骰结果文本',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strRMError': {
+        'note': '【.rm】指令；母舰检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '表达式解析或掷骰失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strStressNone': {
+        'note': '【.rm】压力无变化时的显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '参与检定的属性或豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值的组合展示文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的成功或失败结果文本',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '本次检定结算前的压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '本次检定结算后的压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '超出压力上限时累计的溢出点数',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '压力下限提示片段，本路径为空',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strStressAdd': {
+        'note': '【.rm】检定失败增加压力的显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '参与检定的属性或豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值的组合展示文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的失败结果文本',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '增加前的当前压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '加1后的当前压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '压力溢出点数，未达上限时为0',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '压力下限提示片段，本路径为空',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strStressAddMax': {
+        'note': '【.rm】压力达上限含溢出提示的显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '参与检定的属性或豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值的组合展示文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次母舰检定的失败结果文本',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '已达上限时的压力上限数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '已达上限时的压力上限数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '超出压力上限的累计溢出点数',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '压力下限提示片段，本路径为空',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strStressReduce': {
+        'note': '【.rm 休息】休息成功减少压力的显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '休息检定采用的最差豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值的组合展示文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次休息豁免的成功结果文本',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '减少前的有效压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '按个位数减压后的当前压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '压力溢出点数，本路径为0',
+            },
+            'tStressMinNote': {
+                'label': '下限提示片段',
+                'description': '压力降至下限时拼接的提示片段',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strStressMinNote': {
+        'note': '【.rm 休息】压力已达下限时的补充片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillName': {
+                'label': '技能名称',
+                'description': '休息检定采用的最差豁免名称',
+            },
+            'tSkillValue': {
+                'label': '检定阈值',
+                'description': '扣除溢出压力减值后的目标阈值',
+            },
+            'tSkillShow': {
+                'label': '技能展示',
+                'description': '技能名与阈值的组合展示文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次休息豁免的成功结果文本',
+            },
+            'tStressOld': {
+                'label': '原压力值',
+                'description': '减压前记录的压力数值',
+            },
+            'tStressNew': {
+                'label': '新压力值',
+                'description': '减压前的当前压力数值',
+            },
+            'tStressOverflow': {
+                'label': '压力溢出值',
+                'description': '压力溢出点数，本路径为0',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strMPResult': {
+        'note': '【.mp】指令；惊恐检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '1D20掷骰结果与当前压力值的对比',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次惊恐检定的成功或失败文案',
+            },
+            'tPanicEffect': {
+                'label': '惊恐效果',
+                'description': '检定失败时查表生成的惊恐效果文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMPResultAtOther': {
+        'note': '【.mp】代骰指令；代他人惊恐检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tDiceProcess': {
+                'label': '掷骰过程',
+                'description': '1D20掷骰结果与当前压力值的对比',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '本次惊恐检定的成功或失败文案',
+            },
+            'tPanicEffect': {
+                'label': '惊恐效果',
+                'description': '检定失败时查表生成的惊恐效果文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMPError': {
+        'note': '【.mp】指令；惊恐检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '惊恐检定掷骰失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
+
 dictHelpDocTemp = {
     '母舰': '''【母舰模块 - 总帮助】
 

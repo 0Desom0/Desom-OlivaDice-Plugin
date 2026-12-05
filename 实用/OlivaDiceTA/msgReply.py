@@ -751,6 +751,7 @@ def data_init(plugin_event, Proc):
     # 创建TA插件数据存储文件夹
     get_ta_data_path()
     OlivaDiceTA.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDiceTA.msgCustomManager.register_webui_reply_fields(Proc)
 
 def unity_reply(plugin_event, Proc):
     _set_rd_record_context(plugin_event)

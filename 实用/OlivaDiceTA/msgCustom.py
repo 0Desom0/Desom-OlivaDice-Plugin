@@ -124,6 +124,842 @@ dictStrCustomNote = {
     'strFRError': '【民间扩展：知情人】\n【.fr】指令\n知情人检定错误提示',
 }
 
+dictReplyFields = {
+    'strTAResult': {
+        'note': '【.ta/.tr】指令；三角机构检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceResult': {
+                'label': '骰子结果',
+                'description': '本次6D4或D10的掷骰与修正过程',
+            },
+            'tBurnout': {
+                'label': '过载提示',
+                'description': '存在过载或惩罚骰时的过载次数文本',
+            },
+            'tThreeCount': {
+                'label': '3计数片段',
+                'description': '本次检定骰出3与过载剩余的统计文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '检定成败及三重升华、三角稳定文案',
+            },
+            'tChaosChange': {
+                'label': '混沌与失败变化',
+                'description': '混沌值及现实改写失败增量的附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTAResultMulti': {
+        'note': '【.ta/.tr】指令；多次三角机构检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRollTimes': {
+                'label': '检定次数',
+                'description': '本次连续执行的三角机构检定次数',
+            },
+            'tMultiResults': {
+                'label': '多次结果列表',
+                'description': '逐次检定的骰点、3计数与成败明细',
+            },
+            'tChaosChange': {
+                'label': '混沌与失败变化',
+                'description': '累计混沌值与现实改写失败的附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTAResultAtOther': {
+        'note': '【.ta/.tr】代骰指令；代他人三角机构检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tDiceResult': {
+                'label': '骰子结果',
+                'description': '本次6D4或D10的掷骰与修正过程',
+            },
+            'tBurnout': {
+                'label': '过载提示',
+                'description': '存在过载或惩罚骰时的过载次数文本',
+            },
+            'tThreeCount': {
+                'label': '3计数片段',
+                'description': '本次检定骰出3与过载剩余的统计文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '检定成败及三重升华、三角稳定文案',
+            },
+            'tChaosChange': {
+                'label': '混沌与失败变化',
+                'description': '混沌值及现实改写失败增量的附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTAResultMultiAtOther': {
+        'note': '【.ta/.tr】代骰指令；代他人多次三角机构检定',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tRollTimes': {
+                'label': '检定次数',
+                'description': '本次连续执行的三角机构检定次数',
+            },
+            'tMultiResults': {
+                'label': '多次结果列表',
+                'description': '逐次检定的骰点、3计数与成败明细',
+            },
+            'tChaosChange': {
+                'label': '混沌与失败变化',
+                'description': '累计混沌值与现实改写失败的附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTAError': {
+        'note': '【.ta/.tr/.tcs/.tfs/.ms/.mb】错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '命令参数或表达式执行失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTAInvalidSelection': {
+        'note': '【.ta/.tr】保留的无效选择提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strCSShow': {
+        'note': '【.tcs】指令；查看当前混沌值',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChaosValue': {
+                'label': '当前混沌值',
+                'description': '当前群组或会话保存的混沌数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCSChange': {
+        'note': '【.tcs】指令；混沌值变更结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tOldChaos': {
+                'label': '原混沌值',
+                'description': '变更前的混沌数值',
+            },
+            'tNewChaos': {
+                'label': '新混沌值',
+                'description': '变更后的混沌数值',
+            },
+            'tExprDetail': {
+                'label': '表达式详情',
+                'description': '使用表达式变更时的计算过程附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFSShow': {
+        'note': '【.tfs】指令；查看现实改写失败次数',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tFailValue': {
+                'label': '当前失败次数',
+                'description': '当前保存的现实改写失败累计次数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFSChange': {
+        'note': '【.tfs】指令；现实改写失败次数变更结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tOldFail': {
+                'label': '原失败次数',
+                'description': '变更前的现实改写失败次数',
+            },
+            'tNewFail': {
+                'label': '新失败次数',
+                'description': '变更后的现实改写失败次数',
+            },
+            'tExprDetail': {
+                'label': '表达式详情',
+                'description': '使用表达式变更时的计算过程附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strThreeCount': {
+        'note': '【.ta/.tr/.fr】无过载时的3计数片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceResult': {
+                'label': '骰子结果',
+                'description': '本次检定的骰子展开与修正结果',
+            },
+            'tBurnout': {
+                'label': '过载提示',
+                'description': '过载次数展示文本',
+            },
+            'tThreeNum': {
+                'label': '3的数量',
+                'description': '本次检定最终统计出的3的个数',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strThreeCountWithBurnout': {
+        'note': '【.ta/.tr/.fr】有过载时的3计数片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceResult': {
+                'label': '骰子结果',
+                'description': '本次检定的骰子展开与修正结果',
+            },
+            'tBurnout': {
+                'label': '过载提示',
+                'description': '过载次数展示文本',
+            },
+            'tThreeBefore': {
+                'label': '过载前3数量',
+                'description': '应用过载前骰出的3的个数',
+            },
+            'tBurnoutNum': {
+                'label': '过载次数',
+                'description': '本次检定生效的过载次数',
+            },
+            'tThreeAfter': {
+                'label': '过载后3数量',
+                'description': '应用过载后剩余或最终的3的个数',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strChaosChange': {
+        'note': '【.ta/.tr/.tra】混沌值增加提示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tChaosGen': {
+                'label': '混沌增量',
+                'description': '本次检定新产生的混沌点数',
+            },
+            'tOldChaos': {
+                'label': '原混沌值',
+                'description': '累加前的混沌数值',
+            },
+            'tNewChaos': {
+                'label': '新混沌值',
+                'description': '累加后的当前混沌数值',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strFailChange': {
+        'note': '【.tr】现实改写失败次数增加提示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tFailGen': {
+                'label': '失败增量',
+                'description': '本次检定新增的现实改写失败次数',
+            },
+            'tOldFail': {
+                'label': '原失败次数',
+                'description': '累加前的现实改写失败次数',
+            },
+            'tNewFail': {
+                'label': '新失败次数',
+                'description': '累加后的现实改写失败次数',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTraceChange': {
+        'note': '【.fr】知情人检定踪迹变化提示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillDetail': {
+                'label': '资质详情',
+                'description': '本次检定解析出的资质值过程文本',
+            },
+            'tTraceGen': {
+                'label': '踪迹增量',
+                'description': '本次知情人检定新增加的踪迹点数',
+            },
+            'tOldTrace': {
+                'label': '原踪迹值',
+                'description': '累加前的踪迹数值',
+            },
+            'tNewTrace': {
+                'label': '新踪迹值',
+                'description': '累加后的当前踪迹数值',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strD6Bonus': {
+        'note': '【.ta/.tr】g参数D6增益显示片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tD6Result': {
+                'label': 'D6点数',
+                'description': '增益骰1D6掷出的点数',
+            },
+            'tD6Effect': {
+                'label': 'D6效果说明',
+                'description': '增益骰带来的加3或加混沌效果文本',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTAResultSimple': {
+        'note': '【.ta/.tr】保留的s参数D10检定结果',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTAResultSimpleAtOther': {
+        'note': '【.ta/.tr】保留的s参数代骰D10检定结果',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTRAResult': {
+        'note': '【.tra】指令；D20资质检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tDiceExpr': {
+                'label': '掷骰算式',
+                'description': '1D20加资质表达式的完整计算过程',
+            },
+            'tD20Result': {
+                'label': 'D20点数',
+                'description': '本次1D20掷出的原始点数',
+            },
+            'tAptitude': {
+                'label': '资质数值',
+                'description': '解析后的资质加值数值',
+            },
+            'tTotalResult': {
+                'label': '总结果',
+                'description': 'D20点数与资质数值相加的总和',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '成败文案及三重升华、命定失败提示',
+            },
+            'tChaosChange': {
+                'label': '混沌变化片段',
+                'description': '检定失败时产生的混沌增量附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTRAResultAtOther': {
+        'note': '【.tra】代骰指令；代他人D20资质检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tDiceExpr': {
+                'label': '掷骰算式',
+                'description': '1D20加资质表达式的完整计算过程',
+            },
+            'tD20Result': {
+                'label': 'D20点数',
+                'description': '本次1D20掷出的原始点数',
+            },
+            'tAptitude': {
+                'label': '资质数值',
+                'description': '解析后的资质加值数值',
+            },
+            'tTotalResult': {
+                'label': '总结果',
+                'description': 'D20点数与资质数值相加的总和',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '成败文案及三重升华、命定失败提示',
+            },
+            'tChaosChange': {
+                'label': '混沌变化片段',
+                'description': '检定失败时产生的混沌增量附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTRAResultMulti': {
+        'note': '【.tra】指令；多次D20资质检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRollTimes': {
+                'label': '检定次数',
+                'description': '本次连续执行的D20资质检定次数',
+            },
+            'tMultiResults': {
+                'label': '多次结果列表',
+                'description': '逐次D20检定的计算与成败明细',
+            },
+            'tSkillExpr': {
+                'label': '资质表达式',
+                'description': '替换技能后的资质表达式展示文本',
+            },
+            'tAptitude': {
+                'label': '初始资质值',
+                'description': '预解析得到的初始资质加值数值',
+            },
+            'tChaosChange': {
+                'label': '混沌变化片段',
+                'description': '多次检定累计产生的混沌增量文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTRAResultMultiAtOther': {
+        'note': '【.tra】代骰指令；代他人多次D20资质检定',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tRollTimes': {
+                'label': '检定次数',
+                'description': '本次连续执行的D20资质检定次数',
+            },
+            'tMultiResults': {
+                'label': '多次结果列表',
+                'description': '逐次D20检定的计算与成败明细',
+            },
+            'tSkillExpr': {
+                'label': '资质表达式',
+                'description': '替换技能后的资质表达式展示文本',
+            },
+            'tAptitude': {
+                'label': '初始资质值',
+                'description': '预解析得到的初始资质加值数值',
+            },
+            'tChaosChange': {
+                'label': '混沌变化片段',
+                'description': '多次检定累计产生的混沌增量文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTRAError': {
+        'note': '【.tra】指令；D20资质检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '当前检定对象的人物卡或用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': 'D20资质检定解析或执行失败的原因',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMSShow': {
+        'note': '【.ms】知情人扩展；查看当前踪迹值',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTraceValue': {
+                'label': '当前踪迹值',
+                'description': '当前群组或会话保存的踪迹数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMSChange': {
+        'note': '【.ms】知情人扩展；踪迹值变更结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tOldTrace': {
+                'label': '原踪迹值',
+                'description': '变更前的踪迹数值',
+            },
+            'tNewTrace': {
+                'label': '新踪迹值',
+                'description': '变更后的踪迹数值',
+            },
+            'tExprDetail': {
+                'label': '表达式详情',
+                'description': '使用表达式变更时的计算过程附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMBShow': {
+        'note': '【.mb】知情人扩展；查看当前修正值',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tModValue': {
+                'label': '当前修正值',
+                'description': '当前群组或会话保存的修正数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strMBChange': {
+        'note': '【.mb】知情人扩展；修正值变更结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tOldMod': {
+                'label': '原修正值',
+                'description': '变更前的修正数值',
+            },
+            'tNewMod': {
+                'label': '新修正值',
+                'description': '变更后的修正数值',
+            },
+            'tExprDetail': {
+                'label': '表达式详情',
+                'description': '使用表达式变更时的计算过程附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFRResult': {
+        'note': '【.fr】知情人扩展；知情人检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tSkillDetail': {
+                'label': '资质详情',
+                'description': '本次检定解析出的资质值过程文本',
+            },
+            'tDiceResult': {
+                'label': '骰子结果',
+                'description': '4D4掷骰、过载变化及补骰D4详情',
+            },
+            'tBurnout': {
+                'label': '过载提示',
+                'description': '存在过载时的过载次数展示文本',
+            },
+            'tThreeCount': {
+                'label': '3计数片段',
+                'description': '本次检定骰出3与过载变化的统计文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '知情人检定成败及完美凝固判定文案',
+            },
+            'tTraceChange': {
+                'label': '踪迹变化片段',
+                'description': '本次检定产生踪迹变化时的附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFRResultAtOther': {
+        'note': '【.fr】知情人扩展；代他人知情人检定结果',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tSkillDetail': {
+                'label': '资质详情',
+                'description': '本次检定解析出的资质值过程文本',
+            },
+            'tDiceResult': {
+                'label': '骰子结果',
+                'description': '4D4掷骰、过载变化及补骰D4详情',
+            },
+            'tBurnout': {
+                'label': '过载提示',
+                'description': '存在过载时的过载次数展示文本',
+            },
+            'tThreeCount': {
+                'label': '3计数片段',
+                'description': '本次检定骰出3与过载变化的统计文本',
+            },
+            'tSkillCheckReasult': {
+                'label': '检定结果',
+                'description': '知情人检定成败及完美凝固判定文案',
+            },
+            'tTraceChange': {
+                'label': '踪迹变化片段',
+                'description': '本次检定产生踪迹变化时的附加文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFRResultMulti': {
+        'note': '【.fr】知情人扩展；多次知情人检定结果',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRollTimes': {
+                'label': '检定次数',
+                'description': '本次连续执行的知情人检定次数',
+            },
+            'tMultiResults': {
+                'label': '多次结果列表',
+                'description': '逐次知情人检定的骰点与成败明细',
+            },
+            'tSkillDetail': {
+                'label': '资质详情',
+                'description': '本次检定解析出的资质值过程文本',
+            },
+            'tTraceChange': {
+                'label': '踪迹变化片段',
+                'description': '多次检定累计产生的踪迹增量文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFRResultMultiAtOther': {
+        'note': '【.fr】知情人扩展；代他人多次知情人检定',
+        'fields': {
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tName': {
+                'label': '目标人物卡名称',
+                'description': '被代骰对象的人物卡或用户名称',
+            },
+            'tUserName01': {
+                'label': '目标用户名称',
+                'description': '被代骰对象的用户名称',
+            },
+            'tRollTimes': {
+                'label': '检定次数',
+                'description': '本次连续执行的知情人检定次数',
+            },
+            'tMultiResults': {
+                'label': '多次结果列表',
+                'description': '逐次知情人检定的骰点与成败明细',
+            },
+            'tSkillDetail': {
+                'label': '资质详情',
+                'description': '本次检定解析出的资质值过程文本',
+            },
+            'tTraceChange': {
+                'label': '踪迹变化片段',
+                'description': '多次检定累计产生的踪迹增量文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strFRError': {
+        'note': '【.fr】知情人扩展；知情人检定错误提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '错误详情',
+                'description': '知情人检定解析或执行失败的原因说明',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     'ta': '''【三角机构检定】
 .ta(c)(g)(s)(b数字)(p数字)(资质/数值) (@其他人)

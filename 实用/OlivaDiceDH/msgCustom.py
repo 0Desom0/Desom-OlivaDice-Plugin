@@ -167,6 +167,449 @@ dictStrCustomNote = {
     'strPressureAlreadyZero': '【.dd】指令\n压力已为0提示',
 }
 
+dictReplyFields = {
+    'strDDResult': {
+        'note': '【.dd】二元骰检定结果',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tChallengeReason': {'label': '检定原因片段', 'description': '本次检定的原因展示文本'},
+            'tDifficultyDisplay': {'label': '难度显示片段', 'description': '本次检定的难度展示文本'},
+            'tDifficulty': {'label': '难度值', 'description': '本次检定设定的难度数值'},
+            'tHopeDice': {'label': '希望骰出目', 'description': '希望骰投掷出的点数'},
+            'tFearDice': {'label': '恐惧骰出目', 'description': '恐惧骰投掷出的点数'},
+            'tModifiersDetail': {'label': '修饰符详情', 'description': '本次生效修饰符汇总文本'},
+            'tHopeConsume': {'label': '希望消耗片段', 'description': '经历消耗希望的展示文本'},
+            'tHopeWarning': {'label': '希望不足警告', 'description': '跳过修饰符时的警告文本'},
+            'tTotalDisplay': {'label': '总点数显示', 'description': '含希望或恐惧标记的总点数'},
+            'tHelperInfo': {'label': '帮助者信息', 'description': '各帮助者消耗与结果汇总'},
+            'tHopeChange': {'label': '希望变化片段', 'description': '检定后希望点变化的文本'},
+            'tGMFearChange': {'label': 'GM恐惧变化', 'description': '恐惧结果时GM恐惧点变化文本'},
+            'tPressureChange': {'label': '压力变化片段', 'description': '大成功时压力点变化的文本'},
+            'tFinalResultText': {'label': '结果评价文本', 'description': '检定成败与希望恐惧评价文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strChallengeReason': {
+        'note': '【.dd / .ddr】检定原因显示片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tReason': {'label': '检定原因', 'description': '用户输入的本次检定原因'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strDifficultyDisplay': {
+        'note': '【.dd / .ddr】难度显示片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tDifficulty': {'label': '难度值', 'description': '本次检定设定的目标难度值'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strDDError': {
+        'note': '【.dd / .ddr】检定错误提示',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '人物卡名称；若无人物卡，则为用户名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tResult': {'label': '错误原因', 'description': '检定失败的具体错误说明'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strHopeResult': {
+        'note': '【.dd / .ddr】希望大于恐惧时的结果文案',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tHopeDice': {'label': '希望骰出目', 'description': '希望骰投掷出的点数'},
+            'tFearDice': {'label': '恐惧骰出目', 'description': '恐惧骰投掷出的点数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strFearResult': {
+        'note': '【.dd / .ddr】恐惧大于希望时的结果文案',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tHopeDice': {'label': '希望骰出目', 'description': '希望骰投掷出的点数'},
+            'tFearDice': {'label': '恐惧骰出目', 'description': '恐惧骰投掷出的点数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strModifiersDetail': {
+        'note': '【.dd / .ddr】修饰符详情片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tModifiers': {'label': '修饰符列表', 'description': '本次生效的修饰符汇总文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHopeConsume': {
+        'note': '【.dd / .ddr】希望消耗显示片段（含上限）',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tConsumed': {'label': '消耗希望数', 'description': '本次经历消耗的希望点数'},
+            'tOld': {'label': '原希望值', 'description': '消耗前的希望点数'},
+            'tNew': {'label': '新希望值', 'description': '消耗后的剩余希望点数'},
+            'tMax': {'label': '希望上限', 'description': '人物卡记录的希望上限'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHopeConsumeNoMax': {
+        'note': '【.dd / .ddr】希望消耗显示片段（无上限）',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tConsumed': {'label': '消耗希望数', 'description': '本次经历消耗的希望点数'},
+            'tOld': {'label': '原希望值', 'description': '消耗前的希望点数'},
+            'tNew': {'label': '新希望值', 'description': '消耗后的剩余希望点数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHopeWarning': {
+        'note': '【.dd / .ddr】希望不足跳过修饰符警告片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tSkipped': {'label': '跳过修饰符', 'description': '因希望不足而跳过的修饰符'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHopeChange': {
+        'note': '【.dd】希望点变化片段（含上限）',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tOld': {'label': '原希望值', 'description': '变化前的希望点数'},
+            'tNew': {'label': '新希望值', 'description': '变化后的希望点数'},
+            'tMax': {'label': '希望上限', 'description': '人物卡记录的希望上限'},
+            'tDetail': {'label': '变化说明', 'description': '本次希望增加的数值与来源'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHopeChangeNoMax': {
+        'note': '【.dd】希望点变化片段（无上限）',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tOld': {'label': '原希望值', 'description': '变化前的希望点数'},
+            'tNew': {'label': '新希望值', 'description': '变化后的希望点数'},
+            'tDetail': {'label': '变化说明', 'description': '本次希望增加的数值与来源'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHopeAlreadyMax': {
+        'note': '【.dd】希望点已达上限提示片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tOld': {'label': '当前希望值', 'description': '当前已达上限的希望点数'},
+            'tMax': {'label': '希望上限', 'description': '人物卡记录的希望上限'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPressureChange': {
+        'note': '【.dd】压力点变化片段（含上限）',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tOld': {'label': '原压力值', 'description': '变化前的压力点数'},
+            'tNew': {'label': '新压力值', 'description': '变化后的压力点数'},
+            'tMax': {'label': '压力上限', 'description': '人物卡记录的压力上限'},
+            'tChange': {'label': '变化量', 'description': '带正负号的压力变化数值'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPressureChangeNoMax': {
+        'note': '【.dd】压力点变化片段（无上限）',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tOld': {'label': '原压力值', 'description': '变化前的压力点数'},
+            'tNew': {'label': '新压力值', 'description': '变化后的压力点数'},
+            'tChange': {'label': '变化量', 'description': '带正负号的压力变化数值'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strPressureAlreadyZero': {
+        'note': '【.dd】压力已为 0 时的提示片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHelperSuccess': {
+        'note': '【.dd / .ddr】玩家帮助成功片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tHelperName': {'label': '帮助者名称', 'description': '提供帮助的角色人物卡名称'},
+            'tHelperHopeCurrent': {'label': '当前希望', 'description': '帮助后剩余希望及上限显示'},
+            'tHelperHopeChange': {'label': '希望消耗过程', 'description': '帮助者希望点扣减计算过程'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHelperFailNoCard': {
+        'note': '【.dd / .ddr】帮助失败（无人物卡）片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tHelperName': {'label': '帮助者名称', 'description': '缺少人物卡的帮助者昵称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strHelperFailNoHope': {
+        'note': '【.dd / .ddr】帮助失败（希望不足）片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tHelperName': {'label': '帮助者名称', 'description': '希望点不足的帮助者角色名称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strDDRResult': {
+        'note': '【.ddr】反应二元骰检定结果',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tChallengeReason': {'label': '检定原因片段', 'description': '本次检定的原因展示文本'},
+            'tDifficultyDisplay': {'label': '难度显示片段', 'description': '本次检定的难度展示文本'},
+            'tDifficulty': {'label': '难度值', 'description': '本次检定设定的难度数值'},
+            'tHopeDice': {'label': '希望骰出目', 'description': '希望骰投掷出的点数'},
+            'tFearDice': {'label': '恐惧骰出目', 'description': '恐惧骰投掷出的点数'},
+            'tModifiersDetail': {'label': '修饰符详情', 'description': '本次生效修饰符汇总文本'},
+            'tHopeConsume': {'label': '希望消耗片段', 'description': '经历消耗希望的展示文本'},
+            'tHopeWarning': {'label': '希望不足警告', 'description': '跳过修饰符时的警告文本'},
+            'tTotalDisplay': {'label': '总点数显示', 'description': '含希望或恐惧标记的总点数'},
+            'tHelperInfo': {'label': '帮助者信息', 'description': '各帮助者消耗与结果汇总'},
+            'tFinalResultText': {'label': '结果评价文本', 'description': '检定成败与希望恐惧评价文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strGMFearIncrease': {
+        'note': '【.dd】GM恐惧点增加片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tGMName': {'label': 'GM角色名', 'description': '增加恐惧点的GM人物卡名称'},
+            'tGMFearOld': {'label': '原恐惧点', 'description': '增加前的GM恐惧点数'},
+            'tGMFearNew': {'label': '新恐惧点', 'description': '增加后的GM恐惧点数'},
+            'tGMFearDisplay': {'label': '恐惧点显示', 'description': '当前恐惧点及上限展示文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strGMFearMax': {
+        'note': '【.dd】GM恐惧点达上限片段',
+        'fields': {
+            'tName': {'label': '人物卡名称', 'description': '当前检定角色的人物卡名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发检定的发送者昵称'},
+            'tGMName': {'label': 'GM角色名', 'description': '恐惧点达上限的GM人物卡名'},
+            'tGMFearOld': {'label': '原恐惧点', 'description': '变更前的GM恐惧点数'},
+            'tGMFearNew': {'label': '新恐惧点', 'description': '变更后的GM恐惧点数'},
+            'tGMFearDisplay': {'label': '恐惧点显示', 'description': '当前恐惧点及上限展示文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strGMSet': {
+        'note': '【.gm】设置本群GM成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '设为本群GM的用户昵称'},
+            'tCardName': {'label': 'GM人物卡名', 'description': '自动切换的GM人物卡名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strGMDel': {
+        'note': '【.gm del】卸任本群GM成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '卸任本群GM的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strGMClear': {
+        'note': '【.gm clr】清除本群所有GM记录提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strGMError': {
+        'note': '【.gm】GM管理错误提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tResult': {'label': '错误原因', 'description': 'GM管理失败的具体原因'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookStart': {
+        'note': '【.cook】开始烹饪游戏结果',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tDiceList': {'label': '出目列表', 'description': '本轮投掷的全部骰子出目'},
+            'tRound': {'label': '当前轮次', 'description': '当前烹饪游戏的轮数'},
+            'tPairResult': {'label': '配对结果', 'description': '本轮骰子配对与未配对汇总'},
+            'tCurrentScore': {'label': '当前风味分', 'description': '当前累计的烹饪风味得分'},
+            'tAvailableFaces': {'label': '可移除骰面', 'description': '未配对骰子的可用骰面列表'},
+            'tNextStep': {'label': '下一步提示', 'description': '引导继续移除骰子的提示文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookContinue': {
+        'note': '【.cook rm】烹饪游戏继续结果',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tRemovedDice': {'label': '已移除骰子', 'description': '本次移除的骰子面数与点数'},
+            'tRemainingCount': {'label': '剩余骰子数', 'description': '本轮重新投掷后剩余的骰子数'},
+            'tDiceList': {'label': '重投出目', 'description': '剩余未配对骰子的最新出目'},
+            'tRound': {'label': '当前轮次', 'description': '当前烹饪游戏的轮数'},
+            'tPairResult': {'label': '配对结果', 'description': '本轮骰子配对与未配对汇总'},
+            'tCurrentScore': {'label': '当前风味分', 'description': '当前累计的烹饪风味得分'},
+            'tAvailableFaces': {'label': '可移除骰面', 'description': '未配对骰子的可用骰面列表'},
+            'tNextStep': {'label': '下一步提示', 'description': '引导继续移除骰子的提示文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookEnd': {
+        'note': '【.cook rm】烹饪游戏结束结果',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tRemovedDice': {'label': '已移除骰子', 'description': '本次移除的骰子面数与点数'},
+            'tRemainingCount': {'label': '剩余骰子数', 'description': '结束时剩余的未配对骰子数'},
+            'tDiceList': {'label': '剩余出目', 'description': '结束时剩余未配对骰子出目'},
+            'tRound': {'label': '当前轮次', 'description': '结束时的烹饪游戏总轮数'},
+            'tPairResult': {'label': '配对结果', 'description': '最后一轮的配对结果汇总'},
+            'tFinalScore': {'label': '最终风味分', 'description': '烹饪结束时的最终总风味分'},
+            'tScoreComment': {'label': '风味评价', 'description': '根据最终得分生成的评价文案'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookError': {
+        'note': '【.cook】烹饪游戏异常错误提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tErrorMsg': {'label': '错误信息', 'description': '烹饪处理异常时的错误说明'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookScoreLow': {
+        'note': '【.cook】低分风味评价文案',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tFinalScore': {'label': '最终风味分', 'description': '烹饪结束时的最终总风味分'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookScoreMid': {
+        'note': '【.cook】中等风味评价文案',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tFinalScore': {'label': '最终风味分', 'description': '烹饪结束时的最终总风味分'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookScoreHigh': {
+        'note': '【.cook】高分风味评价文案',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tFinalScore': {'label': '最终风味分', 'description': '烹饪结束时的最终总风味分'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookPairSuccess': {
+        'note': '【.cook】配对成功汇总片段',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tPairCount': {'label': '配对组数', 'description': '本轮成功配对的骰子组数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookPairDetail': {
+        'note': '【.cook】单组配对详情片段',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tPairValue': {'label': '配对点数', 'description': '该组配对骰子的点数及得分'},
+            'tPairCount': {'label': '配对组数', 'description': '本轮成功配对的骰子组数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookPairNone': {
+        'note': '【.cook】本轮无配对提示片段',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookUnpaired': {
+        'note': '【.cook】未配对骰子数量片段',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tUnpairedCount': {'label': '未配对数量', 'description': '本轮未能配对的骰子颗数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookAllUsed': {
+        'note': '【.cook】骰子全部配对用尽提示片段',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strCookErrorFormat': {
+        'note': '【.cook】参数格式错误提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookErrorNoGame': {
+        'note': '【.cook rm】无进行中烹饪游戏提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookErrorNoDice': {
+        'note': '【.cook rm】未找到指定骰面提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tRemoveFace': {'label': '目标骰面', 'description': '请求移除但不存在的骰子面数'},
+            'tAvailableFaces': {'label': '可移除骰面', 'description': '当前允许移除的骰面列表'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCookNextStep': {
+        'note': '【.cook】下一步操作提示片段',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAvailableFaces': {'label': '可移除骰面', 'description': '当前允许移除的骰面列表'},
+        },
+        'capabilities': ['core_format'],
+    },
+}
+
 dictHelpDocTemp = {
     '匕首之心': '''【匕首之心模块 - 总帮助】
 

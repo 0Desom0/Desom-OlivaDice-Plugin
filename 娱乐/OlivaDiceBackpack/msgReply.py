@@ -85,6 +85,7 @@ def data_init(plugin_event, Proc):
     
     # 数据初始化
     OlivaDiceBackpack.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDiceBackpack.msgCustomManager.register_webui_reply_fields(Proc)
 
 def load_config(bot_hash):
     """加载配置文件"""

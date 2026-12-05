@@ -76,6 +76,302 @@ dictStrCustomNote = {
     'tDescriptionPreviewLimit': '【配置参数】描述预览字数上限\n默认: 50',
 }
 
+dictReplyFields = {
+    'strNinjutsuUpdateComplete': {
+        'note': '【.忍术 更新】更新忍术数据库成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tNinjutsuCount': {
+                'label': '忍术总数',
+                'description': '本次更新入库的忍术条目总数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuClearComplete': {
+        'note': '【.忍术 清空】清空忍术数据库完成时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuNotFound': {
+        'note': '【.忍术 信息 / 释放】未匹配到忍术且无搜索结果时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuNotFoundTrySearch': {
+        'note': '【.忍术】未找到忍术时尝试搜索的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strNinjutsuInfo': {
+        'note': '【.忍术 信息】查询单个忍术详情时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tNinjutsuName': {
+                'label': '忍术名称',
+                'description': '命中忍术的名称',
+            },
+            'tNinjutsuDescription': {
+                'label': '忍术简介',
+                'description': '忍术的完整描述文本',
+            },
+            'tNinjutsuUrl': {
+                'label': '忍术链接',
+                'description': '忍法帖对应忍术的详情页地址',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuNoAudio': {
+        'note': '【.忍术 释放】命中忍术暂无可用音频时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuSearchNoResult': {
+        'note': '【.忍术 搜索】未搜索到相关忍术时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuSearchResultTitle': {
+        'note': '【.忍术 搜索】搜索结果列表的开头标题片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strNinjutsuSearchResultItem': {
+        'note': '【.忍术 搜索】搜索结果中每条忍术的拼接片段',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tNinjutsuName': {
+                'label': '忍术名称',
+                'description': '命中忍术的名称',
+            },
+            'tNinjutsuDescription': {
+                'label': '忍术简介',
+                'description': '按上限截断后的忍术简介文本',
+            },
+        },
+        'capabilities': ['core_format'],
+    },
+    'strNinjutsuUpdateError': {
+        'note': '【.忍术 更新】更新忍术数据库失败时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tError': {
+                'label': '错误信息',
+                'description': '操作失败时的异常详情文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuNetworkError': {
+        'note': '【.忍术 释放】拉取在线忍术音频失败时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tError': {
+                'label': '错误信息',
+                'description': '操作失败时的异常详情文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuDownloadStart': {
+        'note': '【.忍术 下载】开始批量下载忍术音频时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTotalJutsu': {
+                'label': '忍术总数',
+                'description': '待处理忍术数据库中的条目总数',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuDownloadComplete': {
+        'note': '【.忍术 下载】批量下载忍术音频完成时的汇总回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTotalJutsu': {
+                'label': '忍术总数',
+                'description': '待处理忍术数据库中的条目总数',
+            },
+            'tSuccessCount': {
+                'label': '成功数量',
+                'description': '成功下载音频的忍术数量',
+            },
+            'tFailCount': {
+                'label': '失败数量',
+                'description': '音频下载失败的忍术数量',
+            },
+            'tTotalAudio': {
+                'label': '音频总数',
+                'description': '本次累计已存在的音频文件总数',
+            },
+            'tAudioDir': {
+                'label': '音频目录',
+                'description': '本地忍术音频的保存路径',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuDownloadError': {
+        'note': '【.忍术 下载】批量下载音频发生异常时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tError': {
+                'label': '错误信息',
+                'description': '操作失败时的异常详情文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuConfigInfo': {
+        'note': '【.忍术 配置】查看当前生效配置参数时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tMatchLevel': {
+                'label': '匹配等级',
+                'description': '当前生效的匹配等级编号与名称',
+            },
+            'tSearchLimit': {
+                'label': '搜索上限',
+                'description': '当前生效的搜索结果条数上限',
+            },
+            'tDescriptionPreviewLimit': {
+                'label': '预览字数上限',
+                'description': '当前生效的简介预览字数上限',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNinjutsuConfigInvalid': {
+        'note': '【.忍术 配置】配置参数无效时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'tMatchLevel': {
+        'note': '【配置参数】忍术名称匹配等级；0 严格、1 忽略标点、2 同音',
+        'fields': {},
+        'capabilities': [],
+    },
+    'tSearchLimit': {
+        'note': '【配置参数】忍术搜索结果条数上限，默认为 10',
+        'fields': {},
+        'capabilities': [],
+    },
+    'tDescriptionPreviewLimit': {
+        'note': '【配置参数】忍术搜索结果简介预览字数上限，默认为 50',
+        'fields': {},
+        'capabilities': [],
+    },
+}
+
 dictHelpDocTemp = {
     '忍术帮助': '''【忍术帮助】
 握握手，握握双手。

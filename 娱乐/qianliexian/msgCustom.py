@@ -32,6 +32,52 @@ dictStrCustomNote = {
     'strQlxError': '【。电】指令\n生成图片失败时的提示'
 }
 
+dictReplyFields = {
+    'strQlxEmpty': {
+        'note': '【.电】指令；未输入文字时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strQlxTooLong': {
+        'note': '【.电】指令；输入文字过长时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strQlxNoBase': {
+        'note': '【.电】指令；底图文件缺失时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strQlxError': {
+        'note': '【.电】指令；图片生成异常时的提示',
+        'fields': {
+            'tError': {
+                'label': '错误信息',
+                'description': '图片生成失败时的异常详情',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     '电所有人前列腺': '''【电所有人前列腺】
 使用命令: 。电[文字内容]

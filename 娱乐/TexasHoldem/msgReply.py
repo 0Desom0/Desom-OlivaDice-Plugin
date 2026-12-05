@@ -19,6 +19,7 @@ def data_init(plugin_event, Proc):
     TexasHoldem.function.get_texas_data_path()
     TexasHoldem.function.get_texas_images_path()
     TexasHoldem.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    TexasHoldem.msgCustomManager.register_webui_reply_fields(Proc)
 
 def unity_reply(plugin_event, Proc):
     OlivaDiceCore.userConfig.setMsgCount()

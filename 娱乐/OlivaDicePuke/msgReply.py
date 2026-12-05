@@ -463,6 +463,7 @@ def unity_init(plugin_event, Proc):
 
 def data_init(plugin_event, Proc):
     OlivaDicePuke.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDicePuke.msgCustomManager.register_webui_reply_fields(Proc)
     puke_manager.init_path()
 
 def unity_reply(plugin_event, Proc):

@@ -27,6 +27,14 @@ dictStrCustomNote = {
     'strBSQQForwardDetect': '【Buckshot】QQ 合并转发模式开关\n0=QQ开启合并转发；1=非转发；其他=按0处理',
 }
 
+dictReplyFields = {
+    'strBSQQForwardDetect': {
+        'note': '【Buckshot】QQ 合并转发模式开关；0 为合并转发，1 为普通发送',
+        'fields': {},
+        'capabilities': [],
+    },
+}
+
 dictHelpDocTemp = {
     '恶魔轮盘': '''【恶魔轮盘赌帮助】
 .bs 加入赌局 -- 加入游戏

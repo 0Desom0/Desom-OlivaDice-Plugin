@@ -137,6 +137,675 @@ dictStrCustomNote = {
     'strOnlyMasterCanGrant': '【权限不足】错误\n只有骰主可以授予或撤销权限',
 }
 
+dictReplyFields = {
+    'strContributionQuery': {
+        'note': '【.bag 贡献值】查询自己贡献值时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tContribution': {
+                'label': '当前贡献值',
+                'description': '当前账号持有的贡献值数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strContributionQueryOther': {
+        'note': '【.bag 贡献值 @某人】查询他人贡献值时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tContribution': {
+                'label': '当前贡献值',
+                'description': '目标账号持有的贡献值数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strContributionAdd': {
+        'note': '【.bag 贡献值 增加】为目标增加贡献值成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tAmount': {
+                'label': '增加数量',
+                'description': '本次增加的贡献值数量',
+            },
+            'tContribution': {
+                'label': '当前贡献值',
+                'description': '操作后目标持有的贡献值数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strContributionReduce': {
+        'note': '【.bag 贡献值 减少】减少目标贡献值成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tAmount': {
+                'label': '减少数量',
+                'description': '本次减少的贡献值数量',
+            },
+            'tContribution': {
+                'label': '当前贡献值',
+                'description': '操作后目标持有的贡献值数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strContributionDeduct': {
+        'note': '【.bag 贡献值 扣除】扣除自己贡献值成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tAmount': {
+                'label': '扣除数量',
+                'description': '本次扣除的贡献值数量',
+            },
+            'tContribution': {
+                'label': '当前贡献值',
+                'description': '扣除后账号剩余的贡献值数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strContributionInsufficient': {
+        'note': '【.bag 贡献值 扣除 / 购买】贡献值不足时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tRequired': {
+                'label': '所需贡献值',
+                'description': '本次操作需要消耗的贡献值',
+            },
+            'tCurrent': {
+                'label': '当前贡献值',
+                'description': '账号当前实际持有的贡献值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strContributionNegative': {
+        'note': '【.bag 贡献值】贡献值为负数时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strInventoryQuery': {
+        'note': '【.bag 背包】查询自己背包内容时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tInventory': {
+                'label': '背包清单',
+                'description': '格式化后的背包物品及数量列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strInventoryQueryOther': {
+        'note': '【.bag 背包 @某人】查询他人背包内容时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tInventory': {
+                'label': '背包清单',
+                'description': '格式化后的目标背包物品列表',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strInventoryEmpty': {
+        'note': '【.bag 背包】自己背包为空时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strInventoryEmptyOther': {
+        'note': '【.bag 背包】他人背包为空时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strItemAdd': {
+        'note': '【.bag 背包 添加】为目标添加物品成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tItem': {
+                'label': '物品名称',
+                'description': '本次添加的物品名称',
+            },
+            'tAmount': {
+                'label': '添加数量',
+                'description': '本次添加的物品数量',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strItemRemove': {
+        'note': '【.bag 背包 删除】移除目标物品成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tItem': {
+                'label': '物品名称',
+                'description': '本次移除的物品名称',
+            },
+            'tAmount': {
+                'label': '移除数量',
+                'description': '本次移除的物品数量',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strItemNotEnough': {
+        'note': '【.bag 背包 删除】目标持有物品数量不足时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被指定操作目标的用户昵称',
+            },
+            'tItem': {
+                'label': '物品名称',
+                'description': '待移除的物品名称',
+            },
+            'tCurrent': {
+                'label': '当前数量',
+                'description': '目标背包当前持有的物品数量',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strItemNotExist': {
+        'note': '【.bag 背包】目标未持有指定物品时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strShopList': {
+        'note': '【.bag 商店】查看商店商品列表时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tShopList': {
+                'label': '商品列表',
+                'description': '格式化后的商店商品清单',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strShopEmpty': {
+        'note': '【.bag 商店】商店暂无商品时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strPurchaseSuccess': {
+        'note': '【.bag 购买】购买商店商品成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '商品名称',
+                'description': '本次购买的商品名称',
+            },
+            'tAmount': {
+                'label': '购买数量',
+                'description': '本次购买的商品数量',
+            },
+            'tCost': {
+                'label': '消耗贡献值',
+                'description': '本次购买实际消耗的贡献值总额',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPurchaseFailed': {
+        'note': '【.bag 购买】购买失败时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strItemNotInShop': {
+        'note': '【.bag 购买】指定商品不在商店中时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '商品名称',
+                'description': '命令中指定的商品名称',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strItemUseSuccess': {
+        'note': '【.bag 使用】使用道具成功时的保留回复',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strItemUseFailed': {
+        'note': '【.bag 使用】使用道具失败时的保留提示',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strItemNotUsable': {
+        'note': '【.bag 使用】指定道具暂无使用功能时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '道具名称',
+                'description': '本次尝试使用的道具名称',
+            },
+            'tReason': {
+                'label': '原因说明',
+                'description': '道具当前暂无使用功能的说明文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strItemNotInInventory': {
+        'note': '【.bag 使用】背包中未持有指定道具时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '道具名称',
+                'description': '本次尝试使用的道具名称',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBlindboxDraw': {
+        'note': '【.bag 使用 道具盲盒】单抽开启盲盒时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '抽奖结果',
+                'description': '本次开启盲盒的奖品汇总文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBlindboxDrawMultiple': {
+        'note': '【.bag 使用 道具盲盒】五连或十连开启盲盒时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCount': {
+                'label': '抽取次数',
+                'description': '本次连续开启盲盒的次数',
+            },
+            'tResult': {
+                'label': '抽奖结果',
+                'description': '本次开启盲盒的奖品汇总文本',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBlindboxNotEnough': {
+        'note': '【.bag 使用 道具盲盒】盲盒持有数量不足时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tCount': {
+                'label': '所需数量',
+                'description': '本次抽奖所需的盲盒数量',
+            },
+            'tType': {
+                'label': '抽奖模式',
+                'description': '本次请求的盲盒抽取模式名称',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBlindboxInvalidCommand': {
+        'note': '【.bag 使用 道具盲盒】抽奖参数无效时的用法提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBlindboxSimulation': {
+        'note': '【.bag 使用 道具盲盒 模拟一万连】概率模拟结果回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tResult': {
+                'label': '模拟结果',
+                'description': '模拟一万连抽奖的奖品统计结果',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBlindboxWeightError': {
+        'note': '【.bag 使用 道具盲盒】奖池总权重校验异常时的提示',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTotal': {
+                'label': '总权重百分比',
+                'description': '当前盲盒奖品配置的总权重数值',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPermissionDenied': {
+        'note': '【.bag】缺少管理或骰主权限时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strNoTarget': {
+        'note': '【.bag】命令中缺少目标用户艾特时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strInvalidAmount': {
+        'note': '【.bag】输入数量无效或非正整数时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strInvalidCommand': {
+        'note': '【.bag】子命令参数格式有误时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strPermissionGranted': {
+        'note': '【.bag 权限 授予】授予背包管理权限成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被授予背包管理权限的用户昵称',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPermissionRevoked': {
+        'note': '【.bag 权限 撤销】撤销背包管理权限成功时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tTargetName': {
+                'label': '目标用户名称',
+                'description': '被撤销背包管理权限的用户昵称',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPermissionList': {
+        'note': '【.bag 权限 列表】查看已授权管理员列表时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tAdminList': {
+                'label': '授权用户列表',
+                'description': '已授予背包管理权限的用户清单',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strPermissionListEmpty': {
+        'note': '【.bag 权限 列表】当前无授权管理员时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strOnlyMasterCanGrant': {
+        'note': '【.bag 权限】非骰主尝试管理背包权限时的提示',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strGlobalItemAdd': {
+        'note': '【.bag 背包 全体发放】全体发放物品完成时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '物品名称',
+                'description': '本次全体发放的物品名称',
+            },
+            'tAmount': {
+                'label': '发放数量',
+                'description': '本次向每位成员发放的物品数量',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strGlobalItemRemove': {
+        'note': '【.bag 背包 全体删除】全员成功移除物品时的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '物品名称',
+                'description': '本次全体移除的物品名称',
+            },
+            'tAmount': {
+                'label': '移除数量',
+                'description': '本次向每位成员移除的物品数量',
+            },
+            'tSkipCount': {
+                'label': '跳过人数',
+                'description': '因物品不足而被跳过的成员数量',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strGlobalItemRemoveSkip': {
+        'note': '【.bag 背包 全体删除】跳过部分不足成员后的回复',
+        'fields': {
+            'tName': {
+                'label': '人物卡名称',
+                'description': '人物卡名称；若无人物卡，则为用户名称',
+            },
+            'tUserName': {
+                'label': '用户名称',
+                'description': '当前上下文的用户名称；通常是发送者。',
+            },
+            'tItem': {
+                'label': '物品名称',
+                'description': '本次全体移除的物品名称',
+            },
+            'tAmount': {
+                'label': '移除数量',
+                'description': '本次向每位成员移除的物品数量',
+            },
+            'tSkipCount': {
+                'label': '跳过人数',
+                'description': '因物品不足而被跳过的成员数量',
+            },
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     'bag': '''【背包系统】
 (-) .bag 贡献值 - 查询自己的贡献值

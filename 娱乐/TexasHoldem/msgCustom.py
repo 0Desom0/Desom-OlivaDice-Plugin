@@ -376,6 +376,950 @@ dictStrCustomNote = {
 }
 
 
+dictReplyFields = {
+    # 发送与图片渲染配置
+    'strTHSendMode': {
+        'note': '【德州扑克配置】发送模式（1为纯文本，0或其它为转图片）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgBgStart': {
+        'note': '【德州扑克配置】图片渐变背景起始色（十六进制色值）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgBgEnd': {
+        'note': '【德州扑克配置】图片渐变背景结束色（十六进制色值）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgTextDark': {
+        'note': '【德州扑克配置】浅色背景下的文字颜色（十六进制色值）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgTextLight': {
+        'note': '【德州扑克配置】深色背景下的文字颜色（十六进制色值）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgFontSize': {
+        'note': '【德州扑克配置】图片渲染字体字号',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgMaxWidth': {
+        'note': '【德州扑克配置】图片最大宽度像素值',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgPadding': {
+        'note': '【德州扑克配置】图片内边距像素值',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgLineSpacing': {
+        'note': '【德州扑克配置】图片行间距像素值',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgStrokeWidth': {
+        'note': '【德州扑克配置】图片文字描边宽度像素值',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHImgCacheLimit': {
+        'note': '【德州扑克配置】图片缓存保留上限数量',
+        'fields': {},
+        'capabilities': [],
+    },
+
+    # 通用/错误
+    'strTHErrNotInGroup': {
+        'note': '【.dz / .th】私聊使用群聊指令时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrRoomNotFound': {
+        'note': '【.dz 加入 / .dz 开始】本群未建局时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrAlreadyPlaying': {
+        'note': '【.dz 加入 / .dz 开始】对局已开始时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrNotPlaying': {
+        'note': '【.dz 局势 / .dz 结束 / .dz 踢】未开局时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrNoPermission': {
+        'note': '【.dz 解散 / .dz stop / .dz 踢】权限不足时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrInvalidNumber': {
+        'note': '【.dz】参数数字非法时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrInvalidSeat': {
+        'note': '【.dz 踢】目标座位号无效时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrNotYourTurn': {
+        'note': '【.dz】轮次不符无法行动时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrSeatNotFoundForUser': {
+        'note': '【.dz 离场】未找到当前可操作座位时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrActionNotAllowed': {
+        'note': '【.dz】当前阶段不允许该操作时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrRaiseTooSmall': {
+        'note': '【.dz 加】加注金额低于最小加注时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tMinRaise': {'label': '最小加注', 'description': '本轮允许的最小加注增量'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrBetTooSmall': {
+        'note': '【.dz 下】下注金额低于大盲注时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tBB': {'label': '大盲注', 'description': '本桌大盲注与最小下注额'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+
+    # 建局/入场
+    'strTHCreateSuccess': {
+        'note': '【.dz 创建】创建德州扑克房间成功时的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tBaseStake': {'label': '基础筹码', 'description': '房间设定的默认入场筹码数'},
+            'tSB': {'label': '小盲注', 'description': '按基础筹码计算的小盲注额'},
+            'tBB': {'label': '大盲注', 'description': '按基础筹码计算的大盲注额'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHCreateFailStake': {
+        'note': '【.dz 创建】基础筹码不符合 1000 倍数要求时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHCreateFailRoomExists': {
+        'note': '【.dz 创建】本群已有房间时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHJoinSuccess': {
+        'note': '【.dz 加入】玩家加入房间成功时的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '加入房间的玩家昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '分配给该玩家的座位编号'},
+            'tChips': {'label': '携带筹码', 'description': '玩家入场携带的初始筹码数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHJoinFailChips': {
+        'note': '【.dz 加入】入场筹码未大于大盲注时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tBB': {'label': '大盲注', 'description': '本桌大盲注金额'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHJoinFailFull': {
+        'note': '【.dz 加入】座位已满 10 人时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHQuitSuccess': {
+        'note': '【.dz 退出】开局前退出座位成功时的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '已退出的座位编号'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHQuitFailNoSeat': {
+        'note': '【.dz 退出】无可退出座位时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHDismissSuccess': {
+        'note': '【.dz 解散】开局前解散房间成功时的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHStartFailNeedPlayers': {
+        'note': '【.dz 开始】人数不足 2 人无法开局时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHStartSuccess': {
+        'note': '【.dz 开始】开局发牌并扣盲注后的公告',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAtAll': {'label': '全员提及', 'description': '拼接后的所有相关玩家艾特文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+
+    # 私聊看牌
+    'strTHPrivateCardsHeader': {
+        'note': '【.dz 开始 / .dz 看牌】私聊底牌消息头部行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tGroupId': {'label': '来源群号', 'description': '当前对局所在的群号'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPrivateCardsSeatLine': {
+        'note': '【.dz 开始 / .dz 看牌】私聊底牌消息座位信息行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '该底牌所属的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '该座位玩家的昵称'},
+            'tRoleText': {'label': '座位位置', 'description': '该座位本手的牌桌位置名称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPrivateCardsCardsLine': {
+        'note': '【.dz 开始 / .dz 看牌】私聊底牌消息底牌展示行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tHandCards': {'label': '底牌', 'description': '该座位分得的两张底牌文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPrivateCardsFooter': {
+        'note': '【.dz 开始 / .dz 看牌】私聊底牌消息尾部提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHCardsFailNotDealt': {
+        'note': '【.dz 看牌】对局未开始或未发牌时的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHErrNeedFriendForPrivate': {
+        'note': '【.dz 加入】QQ 平台未加好友无法私聊发牌的提示',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+
+    # 操作/离场/踢人/强制结束/结束开关
+    'strTHLeaveSuccess': {
+        'note': '【.dz 离场】玩家对局中主动离场的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '离场玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '离场玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '离场座位本手的牌桌位置名称'},
+            'tSeatTurnMark': {'label': '回合标记', 'description': '当前行动座位的回合标记文本'},
+            'tForfeit': {'label': '充公筹码', 'description': '离场时充公进入底池的筹码数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHKickSuccess': {
+        'note': '【.dz 踢】管理员踢出指定座位的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '被踢玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '被踢玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '被踢座位本手的牌桌位置名称'},
+            'tSeatTurnMark': {'label': '回合标记', 'description': '被踢座位为行动位时的回合标记'},
+            'tForfeit': {'label': '充公筹码', 'description': '被踢时充公进入底池的筹码数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHStopSuccess': {
+        'note': '【.dz stop】强制结束并销毁本群对局数据的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHEndFlagSet': {
+        'note': '【.dz 结束】开启本手结束后终局结算开关的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHEndFlagUnset': {
+        'note': '【.dz 结束】关闭结束开关继续下一手的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+
+    # 局势面板
+    'strTHStatusHeader': {
+        'note': '【.dz 局势 / .dz list】局势面板顶部筹码信息行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tPot': {'label': '底池', 'description': '本手当前累计底池总额'},
+            'tMinRaise': {'label': '最小加注', 'description': '当前轮允许的最小加注增量'},
+            'tMinCall': {'label': '最小跟注', 'description': '本街当前最高下注额'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHStatusCommunity': {
+        'note': '【.dz 局势 / .dz list】局势面板公共牌与街名行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tCommunityCards': {'label': '公共牌', 'description': '当前阶段已翻开的公共牌文本'},
+            'tStreetText': {'label': '当前街名', 'description': '当前所处下注轮次的街名文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHStatusSeparator': {
+        'note': '【.dz 局势 / .dz list】局势面板分隔线文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHStatusSeatLine1': {
+        'note': '【.dz 局势 / .dz list】局势面板座位信息首行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '该玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '该座位玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '该座位本手的牌桌位置名称'},
+            'tSeatTurnMark': {'label': '回合标记', 'description': '当前行动座位的回合标记文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHStatusSeatLine2': {
+        'note': '【.dz 局势 / .dz list】局势面板座位信息次行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatChips': {'label': '剩余筹码', 'description': '该玩家当前持有的筹码数量'},
+            'tSeatActionText': {'label': '动作状态', 'description': '该玩家本街的行动状态文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHStatusTurnLine': {
+        'note': '【.dz 局势 / .dz list】局势面板当前行动提示行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tTurnSeatId': {'label': '行动座位号', 'description': '当前轮到行动的座位编号'},
+            'tTurnName': {'label': '行动玩家', 'description': '当前轮到行动的玩家昵称'},
+            'tTurnRoleText': {'label': '行动者位置', 'description': '当前行动座位的牌桌位置名称'},
+            'tTurnAt': {'label': '行动者提及', 'description': '艾特当前行动玩家的 CQ 码文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHStatusCmdHint': {
+        'note': '【.dz 局势 / .dz list】局势面板底部指令提示行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tCmdHint': {'label': '指令提示', 'description': '当前行动者可用的指令文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHStatusBoard': {
+        'note': '【.dz 局势 / .dz list】局势面板整体模板',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tHeader': {'label': '顶部信息', 'description': '拼装后的底池与下注额信息行'},
+            'tCommunity': {'label': '公共牌行', 'description': '拼装后的公共牌与当前街名行'},
+            'tSep': {'label': '分隔线', 'description': '面板各区块之间的分隔线文本'},
+            'tSeatLines': {'label': '座位列表', 'description': '空行分隔后的全部座位信息块'},
+            'tTurnLine': {'label': '行动提示行', 'description': '轮到行动的座位提示行；无则为空'},
+            'tCmdLine': {'label': '指令提示行', 'description': '拼装后的底部可用指令提示行'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+
+    # 街名
+    'strTHStreetPreflop': {
+        'note': '【德州扑克术语】街名：翻牌前文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHStreetFlop': {
+        'note': '【德州扑克术语】街名：翻牌圈文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHStreetTurn': {
+        'note': '【德州扑克术语】街名：转牌圈文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHStreetRiver': {
+        'note': '【德州扑克术语】街名：河牌圈文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHStreetShowdown': {
+        'note': '【德州扑克术语】街名：摊牌阶段文本',
+        'fields': {},
+        'capabilities': [],
+    },
+
+    # 位置/角色
+    'strTHRoleDealer': {
+        'note': '【德州扑克术语】位置名称：庄家（BTN）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleDealerSB': {
+        'note': '【德州扑克术语】位置名称：两人局庄家兼小盲（BTN+SB）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleSB': {
+        'note': '【德州扑克术语】位置名称：小盲位（SB）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleBB': {
+        'note': '【德州扑克术语】位置名称：大盲位（BB）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleUTG': {
+        'note': '【德州扑克术语】位置名称：枪口位（UTG）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleUTG1': {
+        'note': '【德州扑克术语】位置名称：枪口加一位（UTG+1）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleUTG2': {
+        'note': '【德州扑克术语】位置名称：枪口加二位（UTG+2）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleMP': {
+        'note': '【德州扑克术语】位置名称：中间位（MP）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleMP1': {
+        'note': '【德州扑克术语】位置名称：中间位1（MP1）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleMP2': {
+        'note': '【德州扑克术语】位置名称：中间位2（MP2）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleHJ': {
+        'note': '【德州扑克术语】位置名称：劫持位（HJ）',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHRoleCO': {
+        'note': '【德州扑克术语】位置名称：关煞位（CO）',
+        'fields': {},
+        'capabilities': [],
+    },
+
+    # 座位动作显示
+    'strTHSeatActionPending': {
+        'note': '【.dz 局势】当前行动座位的待行动状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tNeedCall': {'label': '需跟注额', 'description': '该座位当前需要补齐的跟注筹码'},
+            'tOptCheck': {'label': '过牌选项', 'description': '过牌是否可用的提示文本'},
+            'tOptBet': {'label': '下注选项', 'description': '下注是否可用的提示文本'},
+            'tOptCall': {'label': '跟注选项', 'description': '含需跟注金额的跟注提示文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHSeatActionPendingBlind': {
+        'note': '【.dz 局势】已投盲注的行动座位待行动状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tNeedCall': {'label': '需跟注额', 'description': '该座位当前需要补齐的跟注筹码'},
+            'tOptCheck': {'label': '过牌选项', 'description': '过牌是否可用的提示文本'},
+            'tOptBet': {'label': '下注选项', 'description': '下注是否可用的提示文本'},
+            'tOptCall': {'label': '跟注选项', 'description': '含需跟注金额的跟注提示文本'},
+            'tBlindText': {'label': '盲注文本', 'description': '该座位已投入的大小盲注文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHSeatActionNone': {
+        'note': '【.dz 局势】座位本街暂未行动的状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHSeatActionNoneBlind': {
+        'note': '【.dz 局势】座位已投盲注但暂未行动的状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tBlindText': {'label': '盲注文本', 'description': '该座位已投入的大小盲注文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHSeatActionFolded': {
+        'note': '【.dz 局势】座位已弃牌的状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHSeatActionAllin': {
+        'note': '【.dz 局势】座位已全压的状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHSeatActionText': {
+        'note': '【.dz 局势】座位最近一次动作的状态片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tActionText': {'label': '动作内容', 'description': '该座位最近执行的动作文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+
+    # 待行动选项
+    'strTHPendingOptCheckOK': {
+        'note': '【.dz 局势】待行动过牌可用选项片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPendingOptCheckNO': {
+        'note': '【.dz 局势】待行动过牌不可用选项片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPendingOptBetOK': {
+        'note': '【.dz 局势】待行动下注可用选项片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPendingOptBetNO': {
+        'note': '【.dz 局势】待行动下注不可用选项片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHPendingOptCall': {
+        'note': '【.dz 局势】待行动跟注金额选项片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tNeedCall': {'label': '需跟注额', 'description': '当前需要补齐的跟注筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+
+    # 显示细节
+    'strTHTurnMark': {
+        'note': '【.dz 局势 / .dz 离场 / .dz 踢】当前行动座位标记片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHWinnersSep': {
+        'note': '【德州扑克结算】多名赢家之间的拼接分隔符',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHWinnerSeatName': {
+        'note': '【德州扑克结算】单个奖池赢家显示片段',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '赢家玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '赢家玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '赢家本手的牌桌位置名称'},
+            'tWinAmount': {'label': '赢得筹码', 'description': '该赢家从此奖池分得的筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+
+    # 动作文本
+    'strTHActionBlindSB': {
+        'note': '【.dz 局势】动作片段：小盲下注',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAmount': {'label': '小盲金额', 'description': '实际投入的小盲注筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionBlindBB': {
+        'note': '【.dz 局势】动作片段：大盲下注',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAmount': {'label': '大盲金额', 'description': '实际投入的大盲注筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionCheck': {
+        'note': '【.dz 局势】动作片段：过牌',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionCall': {
+        'note': '【.dz 局势】动作片段：跟注',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAmount': {'label': '跟注金额', 'description': '本次跟注投入的筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionBet': {
+        'note': '【.dz 局势】动作片段：下注',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAmount': {'label': '下注金额', 'description': '本次下注投入的筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionRaise': {
+        'note': '【.dz 局势】动作片段：加注',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAmount': {'label': '加注金额', 'description': '本次加注实际投入的筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionAllinAmount': {
+        'note': '【.dz 局势】动作片段：带金额全压',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tAmount': {'label': '全压金额', 'description': '本次全压投入的筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHActionFold': {
+        'note': '【.dz 局势】动作片段：弃牌',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+
+    # 回合结果/结算
+    'strTHHandEndSingle': {
+        'note': '【德州扑克结算】单人直接获胜时的结算行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tWinSeatId': {'label': '胜者座位号', 'description': '获胜玩家的座位编号'},
+            'tWinName': {'label': '胜者名称', 'description': '获胜玩家的昵称'},
+            'tWinAmount': {'label': '赢得筹码', 'description': '本手赢得的底池筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHHandEndShowdownHeader': {
+        'note': '【德州扑克结算】进入摊牌结算的顶部标题行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHShowdownRevealHeader': {
+        'note': '【德州扑克结算】摊牌明细区块标题行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHShowdownRevealLine': {
+        'note': '【德州扑克结算】摊牌单行明细预留模板',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHShowdownRevealFoldedLine': {
+        'note': '【德州扑克结算】已弃牌玩家摊牌单行预留模板',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHShowdownBoardLine': {
+        'note': '【德州扑克结算】摊牌明细的公共牌展示行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tBoardCards': {'label': '公共牌', 'description': '摊牌时的五张公共牌文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHShowdownSeatHoleLine': {
+        'note': '【德州扑克结算】摊牌明细中单个座位的底牌行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '该玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '该座位玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '该座位本手的牌桌位置名称'},
+            'tFoldMark': {'label': '弃牌标记', 'description': '已弃牌玩家标记；未弃牌则为空'},
+            'tHandCards': {'label': '底牌', 'description': '该座位的两张底牌文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHShowdownSeatMadeLine': {
+        'note': '【德州扑克结算】摊牌明细中座位的最佳五张凑牌行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '该玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '该座位玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '该座位本手的牌桌位置名称'},
+            'tBest5': {'label': '最佳五张', 'description': '按牌型顺序排好的最佳五张牌'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHShowdownSeatTypeLine': {
+        'note': '【德州扑克结算】摊牌明细中座位的牌型名称行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '该玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '该座位玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '该座位本手的牌桌位置名称'},
+            'tHandType': {'label': '牌型名称', 'description': '评估得出的最佳五张牌型名称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHHandEndPotLine': {
+        'note': '【德州扑克结算】单个奖池的分配明细行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tPotIndex': {'label': '奖池序号', 'description': '当前奖池从 1 开始的编号'},
+            'tPotLabel': {'label': '奖池名称', 'description': '底池、主池或边池名称标签'},
+            'tPotAmount': {'label': '奖池金额', 'description': '该奖池参与分配的总筹码数'},
+            'tWinnersText': {'label': '赢家列表', 'description': '拼接后的该奖池赢家与奖金文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHRefundLine': {
+        'note': '【德州扑克结算】未被跟注超额筹码的退还明细行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '收到退款玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '收到退款玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '该座位本手的牌桌位置名称'},
+            'tRefundAmount': {'label': '退还筹码', 'description': '未被跟注并退还的筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHFoldReveal': {
+        'note': '【.dz 弃】玩家弃牌时公开底牌的回复',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '弃牌玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '弃牌玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '弃牌座位本手的牌桌位置名称'},
+            'tHandCards': {'label': '底牌', 'description': '弃牌玩家公开的两张底牌文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHBrokeOut': {
+        'note': '【德州扑克结算】玩家筹码归零破产出局提示行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tSeatId': {'label': '座位号', 'description': '破产玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '破产玩家的昵称'},
+            'tSeatRoleText': {'label': '座位位置', 'description': '破产座位本手的牌桌位置名称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHGameOnlyOneLeft': {
+        'note': '【德州扑克结算】仅剩唯一存活玩家时的终局公告',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tWinSeatId': {'label': '胜者座位号', 'description': '最终留存玩家的座位编号'},
+            'tWinName': {'label': '胜者名称', 'description': '最终留存玩家的昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTHFinalRankingHeader': {
+        'note': '【.dz 结束】终局结算筹码排行榜标题行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strTHFinalRankingLine': {
+        'note': '【.dz 结束】终局结算筹码排行榜单行',
+        'fields': {
+            'tName': {'label': '玩家名称', 'description': '发送者游戏昵称、人物卡名或平台昵称'},
+            'tUserName': {'label': '用户名称', 'description': '当前上下文的用户名称；通常是发送者。'},
+            'tRankNo': {'label': '排名', 'description': '按剩余筹码排序的名次'},
+            'tSeatId': {'label': '座位号', 'description': '该玩家的座位编号'},
+            'tSeatName': {'label': '玩家名称', 'description': '该座位玩家的昵称'},
+            'tSeatChips': {'label': '最终筹码', 'description': '终局时该玩家的剩余筹码数'},
+        },
+        'capabilities': ['core_format'],
+    },
+
+    # 指令提示
+    'strTHCmdHintPreflop': {
+        'note': '【.dz 局势】翻牌前指令提示文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHCmdHintPreflopCheck': {
+        'note': '【.dz 局势】翻牌前可过牌时的指令提示文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHCmdHintPostflop': {
+        'note': '【.dz 局势】翻牌后指令提示文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHCmdHintPostflopCheck': {
+        'note': '【.dz 局势】翻牌后可过牌时的指令提示文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHCmdHintPostflopCheckBet': {
+        'note': '【.dz 局势】翻牌后可过牌可下注时的指令提示文本',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strTHCmdHintPostflopBet': {
+        'note': '【.dz 局势】翻牌后可下注时的指令提示文本',
+        'fields': {},
+        'capabilities': [],
+    },
+}
+
+
 dictHelpDocTemp = {
     'texas': '''【德州扑克】
 前缀：.dz 或 .th

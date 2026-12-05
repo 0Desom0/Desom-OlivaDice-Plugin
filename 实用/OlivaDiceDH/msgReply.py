@@ -116,6 +116,7 @@ def unity_init(plugin_event, Proc):
 def data_init(plugin_event, Proc):
     # 这里是数据初始化，通常用于加载数据等
     OlivaDiceDH.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDiceDH.msgCustomManager.register_webui_reply_fields(Proc)
 
 def unity_reply(plugin_event, Proc):
     _set_rd_record_context(plugin_event)

@@ -98,6 +98,7 @@ def unity_init(plugin_event, Proc):
 
 def data_init(plugin_event, Proc):
     OlivaDiceAnKa.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDiceAnKa.msgCustomManager.register_webui_reply_fields(Proc)
 
 def _safe_str(v):
     try:

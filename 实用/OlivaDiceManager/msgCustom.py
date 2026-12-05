@@ -89,6 +89,237 @@ dictStrCustomNote = {
     'strAtOtherPermissionDenied': '@他人但无权限时的回复',
 }
 
+# strForGroupOnly、strNeedAdmin、strAtOtherPermissionDenied 归属 OlivaDiceCore 内置声明，
+# 仅声明本插件自有的 29 个回复键，避免与官方内置键冲突导致整体注册失败。
+dictReplyFields = {
+    'strGroupNameSetSuccess': {
+        'note': '【.设置 群名】群名设置成功回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strGroupNameSetFailed': {
+        'note': '【.设置 群名】群名设置失败回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strAdminSetSuccess': {
+        'note': '【.设置 管理员 添加】设置管理员成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '被设为管理员的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAdminSetFailed': {
+        'note': '【.设置 管理员 添加】设置管理员失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '尝试设为管理员的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAdminRemoveSuccess': {
+        'note': '【.设置 管理员 移除】取消管理员成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '被取消管理员的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAdminRemoveFailed': {
+        'note': '【.设置 管理员 移除】取消管理员失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '尝试取消管理员的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAdminParamError': {
+        'note': '【.设置 管理员】缺少添加或移除参数回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strGroupBanSuccess': {
+        'note': '【.全员禁言】全员禁言设置成功回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strGroupBanFailed': {
+        'note': '【.全员禁言】全员禁言设置失败回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strGroupBanParamError': {
+        'note': '【.全员禁言】缺少开启或关闭参数回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strKickSuccess': {
+        'note': '【.踢出】踢出群成员成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '被踢出群聊的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strKickFailed': {
+        'note': '【.踢出】踢出群成员失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '尝试踢出群聊的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strLikeSuccess': {
+        'note': '【.点赞】点赞他人成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '获赞的目标用户昵称'},
+            'tContent': {'label': '点赞次数', 'description': '本次执行的点赞次数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strLikeSelfSuccess': {
+        'note': '【.点赞】点赞自己成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tContent': {'label': '点赞次数', 'description': '本次执行的点赞次数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strLikeFailed': {
+        'note': '【.点赞】点赞失败回复',
+        'fields': {
+            'tTargetName': {'label': '目标用户名称', 'description': '点赞失败的目标用户名称'},
+        },
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strCardSetSuccess': {
+        'note': '【.设置 名片】设置群名片成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '修改名片的目标用户昵称'},
+            'tContent': {'label': '群名片内容', 'description': '新设置的群名片文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strCardSetFailed': {
+        'note': '【.设置 名片】设置群名片失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '修改名片的目标用户昵称'},
+            'tContent': {'label': '群名片内容', 'description': '尝试设置的群名片文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTitleSetSuccess': {
+        'note': '【.设置 头衔】设置群头衔成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '设置头衔的目标用户昵称'},
+            'tContent': {'label': '群头衔内容', 'description': '新设置的群头衔文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTitleSetFailed': {
+        'note': '【.设置 头衔】设置群头衔失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '设置头衔的目标用户昵称'},
+            'tContent': {'label': '群头衔内容', 'description': '尝试设置的群头衔文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTitleRemoveSuccess': {
+        'note': '【.取消 头衔】取消群头衔成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '取消头衔的目标用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strTitleRemoveFailed': {
+        'note': '【.取消 头衔】取消群头衔失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '取消头衔的目标用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBanSuccess': {
+        'note': '【.禁言】禁言群成员成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '被禁言的目标用户昵称'},
+            'tContent': {'label': '禁言时长', 'description': '本次禁言的秒数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strBanFailed': {
+        'note': '【.禁言】禁言群成员失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '尝试禁言的目标用户昵称'},
+            'tContent': {'label': '禁言时长', 'description': '尝试禁言的秒数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strUnbanSuccess': {
+        'note': '【.取消 禁言】解除禁言成功回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '被解除禁言的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strUnbanFailed': {
+        'note': '【.取消 禁言】解除禁言失败回复',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tTargetName': {'label': '目标用户名称', 'description': '尝试解除禁言的用户昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strNoticeSuccess': {
+        'note': '【.设置 公告】群公告发布成功回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strNoticeFailed': {
+        'note': '【.设置 公告】群公告发布失败回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strNoTarget': {
+        'note': '【群管】未指定目标用户时的回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+    'strNoContent': {
+        'note': '【群管】内容为空时的回复',
+        'fields': {},
+        'capabilities': ['message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     '群管': '''【群管功能】
 (-/*) .设置 名片 [内容] [@某人/自己] - 设置群名片(用户给他人设置需要权限，设置自己不需要)

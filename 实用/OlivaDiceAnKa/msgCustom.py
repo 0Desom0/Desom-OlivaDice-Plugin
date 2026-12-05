@@ -135,6 +135,419 @@ dictStrCustomNote = {
     'strAnkaUnknownSubCommand': '【.anka】指令\n子命令不存在时的提示'
 }
 
+dictReplyFields = {
+    'strAnkaNoData': {
+        'note': '【.anka】当前群没有安价时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaNoActive': {
+        'note': '【.anka】当前没有活跃安价时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaListTitle': {
+        'note': '【.anka / .anka list】安价列表标题',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaListLine': {
+        'note': '【.anka / .anka list】安价列表明细行',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '该条安价的名称'},
+            'tAnkaCount': {'label': '选项数量', 'description': '该条安价当前的选项总数'},
+            'tAnkaCurrent': {'label': '当前标记', 'description': '选中为当前安价时的标记文本'},
+            'tAnkaActive': {'label': '状态标记', 'description': '处于编辑中状态时的标记文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaCreateOn': {
+        'note': '【.anka create / on】创建或开启安价成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '已创建或开启的安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaOffSuccess': {
+        'note': '【.anka off】关闭当前活跃安价成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '已关闭的安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaOffNoActive': {
+        'note': '【.anka off】没有活跃安价可关闭时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaSetUsage': {
+        'note': '【.anka set】切换安价用法提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaSetNotFound': {
+        'note': '【.anka set】未找到目标安价时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaQueryName': {'label': '查询名称', 'description': '用户输入的安价查询名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaSetRecommend': {
+        'note': '【.anka set】模糊匹配候选推荐提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaQueryName': {'label': '查询名称', 'description': '用户输入的安价查询名称'},
+            'tSearchResult': {'label': '候选列表', 'description': '带编号的模糊匹配候选列表'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaSetSuccess': {
+        'note': '【.anka set】切换当前安价成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '切换后的当前安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaAddUsage': {
+        'note': '【.anka add】添加选项用法提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaOptionEmpty': {
+        'note': '【.anka add】选项内容为空时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaAddSuccess': {
+        'note': '【.anka add】添加选项成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '添加选项的目标安价名称'},
+            'tAnkaIndex': {'label': '选项序号', 'description': '新增选项的编号'},
+            'tAnkaOption': {'label': '选项内容', 'description': '新添加的选项文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaRmUsage': {
+        'note': '【.anka rm】删除选项用法提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaNotExist': {
+        'note': '【.anka】目标安价不存在时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '不存在的目标安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaNoOptionToRm': {
+        'note': '【.anka rm】安价没有可删除选项时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '当前操作的目标安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaRmIndexNotNumber': {
+        'note': '【.anka rm】删除序号非数字时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaRmIndexOutOfRange': {
+        'note': '【.anka rm】删除序号超出范围时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaCount': {'label': '选项总数', 'description': '当前安价的选项总数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaRmSuccess': {
+        'note': '【.anka rm】删除选项成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '删除选项的目标安价名称'},
+            'tAnkaIndex': {'label': '选项序号', 'description': '被删除选项的原编号'},
+            'tAnkaOption': {'label': '选项内容', 'description': '被删除的选项文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaEndNotFound': {
+        'note': '【.anka del / end / clr】未找到目标安价提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaQueryName': {'label': '查询名称', 'description': '用户输入的安价查询名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaEndSuccess': {
+        'note': '【.anka del / end】删除安价成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '已删除的安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaClrSuccess': {
+        'note': '【.anka clr】清空安价选项成功提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '已清空选项的安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawNotFound': {
+        'note': '【.anka draw】未找到目标安价时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaQueryName': {'label': '查询名称', 'description': '用户输入的安价查询名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaNoOptionToDraw': {
+        'note': '【.anka draw】没有可抽取选项时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '尝试抽取的目标安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawErrNoCount': {
+        'note': '【.anka draw】选项数量不足时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawErrOneDice': {
+        'note': '【.anka draw】掷骰异常提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaError': {'label': '错误详情', 'description': '掷骰返回的具体错误信息'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawErrOneDiceResult': {
+        'note': '【.anka draw】掷骰结果异常提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawWithReturn': {
+        'note': '【.anka draw】单次放回抽取结果',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '本次抽取的目标安价名称'},
+            'tAnkaIndex': {'label': '中选序号', 'description': '抽中选项的编号'},
+            'tAnkaOption': {'label': '中选内容', 'description': '抽中的选项文本'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawNoReturn': {
+        'note': '【.anka draw】单次不放回抽取结果',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '本次抽取的目标安价名称'},
+            'tAnkaIndex': {'label': '中选序号', 'description': '抽中选项的编号'},
+            'tAnkaOption': {'label': '中选内容', 'description': '抽中的选项文本'},
+            'tAnkaCount': {'label': '剩余数量', 'description': '移除抽中项后剩余的选项数'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaDrawMultiTitle': {
+        'note': '【.anka draw】多次抽取结果标题',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '本次抽取的目标安价名称'},
+            'tAnkaDrawCount': {'label': '抽取次数', 'description': '本次连续抽取的总次数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaDrawMultiLine': {
+        'note': '【.anka draw】多次抽取结果明细行',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '本次抽取的目标安价名称'},
+            'tAnkaDrawCount': {'label': '抽取次数', 'description': '本次连续抽取的总次数'},
+            'tAnkaHistoryNo': {'label': '结果序号', 'description': '本次多次抽取的顺序编号'},
+            'tAnkaIndex': {'label': '中选序号', 'description': '抽中选项的编号'},
+            'tAnkaOption': {'label': '中选内容', 'description': '抽中的选项文本'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaDrawMultiTailNoReturn': {
+        'note': '【.anka draw】多次不放回抽取尾部提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '本次抽取的目标安价名称'},
+            'tAnkaDrawCount': {'label': '抽取次数', 'description': '本次移除的选项次数'},
+            'tAnkaCount': {'label': '剩余数量', 'description': '抽取后剩余的选项总数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaHistoryUsage': {
+        'note': '【.anka his】查看历史用法预留文案',
+        'fields': {},
+        'capabilities': [],
+    },
+    'strAnkaHistoryNotFound': {
+        'note': '【.anka his】未找到目标安价时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaQueryName': {'label': '查询名称', 'description': '用户输入的安价查询名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaNoHistory': {
+        'note': '【.anka his】没有抽取历史时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '暂无历史记录的安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaHistoryTitle': {
+        'note': '【.anka his】抽取历史标题',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '查询历史的目标安价名称'},
+            'tAnkaHistoryShow': {'label': '显示条数', 'description': '本次展示的历史记录条数'},
+            'tAnkaHistoryTotal': {'label': '历史总数', 'description': '该安价累计的历史记录总数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaHistoryLine': {
+        'note': '【.anka his】抽取历史明细行',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '所属安价的名称'},
+            'tAnkaHistoryNo': {'label': '记录序号', 'description': '当前历史条目的列表编号'},
+            'tAnkaHistoryTime': {'label': '抽取时间', 'description': '该次抽取发生的时间文本'},
+            'tAnkaHistoryMode': {'label': '抽取模式', 'description': '放回或不放回的模式标签'},
+            'tAnkaIndex': {'label': '中选序号', 'description': '该次抽中选项的编号'},
+            'tAnkaOption': {'label': '中选内容', 'description': '该次抽中的选项文本'},
+            'tAnkaHistoryUser': {'label': '抽取者', 'description': '执行该次抽取的用户信息'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaShowNotFound': {
+        'note': '【.anka show】未找到目标安价时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaQueryName': {'label': '查询名称', 'description': '用户输入的安价查询名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaNoOptionToShow': {
+        'note': '【.anka show】没有可展示选项时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '当前查看的目标安价名称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaShowTitle': {
+        'note': '【.anka show】选项列表标题',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '当前查看的目标安价名称'},
+            'tAnkaCount': {'label': '选项总数', 'description': '该安价当前的选项总数'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaShowLine': {
+        'note': '【.anka show】选项列表明细行',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+            'tAnkaName': {'label': '安价名称', 'description': '所属安价的名称'},
+            'tAnkaIndex': {'label': '选项序号', 'description': '该选项的编号'},
+            'tAnkaOption': {'label': '选项内容', 'description': '该选项的文本内容'},
+        },
+        'capabilities': ['core_format'],
+    },
+    'strAnkaListEmpty': {
+        'note': '【.anka list】安价列表为空时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+    'strAnkaUnknownSubCommand': {
+        'note': '【.anka】子命令不存在时的提示',
+        'fields': {
+            'tName': {'label': '发送者名称', 'description': '触发指令的发送者名称'},
+            'tUserName': {'label': '用户名称', 'description': '触发指令的发送者昵称'},
+        },
+        'capabilities': ['core_format', 'message_output', 'message_split'],
+    },
+}
+
 dictHelpDocTemp = {
     'anka': '''【安价插件】
 前缀可以是 .anka 或 .安价 或 .ak

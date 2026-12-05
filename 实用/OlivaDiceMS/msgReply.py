@@ -107,6 +107,7 @@ def unity_init(plugin_event, Proc):
 
 def data_init(plugin_event, Proc):
     OlivaDiceMS.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    OlivaDiceMS.msgCustomManager.register_webui_reply_fields(Proc)
 
 def _load_local_ms_template():
     try:
