@@ -202,6 +202,7 @@ def test_passive_pool_retries_invalid_credentials_then_active(harness):
     h = harness
     incoming(h, 'first', age=2)
     incoming(h, 'second', age=1)
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'plugin-only')
     h.replies.extend([(400, {'code': 40034024, 'message': 'expired'}),
                       (400, {'code': 40034024, 'message': 'expired'}),
                       (200, {'id': 'sent'})])
@@ -211,6 +212,7 @@ def test_passive_pool_retries_invalid_credentials_then_active(harness):
     assert bodies[0]['msg_id'] == 'first' and bodies[0]['msg_seq'] == 1
     assert bodies[1]['msg_id'] == 'second'
     assert 'msg_id' not in bodies[2] and 'event_id' not in bodies[2]
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group')[0]['used_count'] == 0
 
 
 def test_passive_unrelated_error_does_not_retry(harness):
@@ -445,3 +447,364 @@ def test_partial_stream_transport_failure_keeps_first_id(harness, monkeypatch):
     assert not result['ok'] and result['stream_started'] and result['channel'] == 'stream'
     assert result['message_id'] == 'sent' and result['ref_idx'] == 'REFIDX_sent'
     assert len(attempts) == 2 and all(url.endswith('/stream_messages') for url in attempts)
+
+
+def upload_file(h, bot=None):
+    owner = bot or h.bot.hash
+    data = b'not an image\x00'
+    ident = h.media.begin('报告.zip', len(data), bot_hash=owner, kind='file')['upload_id']
+    h.media.chunk(ident, 0, base64.b64encode(data).decode(), owner)
+    return ident, Path(h.media.resolve(ident, owner, kind='file'))
+
+
+@pytest.mark.parametrize('chat_type,type_chat', [('qq_group', 'qq_groups'), ('qq_private', 'qq_users')])
+@pytest.mark.parametrize('failure', [None, 'upload', 'send', 'exception'])
+def test_file_sdk_parameters_metadata_and_cleanup(harness, monkeypatch, chat_type, type_chat, failure):
+    h = harness
+    ident, path = upload_file(h)
+    uploads = []
+
+    def resource(event, local_path, chat_id, type_path, type_chat, file_name=None):
+        uploads.append((event, local_path, chat_id, type_path, type_chat, file_name))
+        assert Path(local_path).read_bytes() == b'not an image\x00'
+        if failure == 'exception':
+            raise RuntimeError('private path')
+        return None if failure == 'upload' else 'private-file-info'
+
+    monkeypatch.setattr(h.sender.action, 'setResourceUploadFast', resource)
+    if failure == 'send':
+        h.replies.append((400, {'code': 40007, 'message': 'denied'}))
+    request = payload(h, kind='file', text='', chat_type=chat_type, files=[{'upload_id': ident}], force_active=True)
+    result = h.sender.send(request)
+    assert result['ok'] is (failure is None)
+    assert result['files'] == h.sender.sent_files == [{'name': '报告.zip', 'size': 13}]
+    assert h.sender.sent_images == [] and not list(h.media.sent.iterdir())
+    assert not path.exists()
+    assert uploads == [(h.event, str(path), 'group', 'files', type_chat, '报告.zip')]
+    requests = sent_requests(h)
+    assert len(requests) == (0 if failure in ('upload', 'exception') else 1)
+    if requests:
+        assert requests[0][1]['msg_type'] == 7
+        assert requests[0][1]['media'] == {'file_info': 'private-file-info'}
+        assert not requests[0][0].endswith('/stream_messages')
+    assert not h.sender.send(request)['ok']
+    assert len(uploads) == 1
+
+
+def test_file_old_host_explicit_failure_and_cleanup(harness, monkeypatch):
+    h = harness
+    ident, path = upload_file(h)
+
+    def old_upload(event, path, chat_id, type_path, type_chat):
+        pytest.fail('old host upload must not be called')
+
+    monkeypatch.setattr(h.sender.action, 'setResourceUploadFast', old_upload)
+    result = h.sender.send(payload(h, kind='file', text='', files=[{'upload_id': ident}]))
+    assert result['keyword'] == '当前宿主不支持文件'
+    assert not path.exists() and not h.calls
+
+
+def test_file_and_image_cross_type_send_preserves_upload(harness):
+    h = harness
+    ident, path = upload_file(h)
+    result = h.sender.send(payload(h, text='', images=[{'upload_id': ident}]))
+    assert not result['ok'] and path.exists() and not h.calls
+    image, image_path = upload(h)
+    result = h.sender.send(payload(h, kind='file', text='', files=[{'upload_id': image}]))
+    assert not result['ok'] and image_path.exists() and not h.calls
+    assert not list(h.media.sent.iterdir())
+
+
+def test_file_cross_bot_send_cannot_consume(harness):
+    h = harness
+    ident, path = upload_file(h, bot='other')
+    for request in (payload(h, kind='file', text='', files=[{'upload_id': ident}]),
+                    payload(h, bot_hash='other', kind='file', text='', files=[{'upload_id': ident}])):
+        assert not h.sender.send(request)['ok']
+        assert path.exists() and not h.calls
+
+
+@pytest.mark.parametrize('extra', [{'text': 'body'}, {'markdown': 'body'}, {'quote_id': 'REFIDX_x'},
+                                  {'keyboard': {}}, {'at': [{'id': 'someone'}]}])
+def test_file_mixed_content_rejected_and_cleaned(harness, extra):
+    h = harness
+    ident, path = upload_file(h)
+    result = h.sender.send(payload(h, **{'kind': 'file', 'text': '', 'files': [{'upload_id': ident}], **extra}))
+    assert result['keyword'] == '文件须单独发送' and not path.exists() and not h.calls
+
+
+def test_file_count_must_be_exactly_one(harness):
+    h = harness
+    ids_and_paths = [upload_file(h), upload_file(h)]
+    for files in ([], [{'upload_id': ident} for ident, _ in ids_and_paths]):
+        result = h.sender.send(payload(h, kind='file', text='', files=files))
+        assert result['keyword'] == '文件数量错误'
+    assert all(not path.exists() for _, path in ids_and_paths) and not h.calls
+
+
+def test_file_uses_existing_passive_credentials(harness, monkeypatch):
+    h = harness
+    incoming(h, 'file-token')
+    ident, _ = upload_file(h)
+
+    def resource(event, path, chat_id, type_path, type_chat, file_name=None):
+        return 'file-info'
+
+    monkeypatch.setattr(h.sender.action, 'setResourceUploadFast', resource)
+    result = h.sender.send(payload(h, kind='file', text='', files=[{'upload_id': ident}]))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert sent_requests(h)[0][1]['msg_id'] == 'file-token'
+
+
+def test_incomplete_file_send_is_rejected_and_reclaimed(harness):
+    h = harness
+    ident = h.media.begin('partial.bin', 2, bot_hash=h.bot.hash, kind='file')['upload_id']
+    h.media.chunk(ident, 0, base64.b64encode(b'x').decode(), h.bot.hash)
+    path = h.media.temp / (ident + '.part')
+    assert not h.sender.send(payload(h, kind='file', text='', files=[{'upload_id': ident}]))['ok']
+    assert not path.exists() and not h.calls
+
+
+@pytest.fixture
+def legacy_dispatch(harness, monkeypatch):
+    # 853a036^ 的真实签名：只有主动/长度回退开关，没有 use_passive_pool。
+    # 当前 SDK 保留了相同的无池分支；仍走真实序号、HTTP、引用和错误处理。
+    dispatch = harness.sender.action._send_qq_api
+
+    def legacy(event, api, chat_type, chat_id, msg_id, event_id,
+               allow_active_fallback=False, allow_length_fallback=True):
+        return dispatch(event, api, chat_type, chat_id, msg_id, event_id,
+                        allow_active_fallback=allow_active_fallback,
+                        allow_length_fallback=allow_length_fallback, use_passive_pool=False)
+
+    monkeypatch.setattr(harness.sender.action, '_send_qq_api', staticmethod(legacy))
+    return harness
+
+
+@pytest.mark.parametrize('chat_type,chat_id', [('qq_group', 'group'), ('qq_private', 'user')])
+@pytest.mark.parametrize('kind', ['text', 'markdown', 'card', 'image', 'file'])
+def test_legacy_ordinary_rotates_plugin_pool(legacy_dispatch, monkeypatch, chat_type, chat_id, kind):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, chat_type, chat_id, 'msg_id', 'first', created_at=int(time.time()) - 2)
+    h.pool.add(h.bot.hash, chat_type, chat_id, 'msg_id', 'second', created_at=int(time.time()) - 1)
+    request = payload(h, chat_type=chat_type, chat_id=chat_id, kind=kind, quote_id='REFIDX_keep')
+    uploaded = []
+
+    def resource(event, path, target, type_path, type_chat, file_name=None):
+        uploaded.append((target, type_path, type_chat, file_name))
+        return 'attachment-info'
+
+    monkeypatch.setattr(h.sender.action, 'setResourceUploadFast', resource)
+    if kind == 'markdown':
+        request.update(markdown='hello', quote_id=None, keyboard={'id': 'template'})
+    elif kind == 'card':
+        request['card'] = card()
+    elif kind == 'image':
+        ident, path = upload(h)
+        request.update(kind='text', text='', images=[{'upload_id': ident}])
+    elif kind == 'file':
+        ident, path = upload_file(h)
+        request.update(text='', quote_id=None, files=[{'upload_id': ident}])
+    h.replies.extend([(400, {'code': 40034024}), (200, {'id': 'sent'})])
+    result = h.sender.send(request)
+    bodies = [body for _, body in sent_requests(h)]
+    assert result['ok'] and result['channel'] == 'passive'
+    assert [body['msg_id'] for body in bodies] == ['first', 'second']
+    assert all(body['msg_seq'] == 1 for body in bodies)
+    assert all(url.endswith('/messages') for url, _ in sent_requests(h))
+    assert [(row['id_value'], row['used_count']) for row in h.pool.candidates(
+        h.bot.hash, chat_type, chat_id)] == [('second', 1)]
+    if request.get('quote_id'):
+        assert all(body['message_reference'] == {'message_id': 'REFIDX_keep'} for body in bodies)
+    if kind in ('image', 'file'):
+        assert len(uploaded) == 1 and not path.exists()
+        assert all(body['msg_type'] == 7 and body['media'] == {'file_info': 'attachment-info'} for body in bodies)
+    elif kind == 'card':
+        assert all(body['card'] == card() for body in bodies)
+    elif kind == 'markdown':
+        assert all(body['markdown'] == {'content': 'hello'} for body in bodies)
+        assert all(body['keyboard'] == {'id': 'template'} for body in bodies)
+
+
+@pytest.mark.parametrize('explicit_in_pool', [False, True])
+@pytest.mark.parametrize('rejected', [False, True])
+def test_legacy_explicit_reply_precedes_pool(legacy_dispatch, explicit_in_pool, rejected):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'oldest', created_at=int(time.time()) - 5)
+    if explicit_in_pool:
+        h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'selected')
+    if rejected:
+        h.replies.append((400, {'code': 40034024}))
+    result = h.sender.send(payload(h, reply_msg_id='selected'))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert [body['msg_id'] for _, body in sent_requests(h)] == (['selected', 'oldest'] if rejected else ['selected'])
+    rows = {row['id_value']: row for row in h.pool.candidates(h.bot.hash, 'qq_group', 'group')}
+    assert rows['oldest']['used_count'] == int(rejected)
+    if explicit_in_pool:
+        assert ('selected' in rows) is not rejected
+        if not rejected:
+            assert rows['selected']['used_count'] == 1
+
+
+@pytest.mark.parametrize('id_type,code', [('msg_id', 40034031), ('event_id', 40034025)])
+def test_legacy_exhaustion_sends_active_preserving_quote(legacy_dispatch, id_type, code):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', id_type, 'expired')
+    h.event.data.group_id = 'group'
+    h.event.data.extend = {'qq_message_id': 'original', 'qq_msg_idx': 'REFIDX_original'}
+    h.replies.extend([(400, {'code': code}), (200, {'id': 'sent'})])
+    result = h.sender.send(payload(h, quote_id='original'))
+    bodies = [body for _, body in sent_requests(h)]
+    assert result['ok'] and result['channel'] == 'active'
+    assert len(bodies) == 2 and bodies[0][id_type] == 'expired'
+    assert not {'msg_id', 'event_id', 'msg_seq'} & bodies[1].keys()
+    assert all(body['message_reference'] == {'message_id': 'REFIDX_original'} for body in bodies)
+    assert not h.pool.candidates(h.bot.hash, 'qq_group', 'group')
+
+
+@pytest.mark.parametrize('id_type,limit', [('msg_id', 4), ('event_id', 4)])
+def test_legacy_sdk_local_exhaustion_rotates_without_http(legacy_dispatch, id_type, limit):
+    h = legacy_dispatch
+    # SDK 额度已被其他插件用尽，插件池仍有名额时，以 SDK 的拒绝为准。
+    api = h.sender._api('qq_private', 'user')
+    msg_id, event_id = ('spent', None) if id_type == 'msg_id' else (None, 'spent')
+    for _ in range(limit):
+        assert h.sender.action._prepare_qq_passive_message(h.event, api, 'qq_private', 'user', msg_id, event_id) is None
+    h.pool.add(h.bot.hash, 'qq_private', 'user', id_type, 'spent', created_at=int(time.time()) - 2)
+    h.pool.add(h.bot.hash, 'qq_private', 'user', 'msg_id', 'next', created_at=int(time.time()) - 1)
+    result = h.sender.send(payload(h, chat_type='qq_private', chat_id='user', kind='card', card=card()))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert [body['msg_id'] for _, body in sent_requests(h)] == ['next']
+    assert [row['id_value'] for row in h.pool.candidates(h.bot.hash, 'qq_private', 'user')] == ['next']
+
+
+@pytest.mark.parametrize('status,code', [(408, 40034024), (429, 40034024), (500, 40034024),
+                                      (403, 11253), (403, 40034105), (400, 40034006), (400, 40054005),
+                                      (400, 40034025)])
+def test_legacy_uncertain_or_unrelated_failure_never_rotates(legacy_dispatch, status, code):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'unused')
+    h.replies.append((status, {'code': code}))
+    result = h.sender.send(payload(h, reply_msg_id='selected'))
+    assert not result['ok'] and result['error_code'] == code
+    assert [body['msg_id'] for _, body in sent_requests(h)] == ['selected']
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group')[0]['used_count'] == 0
+
+
+def test_legacy_transport_failure_never_rotates(legacy_dispatch, monkeypatch):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'unused')
+    attempts = []
+
+    def offline(method, url, **kwargs):
+        attempts.append(json.loads(kwargs['data']))
+        raise OSError('offline')
+
+    monkeypatch.setattr(sdk.req, 'request', offline)
+    result = h.sender.send(payload(h, reply_msg_id='selected'))
+    assert not result['ok']
+    assert [body['msg_id'] for body in attempts] == ['selected']
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group')[0]['used_count'] == 0
+
+
+@pytest.mark.parametrize('partial', [{'partial': True}, {'message_id': 'already-sent'},
+                                   {'results': [{'active': True}]}])
+def test_legacy_partial_failure_never_rotates(legacy_dispatch, monkeypatch, partial):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'unused')
+    make_result = h.sender.action._make_api_result
+
+    def partial_result(*args, **kwargs):
+        raw = make_result(*args, **kwargs)
+        raw['data'].update(partial)
+        return raw
+
+    monkeypatch.setattr(h.sender.action, '_make_api_result', staticmethod(partial_result))
+    h.replies.append((400, {'code': 40034024}))
+    result = h.sender.send(payload(h, reply_msg_id='selected'))
+    assert not result['ok'] and result['partial']
+    assert [body['msg_id'] for _, body in sent_requests(h)] == ['selected']
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group')[0]['used_count'] == 0
+
+
+def test_legacy_force_active_ignores_explicit_event_and_pool(legacy_dispatch):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'unused')
+    h.event.data.group_id = 'group'
+    h.event.data.extend = {'reply_msg_id': 'event-current'}
+    result = h.sender.send(payload(h, force_active=True, reply_msg_id='selected'))
+    assert result['ok'] and result['channel'] == 'active'
+    assert not {'msg_id', 'event_id', 'msg_seq'} & sent_requests(h)[0][1].keys()
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'group')[0]['used_count'] == 0
+
+
+@pytest.mark.parametrize('has_target_token', [False, True])
+def test_legacy_cross_chat_uses_only_target_pool(legacy_dispatch, has_target_token):
+    h = legacy_dispatch
+    h.event.data.group_id = 'source'
+    h.event.data.extend = {'reply_msg_id': 'source-token', 'qq_message_id': 'source-token'}
+    h.pool.add(h.bot.hash, 'qq_group', 'source', 'msg_id', 'source-token')
+    h.pool.add(h.bot.hash, 'qq_private', 'group', 'msg_id', 'wrong-type')
+    h.pool.add('other-bot', 'qq_group', 'group', 'msg_id', 'wrong-bot')
+    if has_target_token:
+        h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'target-token')
+    result = h.sender.send(payload(h))
+    assert result['ok'] and result['channel'] == ('passive' if has_target_token else 'active')
+    assert sent_requests(h)[0][1].get('msg_id') == ('target-token' if has_target_token else None)
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'source')[0]['used_count'] == 0
+
+
+def test_legacy_without_plugin_pool_still_tries_explicit_then_active(legacy_dispatch):
+    h = legacy_dispatch
+    h.sender.pool = None
+    h.replies.append((400, {'code': 40034024}))
+    result = h.sender.send(payload(h, reply_msg_id='selected'))
+    assert result['ok'] and result['channel'] == 'active'
+    assert [body.get('msg_id') for _, body in sent_requests(h)] == ['selected', None]
+
+
+def test_legacy_plugin_limit_moves_to_next_credential(legacy_dispatch):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'one-use', max_count=1,
+               created_at=int(time.time()) - 2)
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'next', created_at=int(time.time()) - 1)
+    assert h.sender.send(payload(h))['ok']
+    assert h.sender.send(payload(h))['ok']
+    assert h.sender.send(payload(h))['ok']
+    bodies = [body for _, body in sent_requests(h)]
+    assert [body['msg_id'] for body in bodies] == ['one-use', 'next', 'next']
+    assert [body['msg_seq'] for body in bodies] == [1, 1, 2]
+
+
+def test_legacy_cross_chat_explicit_failure_uses_target_not_source(legacy_dispatch):
+    h = legacy_dispatch
+    h.event.data.group_id = 'source'
+    h.event.data.extend = {'reply_msg_id': 'source-other'}
+    h.pool.add(h.bot.hash, 'qq_group', 'source', 'msg_id', 'source-other')
+    h.pool.add(h.bot.hash, 'qq_private', 'user', 'msg_id', 'target-token')
+    h.replies.append((400, {'code': 40034024}))
+    result = h.sender.send(payload(h, chat_type='qq_private', chat_id='user', reply_msg_id='selected'))
+    assert result['ok'] and result['channel'] == 'passive'
+    assert [body['msg_id'] for _, body in sent_requests(h)] == ['selected', 'target-token']
+    assert all(url.endswith('/users/user/messages') for url, _ in sent_requests(h))
+    assert h.pool.candidates(h.bot.hash, 'qq_group', 'source')[0]['used_count'] == 0
+
+
+def test_legacy_expired_token_is_not_sent(legacy_dispatch):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'expired',
+               created_at=int(time.time()) - 3601, expire_at=int(time.time()) - 1)
+    result = h.sender.send(payload(h))
+    assert result['ok'] and result['channel'] == 'active'
+    assert len(sent_requests(h)) == 1 and 'msg_id' not in sent_requests(h)[0][1]
+
+
+def test_legacy_event_credential_is_not_rotated_for_msg_id_error(legacy_dispatch):
+    h = legacy_dispatch
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'event_id', 'event', created_at=int(time.time()) - 2)
+    h.pool.add(h.bot.hash, 'qq_group', 'group', 'msg_id', 'next', created_at=int(time.time()) - 1)
+    h.replies.append((400, {'code': 40034024}))
+    result = h.sender.send(payload(h))
+    assert not result['ok'] and result['error_code'] == 40034024
+    assert len(sent_requests(h)) == 1 and sent_requests(h)[0][1]['event_id'] == 'event'
+    assert len(h.pool.candidates(h.bot.hash, 'qq_group', 'group')) == 2

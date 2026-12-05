@@ -1,4 +1,4 @@
-"""QQ 群/C2C 发送；流式凭据与临时图片通过构造参数注入。"""
+"""QQ 群/C2C 发送；流式凭据与临时附件通过构造参数注入。"""
 
 import re
 from contextlib import nullcontext
@@ -39,6 +39,7 @@ class Sender:
     def __init__(self, event, pool=None, media=None):
         self.event = event
         self.sent_images = []
+        self.sent_files = []
         self.pool = pool
         self.media = media
         self.sdk = OlivOS.qqGuildv2SDK
@@ -55,6 +56,8 @@ class Sender:
         return api
 
     def _ordinary(self, payload, make_api):
+        if 'use_passive_pool' not in signature(self.action._send_qq_api).parameters:
+            return self._attempt_tokens(payload, make_api)
         api = make_api()
         msg_id = payload.get('reply_msg_id') if not payload.get('force_active') else None
         raw = self._send_qq_api(
@@ -70,12 +73,12 @@ class Sender:
     def _send_qq_api(self, api, chat_type, chat_id, msg_id, event_id, *, allow_active_fallback, use_pool):
         dispatch = self.action._send_qq_api
         options = {'allow_active_fallback': allow_active_fallback}
-        # 已发布的旧核心没有该私有参数；旧核心维持 SDK 原有的路由能力。
+        # 853a036 之前没有宿主候选池；普通发送由插件池轮转。
         if 'use_passive_pool' in signature(dispatch).parameters:
             options['use_passive_pool'] = use_pool
         return dispatch(self.event, api, chat_type, chat_id, msg_id, event_id, **options)
 
-    def _dispatch_stream(self, api, chat_type, chat_id, token):
+    def _dispatch_token(self, api, chat_type, chat_id, token):
         msg_id = token['id_value'] if token and token['id_type'] == 'msg_id' else None
         event_id = token['id_value'] if token and token['id_type'] == 'event_id' else None
         # 明确禁止 SDK 提前回退主动；失败交由本模块换下一条凭据。
@@ -94,7 +97,7 @@ class Sender:
             return []
         return self.pool.candidates(bot_hash, chat_type, chat_id)
 
-    def _attempt_stream(self, payload, make_api, stream_parts):
+    def _attempt_tokens(self, payload, make_api, stream_parts=None):
         bot_hash = payload['bot_hash']
         chat_type, chat_id = payload['chat_type'], payload['chat_id']
         lock = self.pool.send_lock(bot_hash, chat_type, chat_id) if self.pool else nullcontext()
@@ -105,9 +108,16 @@ class Sender:
                 chat_id,
                 payload.get('force_active', False),
             )
-            for token in [*tokens, None]:
+            explicit = payload.get('reply_msg_id') if not payload.get('force_active') and stream_parts is None else None
+            attempts = tokens
+            if explicit:
+                first = {'id_type': 'msg_id', 'id_value': str(explicit)}
+                first = next((token for token in tokens if token['id_type'] == 'msg_id'
+                              and token['id_value'] == str(explicit)), first)
+                attempts = [first, *(token for token in tokens if token is not first)]
+            for token in [*attempts, None]:
                 api = make_api()
-                if token and not self.pool.mark_used(
+                if token in tokens and not self.pool.mark_used(
                     bot_hash,
                     chat_type,
                     chat_id,
@@ -115,40 +125,41 @@ class Sender:
                     token['id_value'],
                 ):
                     continue
-                raw = self._dispatch_stream(api, chat_type, chat_id, token)
-                result = errors.result(raw, 'stream')
+                raw = self._dispatch_token(api, chat_type, chat_id, token)
+                data = raw.get('data') or {}
+                channel = 'stream' if stream_parts is not None else data.get('qq_delivery') or (
+                    'passive' if getattr(api.data, 'msg_id', None) or getattr(api.data, 'event_id', None) else 'active'
+                )
+                result = errors.result(raw, channel)
                 if result['ok']:
-                    if len(stream_parts) > 1:
+                    if stream_parts is not None and len(stream_parts) > 1:
                         return self._finish_stream(payload, make_api, api, result, stream_parts)
                     return result
-                data = raw.get('data') or {}
-                status = result['http_status']
-                if status in (408, 429) or (status is not None and status >= 500):
+                if not token or not self._can_rotate(raw, result, token, stream_parts is not None):
                     return result
-                local = data.get('error') or ''
-                code = result['error_code']
-                invalid = status is not None and code in {
-                    304103,
-                    40034005,
-                    40034024,
-                    40034025,
-                    40034026,
-                    40034027,
-                    40034031,
-                    40034128,
-                    40054005,
-                }
-                invalid = invalid or local in {
-                    'passive reply count exceeded',
-                    'passive reply sequence cache is full',
-                    'passive event reply count exceeded',
-                    'passive event reply cache is full',
-                }
-                if token and invalid:
+                if self.pool is not None:
                     self.pool.invalidate(bot_hash, chat_type, chat_id, token['id_type'], token['id_value'])
-                    continue
-                return result
+                # 旧 SDK 的无凭据发送就是主动请求，不借当前事件的凭据；引用保持独立。
         return errors.failure('未知错误')
+
+    def _can_rotate(self, raw, result, token, stream):
+        status = result['http_status']
+        if result['partial'] or status in (408, 429) or (status is not None and status >= 500):
+            return False
+        local = (raw.get('data') or {}).get('error')
+        if local in {
+            'passive reply count exceeded', 'passive reply sequence cache is full',
+            'passive event reply count exceeded', 'passive event reply cache is full',
+        }:
+            return True
+        msg_id = token['id_value'] if token['id_type'] == 'msg_id' else None
+        event_id = token['id_value'] if token['id_type'] == 'event_id' else None
+        if stream:
+            return status is not None and result['error_code'] in {
+                304103, 40034005, 40034024, 40034025, 40034026,
+                40034027, 40034031, 40034128, 40054005,
+            }
+        return self.action._should_fallback_qq_passive(raw, msg_id, event_id)
 
     def _finish_stream(self, payload, make_api, first_api, first_result, parts):
         """同一条流只消耗一次被动凭据和 SDK 消息序号。"""
@@ -187,30 +198,37 @@ class Sender:
 
     def send(self, payload):
         self.sent_images = []
+        self.sent_files = []
         try:
-            return self._send(payload)
+            result = self._send(payload)
+            result['files'] = self.sent_files
+            return result
         except ValueError as exc:
             text = str(exc)
-            known = {'图片已失效', '图片类型不支持', '图片过大', '图片上传失败'}
-            return errors.failure(text if text in known else '参数无效', None if text in known else text)
+            known = {'图片已失效', '图片类型不支持', '图片过大', '图片上传失败', '文件已失效',
+                     '文件上传失败', '文件过大', '附件类型不匹配'}
+            return dict(errors.failure(text if text in known else '参数无效', None if text in known else text),
+                        files=self.sent_files)
         except Exception:
-            return errors.failure('发送异常')
+            return dict(errors.failure('发送异常'), files=self.sent_files)
         finally:
             # abort 在同一把锁下检查所有权与占用状态，已消费或被其他发送占用的附件不受影响。
             if self.media is not None and isinstance(payload, dict):
                 bot_hash = payload.get('bot_hash')
-                images = payload.get('images')
-                if bot_hash == self.event.bot_info.hash and isinstance(images, list):
-                    ids = {
-                        item.get('upload_id')
-                        for item in images
-                        if isinstance(item, dict) and isinstance(item.get('upload_id'), str)
-                    }
-                    for upload_id in ids:
-                        try:
-                            self.media.abort(upload_id, bot_hash)
-                        except (ValueError, OSError):
-                            pass
+                if bot_hash == self.event.bot_info.hash:
+                    for key, kind in (('images', 'image'), ('files', 'file')):
+                        attachments = payload.get(key)
+                        if not isinstance(attachments, list):
+                            continue
+                        ids = {
+                            item.get('upload_id') for item in attachments
+                            if isinstance(item, dict) and isinstance(item.get('upload_id'), str)
+                        }
+                        for upload_id in ids:
+                            try:
+                                self.media.abort(upload_id, bot_hash, kind=kind)
+                            except (ValueError, OSError):
+                                pass
 
     def _send(self, payload):
         chat_type = payload.get('chat_type')
@@ -221,8 +239,12 @@ class Sender:
         if chat_type not in ('qq_group', 'qq_private') or str(bot_hash) != str(self.event.bot_info.hash):
             return errors.failure('参数无效')
         kind = payload.get('kind', 'text')
-        if kind not in ('text', 'markdown', 'card'):
+        if kind not in ('text', 'markdown', 'card', 'file'):
             return errors.failure('消息类型无效')
+        if kind == 'file':
+            return self._send_file(payload)
+        if payload.get('files'):
+            return errors.failure('附件类型不匹配')
         original_kind = kind
         images = payload.get('images') or []
         if not isinstance(images, list) or any(not isinstance(x, dict) or not x.get('upload_id') for x in images):
@@ -382,7 +404,7 @@ class Sender:
                         api.data.is_wakeup = True if payload.get('is_wakeup') is True else None
                         return api
 
-                    result = self._attempt_stream(payload, stream_api, parts)
+                    result = self._attempt_tokens(payload, stream_api, parts)
                     status = result.get('http_status')
                     if (result['ok'] or result['partial'] or result.get('stream_started')
                             or result['error_code'] in (40007, 50002)
@@ -398,6 +420,40 @@ class Sender:
             finally:
                 if uploaded and cleanup_uploaded:
                     self.action._delete_markdown_images(self.event, uploaded)
+
+    def _send_file(self, payload):
+        files = payload.get('files')
+        if (not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict)
+                or not isinstance(files[0].get('upload_id'), str)):
+            return errors.failure('文件数量错误')
+        if (payload.get('images') or payload.get('text') or payload.get('markdown') or payload.get('at')
+                or payload.get('quote_id') or payload.get('card') or payload.get('keyboard') is not None):
+            return errors.failure('文件须单独发送')
+        if self.media is None:
+            return errors.failure('文件已失效')
+        upload_id = files[0]['upload_id']
+        bot_hash = payload['bot_hash']
+        chat_type, chat_id = payload['chat_type'], payload['chat_id']
+        with self.media.sending([upload_id], bot_hash, kind='file') as paths:
+            self.sent_files = [self.media.file_metadata(upload_id, bot_hash)]
+            upload = self.action.setResourceUploadFast
+            if 'file_name' not in signature(upload).parameters:
+                return errors.failure('当前宿主不支持文件')
+            resource = upload(
+                self.event, paths[0], chat_id, type_path='files',
+                type_chat='qq_groups' if chat_type == 'qq_group' else 'qq_users',
+                file_name=self.sent_files[0]['name'],
+            )
+            if not resource:
+                return errors.failure('文件上传失败')
+
+            def file_api():
+                api = self._api(chat_type, chat_id)
+                api.data.msg_type = 7
+                api.data.media = {'file_info': resource}
+                return api
+
+            return self._ordinary(payload, file_api)
 
     def recall(self, payload):
         try:

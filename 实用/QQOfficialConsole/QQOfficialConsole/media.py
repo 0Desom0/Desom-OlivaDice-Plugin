@@ -1,4 +1,4 @@
-"""图片分片上传，以及按机器人隔离的永久表情存储。"""
+"""图片与普通文件分片上传，以及按机器人隔离的永久表情存储。"""
 
 import base64
 import binascii
@@ -17,6 +17,7 @@ from pathlib import Path
 
 CHUNK_SIZE = 256 * 1024
 MAX_SIZE = 10 * 1024 * 1024
+MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_ACTIVE_UPLOADS = 4
 MAX_PENDING_PER_BOT = 36
 UPLOAD_IDLE_SECONDS = 3600
@@ -68,6 +69,19 @@ def _name(value):
     return value.strip()
 
 
+def _filename(value):
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 255
+        or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in value)
+        or value.endswith((' ', '.'))
+        or re.fullmatch(r'(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?', value, re.I)
+    ):
+        raise ValueError('文件名称无效')
+    return value
+
+
 class MediaManager:
     """所有标识符都在本地生成，任何接口都不接收磁盘路径或网址。
 
@@ -103,12 +117,14 @@ class MediaManager:
             return self.emoji / 'bot' / hashlib.sha256(bot_hash.encode('utf-8')).hexdigest()
         raise ValueError('表情范围无效')
 
-    def _upload(self, upload_id, bot_hash, complete=False):
+    def _upload(self, upload_id, bot_hash, complete=False, kind=None):
         _id(upload_id)
         self._bot(bot_hash)
         item = self._uploads.get(upload_id)
         if item is None or item['bot'] != bot_hash or (complete and not item['complete']):
             raise ValueError('图片已失效')
+        if kind is not None and item['kind'] != kind:
+            raise ValueError('附件类型不匹配')
         return item
 
     def _reserve_upload(self, bot_hash, receiving):
@@ -123,27 +139,31 @@ class MediaManager:
             raise ValueError('上传数量已达上限')
 
     @_safe_io
-    def begin(self, name, size, mime='', bot_hash=''):
+    def begin(self, name, size, mime='', bot_hash='', kind='image'):
         self._bot(bot_hash)
-        name = _name(name)
-        ext = _EXTENSIONS.get(name.rsplit('.', 1)[-1].lower()) if '.' in name else None
-        if ext is None:
-            raise ValueError('图片格式不支持')
+        if kind not in ('image', 'file'):
+            raise ValueError('附件类型无效')
+        name = _filename(name) if kind == 'file' else _name(name)
+        ext = None
+        if kind == 'image':
+            ext = _EXTENSIONS.get(name.rsplit('.', 1)[-1].lower()) if '.' in name else None
+            if ext is None or (mime and mime not in (_MIMES[ext], 'application/octet-stream')):
+                raise ValueError('图片格式不支持')
         if type(size) is not int or size <= 0:
-            raise ValueError('图片上传失败')
-        if size > MAX_SIZE:
-            raise ValueError('图片过大')
-        if mime and mime not in (_MIMES[ext], 'application/octet-stream'):
-            raise ValueError('图片格式不支持')
+            raise ValueError('文件上传失败' if kind == 'file' else '图片上传失败')
+        if size > (MAX_FILE_SIZE if kind == 'file' else MAX_SIZE):
+            raise ValueError('文件过大' if kind == 'file' else '图片过大')
         with self._lock:
             self._reserve_upload(bot_hash, receiving=True)
             upload_id = uuid.uuid4().hex
-            path = self.temp / (upload_id + '.' + ext)
+            path = self.temp / (upload_id + '.' + (ext or 'part'))
             with path.open('xb'):
                 pass
             self._uploads[upload_id] = {
                 'path': path,
                 'bot': bot_hash,
+                'kind': kind,
+                'name': name,
                 'size': size,
                 'received': 0,
                 'index': 0,
@@ -176,11 +196,15 @@ class MediaManager:
                 item['index'] += 1
                 item['touched'] = time.monotonic()
                 if item['received'] == item['size']:
-                    with item['path'].open('rb') as f:
-                        detected = _image_type(f.read(12))
-                    if detected != item['ext'] or item['path'].stat().st_size != item['size']:
+                    if item['path'].stat().st_size != item['size']:
                         self._discard(upload_id)
-                        raise ValueError('图片格式不支持')
+                        raise ValueError('附件大小不匹配')
+                    if item['kind'] == 'image':
+                        with item['path'].open('rb') as f:
+                            detected = _image_type(f.read(12))
+                        if detected != item['ext']:
+                            self._discard(upload_id)
+                            raise ValueError('图片格式不支持')
                     item['complete'] = True
             except OSError:
                 self._discard(upload_id)
@@ -193,9 +217,9 @@ class MediaManager:
             item['path'].unlink(missing_ok=True)
 
     @_safe_io
-    def abort(self, upload_id, bot_hash=''):
+    def abort(self, upload_id, bot_hash='', kind=None):
         with self._lock:
-            self._upload(upload_id, bot_hash)
+            self._upload(upload_id, bot_hash, kind=kind)
             if upload_id in self._claimed:
                 raise ValueError('图片正在发送')
             self._discard(upload_id)
@@ -203,15 +227,20 @@ class MediaManager:
     delete = abort
 
     @_safe_io
-    def resolve(self, upload_id, bot_hash=''):
+    def resolve(self, upload_id, bot_hash='', kind='image'):
         with self._lock:
-            item = self._upload(upload_id, bot_hash, complete=True)
+            item = self._upload(upload_id, bot_hash, complete=True, kind=kind)
             if upload_id in self._claimed or not item['path'].is_file():
                 raise ValueError('图片已失效')
             return str(item['path'].resolve())
 
+    def file_metadata(self, upload_id, bot_hash):
+        with self._lock:
+            item = self._upload(upload_id, bot_hash, complete=True, kind='file')
+            return {'name': item['name'], 'size': item['size']}
+
     @contextmanager
-    def sending(self, upload_ids, bot_hash=''):
+    def sending(self, upload_ids, bot_hash='', kind='image'):
         if (
             not isinstance(upload_ids, (list, tuple))
             or any(not isinstance(value, str) for value in upload_ids)
@@ -219,7 +248,7 @@ class MediaManager:
         ):
             raise ValueError('图片已失效')
         with self._lock:
-            paths = [self.resolve(upload_id, bot_hash) for upload_id in upload_ids]
+            paths = [self.resolve(upload_id, bot_hash, kind=kind) for upload_id in upload_ids]
             self._claimed.update(upload_ids)
         try:
             yield paths
@@ -251,9 +280,15 @@ class MediaManager:
         saved = []
         metadata = []
         with self._lock:
+            image_paths = {
+                self._uploads[ident]['path'] for ident in self._claimed
+                if self._uploads[ident]['kind'] == 'image'
+            }
             try:
                 for source, image in zip(paths, images, strict=True):
                     source = Path(source)
+                    if source not in image_paths:
+                        raise ValueError('附件类型不匹配')
                     with source.open('rb') as stream:
                         ext = _image_type(stream.read(12))
                     if ext not in _MIMES:
@@ -414,7 +449,7 @@ class MediaManager:
     def save(self, upload_id, name, scope, bot_hash):
         name = _name(name)
         with self._lock:
-            item = self._upload(upload_id, bot_hash, complete=True)
+            item = self._upload(upload_id, bot_hash, complete=True, kind='image')
             if upload_id in self._claimed:
                 raise ValueError('图片正在发送')
             directory = self._scope_dir(scope, bot_hash)
@@ -502,6 +537,8 @@ class MediaManager:
                 self._uploads[upload_id] = {
                     'path': destination,
                     'bot': self._bot(bot_hash),
+                    'kind': 'image',
+                    'name': meta['name'],
                     'size': size,
                     'received': size,
                     'index': 0,

@@ -387,6 +387,21 @@
         align-items: center;
         gap: 4px;
       }
+      .tools {
+        flex-wrap: wrap;
+      }
+      .drop-target {
+        outline: 2px dashed var(--accent);
+        outline-offset: -3px;
+      }
+      .drop-target::before {
+        content: attr(data-drop-hint);
+        display: block;
+        padding: 8px;
+        color: var(--accent);
+        background: var(--panel);
+        pointer-events: none;
+      }
       .tools select {
         border: 0;
       }
@@ -435,9 +450,13 @@
         border-radius: 6px;
         padding: 4px;
         margin: 3px;
+        max-width: 100%;
+        overflow-wrap: anywhere;
       }
       #attachments {
         display: flex;
+        flex-wrap: wrap;
+        max-height: 140px;
         overflow: auto;
       }
       .send-row #count {
@@ -511,6 +530,9 @@
         text-align: left;
         border-bottom: 1px solid var(--line);
         border-radius: 0;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       .result small {
         display: block;
@@ -583,6 +605,19 @@
       .search-msg-head small {
         flex: none;
         color: var(--muted);
+      }
+      .search-form,
+      .search-results {
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+      }
+      .search-form {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .search-form > *,
+      .search-form input {
+        min-width: 0;
       }
       .member {
         padding: 7px;
@@ -698,6 +733,7 @@
         border-radius: 16px;
         box-shadow: 0 24px 64px #0006;
         width: min(560px, 100%);
+        min-width: 0;
         max-height: min(85dvh, 850px);
         display: flex;
         flex-direction: column;
@@ -1069,6 +1105,16 @@
         }
         #dialog {
           max-height: 90dvh;
+        }
+        .search-msg-head {
+          flex-wrap: wrap;
+        }
+        .search-msg-head strong {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .search-form .segmented {
+          flex-wrap: wrap;
         }
         /* 窄屏下设置行竖排：说明文字不再被右侧控件挤成三行。 */
         .setting-row {
@@ -1606,8 +1652,8 @@
               <dd>列表上方两个按钮分别收起群聊 / 单聊：只影响列表显示和顶部合计，消息照常接收，再点一下恢复。</dd>
               <dt>⚙ ＋ ⌕</dt>
               <dd>⌕ 全局搜索：按群名、单聊名、备注或 openid 找到会话，点结果直接定位；也能在所有会话里搜聊天内容。⚙ 打开设置（展示条数、界面、@ 提醒开关、聊天记录与图片保留天数）；＋ 手动添加会话。看熟了可以在设置「界面」里关掉本说明。</dd>
-              <dt>＠ ▧ ☺ ◷</dt>
-              <dd>＠ 提及成员；▧ 上传图片；☺ 表情包；◷ 本会话的消息记录。</dd>
+              <dt>＠ ▧ 文件 ☺ ◷</dt>
+              <dd>＠ 提及成员；▧ 多选图片；文件按钮选择待发送文件；☺ 表情包；◷ 本会话的消息记录。</dd>
               <dt>三种消息</dt>
               <dd>Markdown 可插图、@人；文本最干净；卡片要填 HTTPS 链接和配图地址。</dd>
               <dt>↑ ↓</dt>
@@ -1617,7 +1663,7 @@
               <dt>右键 / 长按</dt>
               <dd>会话上可置顶、改备注、屏蔽、隐藏；消息上可复制、引用、定位（群聊还有撤回，单聊平台不支持撤回）。撤回后显示「已撤回」和蓝色「重新编辑」，点一下就把原文放回输入框；⚙ 里可开「防撤回」看原文。屏蔽的群消息变灰，不计未读、不提醒 @。</dd>
               <dt>字数与图片</dt>
-              <dd>电脑默认 Enter 发送（可在 ⚙ 改），手机点「发送」；字数只作显示，平台没给正文长度上限。普通图片只能上传，卡片配图才填网址。</dd>
+              <dd>电脑默认 Enter 发送（可在 ⚙ 改），手机点「发送」。图片、文件可多选或拖入：输入区加入草稿，消息区按文件发送前先确认；文件逐个发送。图片每张 10 MiB，文件每个 20 MiB。</dd>
             </dl>
           </div>
         </details>
@@ -1658,6 +1704,7 @@
               <option value="text">文本</option>
               <option value="card">卡片</option></select
             ><button id="mention" title="提及成员">＠</button><button id="image" title="上传图片">▧</button
+            ><button id="uploadFile" title="上传文件" aria-label="上传文件">文件</button
             ><button id="stickers" title="表情包">☺</button><button id="history" title="消息记录">◷</button>
           </div>
           <div id="cardFields" hidden>
@@ -1704,7 +1751,8 @@
         <div id="rightBody" class="scroll"></div>
       </aside>
     </main>
-    <input id="file" type="file" accept="image/*" hidden />
+    <input id="file" type="file" accept="image/*" multiple hidden />
+    <input id="documentFile" type="file" multiple hidden />
     <div id="overlay" hidden>
       <div id="dialog" role="dialog" aria-modal="true">
         <header>
@@ -3903,7 +3951,7 @@
         if (state.mode === "markdown") return true;
         if (state.mode !== "text") return false;
         const text = editorText();
-        return /<qqbot-at-(?:user|everyone)\b/.test(text) || (state.attachments.length > 0 && !!text.trim());
+        return /<qqbot-at-(?:user|everyone)\b/.test(text) || (state.attachments.some((a) => a.kind !== "file") && !!text.trim());
       }
       function quotePrefix() {
         return state.quote && markdownQuote() ? `> ${author(state.quote)}：${summary(state.quote)}\n\n` : "";
@@ -3942,7 +3990,9 @@
         // 只显示当前字数：QQ 官方机器人没有 3000 字上限，是否超长交给平台判定。
         const count = bodyCount();
         $("count").textContent = `当前 ${count} 字`;
-        $("send").disabled = state.uploading;
+        $("send").disabled = state.uploading || state.sending;
+        $("kind").disabled = state.uploading || state.sending;
+        $("editor").contentEditable = state.uploading || state.sending ? "false" : "true";
       }
       $("editor").addEventListener("input", () => {
         for (const a of [...state.attachments])
@@ -3996,6 +4046,7 @@
         }
       }
       async function removeAttachment(a) {
+        if (state.uploading || state.sending) return notice("当前操作尚未结束");
         state.attachments = state.attachments.filter((x) => x !== a);
         a.node?.remove();
         if (a.preview) URL.revokeObjectURL(a.preview);
@@ -4028,13 +4079,16 @@
       }
       async function upload(file, kind = state.mode) {
         if (!file) return null;
-        if (file.size > 10 * 1024 * 1024) throw Error("图片过大");
-        if (!/\.(png|jpe?g|gif|webp)$/i.test(file.name)) throw Error("图片类型不支持");
+        const isFile = kind === "file";
+        if (!file.size) throw Error("不能上传空文件");
+        if (file.size > (isFile ? 20 : 10) * 1024 * 1024) throw Error(isFile ? "文件超过 20 MiB" : "图片超过 10 MiB");
+        if (!isFile && !/\.(png|jpe?g|gif|webp)$/i.test(file.name)) throw Error("图片类型不支持");
         const begin = await api("UploadBegin", {
           bot_hash: state.bot,
           name: file.name,
           size: file.size,
           mime: file.type,
+          kind: isFile ? "file" : "image",
         });
         try {
           for (let i = 0, offset = 0; offset < file.size; i++, offset += 256 * 1024) {
@@ -4050,7 +4104,7 @@
               data_b64: btoa(binary),
             });
           }
-          return { upload_id: begin.upload_id, name: file.name, preview: URL.createObjectURL(file), kind, file };
+          return { upload_id: begin.upload_id, name: file.name, kind, file };
         } catch (e) {
           api("UploadAbort", { bot_hash: state.bot, upload_id: begin.upload_id }).catch(() => {});
           throw e;
@@ -4065,34 +4119,157 @@
         $("file").click();
       };
       $("file").onchange = async (e) => {
-        const file = e.target.files[0];
+        const files = [...e.target.files];
         e.target.value = "";
-        if (!file) return;
+        if (imagePurpose !== "sticker") return addFiles(files);
+        if (state.uploading || state.sending) return notice("当前操作尚未结束");
+        state.uploading = true;
+        updateCount();
+        const failures = [];
         try {
-          if (imagePurpose === "sticker") {
-            await saveStickerFile(file);
-            return;
+          for (const file of files) {
+            try { await saveStickerFile(file); }
+            catch (err) { failures.push(`${file.name}：${err.message}`); }
           }
-          const max = state.mode === "markdown" ? 9 : 1;
-          if (state.attachments.length >= max) throw Error(`最多选择 ${max} 张图片`);
-          state.uploading = true;
-          updateCount();
-          const a = await upload(file);
-          a.marker = "img_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
-          state.attachments.push(a);
-          placeImage(a);
-        } catch (err) {
-          error(err);
         } finally {
           state.uploading = false;
           updateCount();
         }
+        if (failures.length) notice(failures.join("；"));
       };
+      $("uploadFile").onclick = () => {
+        if (!state.chat) return notice("请先选择会话");
+        $("documentFile").click();
+      };
+      $("documentFile").onchange = (e) => {
+        const files = [...e.target.files];
+        e.target.value = "";
+        addFiles(files, true);
+      };
+      async function addFiles(files, asFiles = false) {
+        if (!state.chat) return notice("请先选择会话");
+        if (switching || state.uploading || state.sending) return notice("当前操作尚未结束");
+        state.uploading = true;
+        updateCount();
+        const failures = [];
+        try {
+          for (const file of files) {
+            try {
+              const kind = asFiles || !/\.(png|jpe?g|gif|webp)$/i.test(file.name) ? "file" : state.mode;
+              if (state.attachments.length >= 36) throw Error("待发送附件最多 36 个");
+              if (kind !== "file" && state.mode === "card") throw Error("卡片图片请填写 HTTPS 地址");
+              if (kind === "markdown" && state.attachments.filter((a) => a.kind === "markdown").length >= 9)
+                throw Error("Markdown 每条最多 9 张图片");
+              const a = await upload(file, kind);
+              a.marker = "img_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+              if (kind !== "file") a.preview = URL.createObjectURL(file);
+              state.attachments.push(a);
+              if (kind === "file") attachmentView();
+              else placeImage(a);
+            } catch (err) { failures.push(`${file.name}：${err.message}`); }
+          }
+        } finally {
+          state.uploading = false;
+          updateCount();
+        }
+        if (failures.length) notice(failures.join("；"));
+      }
+      function confirmFiles(files) {
+        if (!state.chat) return notice("请先选择会话");
+        if (switching || state.uploading || state.sending) return notice("当前操作尚未结束");
+        if (files.length + state.attachments.length > 36) return notice("待发送附件最多 36 个");
+        const current = ctx(),
+          box = dialog("确认发送文件");
+        box.append(el("p", `发送到「${title(state.chat)}」，图片也以原文件发送。`));
+        for (const file of files) box.append(el("div", `${file.name} · ${humanSize(file.size)}`, "result"));
+        box.append(button("取消", closeDialog), button("确认逐个发送", async () => {
+          if (!sameChat(current)) return notice("会话已变更，请重新拖入文件");
+          if (state.uploading || state.sending) return notice("当前操作尚未结束");
+          closeDialog();
+          state.sending = true;
+          updateCount();
+          try {
+            await sendAttachments(files.map((file) => ({ file, name: file.name, kind: "file", stale: true })), current);
+          } finally {
+            state.sending = false;
+            updateCount();
+            poll();
+          }
+        }, "primary"));
+      }
+      const dropZones = [document.querySelector(".message-pane"), $("composer")];
+      for (const [index, zone] of dropZones.entries()) {
+        zone.dataset.dropHint = index ? "加入输入框，点击发送后发出" : "作为文件发送，松手后确认清单";
+        zone.addEventListener("dragover", (e) => {
+          if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          for (const other of dropZones) other.classList.toggle("drop-target", other === zone);
+        });
+        zone.addEventListener("dragleave", (e) => {
+          if (!zone.contains(e.relatedTarget)) zone.classList.remove("drop-target");
+        });
+        zone.addEventListener("drop", (e) => {
+          const files = [...(e.dataTransfer?.files || [])];
+          if (!files.length) return;
+          e.preventDefault();
+          for (const other of dropZones) other.classList.remove("drop-target");
+          if (index) addFiles(files);
+          else confirmFiles(files);
+        });
+      }
+      // 区域外也拦下文件默认导航，避免浏览器打开文件而丢失草稿。
+      for (const event of ["dragover", "drop"]) document.addEventListener(event, (e) => {
+        if (Array.from(e.dataTransfer?.types || []).includes("Files")) e.preventDefault();
+      });
+      async function sendAttachments(items, current, reply = {}) {
+        const failures = [];
+        for (const a of items) {
+          let draft;
+          try {
+            if (a.stale || !a.upload_id) {
+              const fresh = await upload(a.file, a.kind);
+              a.upload_id = fresh.upload_id;
+              a.stale = false;
+            }
+            const isFile = a.kind === "file";
+            draft = {
+              id: -Date.now(), direction: "out", sender_name: "机器人",
+              msg_kind: isFile ? "file" : "text", content_text: isFile ? a.name : "[图片]",
+              content_json: {}, created_at: Math.floor(Date.now() / 1000), _sending: true,
+            };
+            state.messages.push(draft);
+            renderMessages(true);
+            const result = await api("Send", { ...current, ...reply, kind: isFile ? "file" : "text",
+              [isFile ? "files" : "images"]: [{ upload_id: a.upload_id }] });
+            applySendId(draft, result);
+            draft._sending = false;
+            draft.keyword = result.pending_review ? "审核中" : result.keyword;
+            draft.platform_message_id = result.message_id;
+            draft.ref_idx = result.ref_idx;
+            draft.content_json = { files: result.files || [], images: result.images || [] };
+            state.attachments = state.attachments.filter((item) => item !== a);
+            if (a.preview) URL.revokeObjectURL(a.preview);
+          } catch (err) {
+            if (draft) state.messages = state.messages.filter((item) => item !== draft);
+            a.stale = true;
+            if (!state.attachments.includes(a)) state.attachments.push(a);
+            failures.push(`${a.name}：${err.message}`);
+          }
+          attachmentView();
+          renderMessages(true);
+        }
+        if (failures.length) notice(`未完成项已留在输入框，请先核对 QQ 发送结果再重试：${failures.join("；")}`);
+      }
       $("kind").onchange = () => {
+        if (state.uploading || state.sending) {
+          $("kind").value = state.mode;
+          return;
+        }
         const previous = state.mode;
         state.mode = $("kind").value;
         if (state.attachments.length && previous !== state.mode) {
-          for (const a of [...state.attachments]) removeAttachment(a);
+          for (const a of [...state.attachments].filter((item) => item.kind !== "file")) removeAttachment(a);
         }
         $("cardFields").hidden = state.mode !== "card";
         $("keyboardArea").hidden = state.mode === "text";
@@ -4137,6 +4314,18 @@
       async function send() {
         if (!state.chat) return notice("请先选择会话");
         if (switching || state.sending || state.uploading || $("send").disabled) return;
+        const allImages = state.attachments.filter((a) => a.kind !== "file"),
+          messageAttachments = state.mode === "text" ? allImages.slice(0, 1) : allImages,
+          extraAttachments = state.attachments.filter((a) => !messageAttachments.includes(a)),
+          reply = { reply_local_id: state.quote?.id ?? null, private_reply: state.privateReply?.source ?? null };
+        if (!editorText().trim() && !messageAttachments.length && extraAttachments.length &&
+            (state.mode !== "card" || !$("cardTitle").value.trim())) {
+          state.sending = true;
+          updateCount();
+          try { await sendAttachments(extraAttachments, ctx(), reply); }
+          finally { state.sending = false; updateCount(); poll(); }
+          return;
+        }
         const current = ctx(),
           kind = state.mode,
           raw = editorText(),
@@ -4170,11 +4359,11 @@
         const atAll = kind !== "card" && /<qqbot-at-everyone\b/i.test(text);
         if (atAll && !confirm("消息包含 @全体。需要机器人是管理员，每群每天仅可使用一次。确认发送？")) return;
         // 上次发送失败后服务端已清掉临时图：重试前用原始文件重新上传，避免「图片已失效」。
-        if (state.attachments.some((a) => a.stale)) {
+        if (messageAttachments.some((a) => a.stale)) {
           state.uploading = true;
           updateCount();
           try {
-            for (const a of state.attachments.filter((x) => x.stale)) {
+            for (const a of messageAttachments.filter((x) => x.stale)) {
               const fresh = await upload(a.file, a.kind);
               a.upload_id = fresh.upload_id;
               a.file = fresh.file;
@@ -4187,7 +4376,7 @@
             updateCount();
           }
         }
-        const images = state.attachments.map((a) => ({ upload_id: a.upload_id, marker: a.marker }));
+        const images = messageAttachments.map((a) => ({ upload_id: a.upload_id, marker: a.marker }));
         const payload = {
           ...current,
           kind,
@@ -4211,14 +4400,14 @@
           content_json:
             kind === "card"
               ? { card: payload.card }
-              : { images: state.attachments.map((a) => ({ marker: a.marker, preview: a.preview })) },
+              : { images: messageAttachments.map((a) => ({ marker: a.marker, preview: a.preview })) },
           created_at: Math.floor(Date.now() / 1000),
           _sending: true,
         };
         state.messages.push(draft);
         renderMessages(true);
         state.sending = true;
-        $("send").disabled = true;
+        updateCount();
         try {
           const r = await api("Send", payload);
           if (sameChat(current)) {
@@ -4237,17 +4426,18 @@
             state.quote = null;
             state.privateReply = null;
             renderQuote();
-            for (const a of state.attachments) if (a.preview) URL.revokeObjectURL(a.preview);
-            state.attachments = [];
+            for (const a of messageAttachments) if (a.preview) URL.revokeObjectURL(a.preview);
+            state.attachments = state.attachments.filter((a) => !messageAttachments.includes(a));
             attachmentView();
             renderMessages(true);
+            await sendAttachments(extraAttachments, current, reply);
           }
         } catch (e) {
           if (sameChat(current)) {
             // 发送失败：撤掉乐观气泡，内容原样留在输入框（卡片字段、引用也不清），
             // 图片标记成 stale，下次点发送会先用原始文件重新上传。
             state.messages = state.messages.filter((x) => x !== draft);
-            for (const a of state.attachments) a.stale = true;
+            for (const a of messageAttachments) a.stale = true;
             renderMessages(true);
             const delivery = e.payload?.partial ? "，部分内容可能已送达，请先核对再发送" :
                 (!e.payload || e.payload.http_status === null || e.payload.http_status === 408 ||
@@ -4259,6 +4449,7 @@
                 delivery +
                 (state.attachments.length ? "，图片会在下次发送时重新上传" : ""),
             );
+            await sendAttachments(extraAttachments, current, reply);
           }
         } finally {
           state.sending = false;
@@ -4905,8 +5096,8 @@
           failed = input("checkbox", ""),
           recalled = input("checkbox", ""),
           hidden = input("checkbox", ""),
-          form = el("div", null, "stack"),
-          results = el("div"),
+          form = el("div", null, "stack search-form"),
+          results = el("div", null, "search-results"),
           loading = el("div", null, "search-loading");
         loading.append(el("span", null, "search-spinner"), el("span", "正在搜索…"));
         loading.hidden = true;
@@ -5268,20 +5459,23 @@
               select = button("", async () => {
                 try {
                   if (!state.chat) return notice("请先选择会话");
-                  if (state.attachments.length >= (state.mode === "markdown" ? 9 : 1))
+                  if (state.uploading || state.sending || state.attachments.length >= 36 ||
+                      (state.mode === "markdown" && state.attachments.filter((a) => a.kind !== "file").length >= 9))
                     return notice("图片数量已达上限");
                   const bot = state.bot,
                     blob = s.previewBlob || (await readStickerBlob(s.id, scope, bot));
                   if (
                     bot !== state.bot ||
                     !state.chat ||
-                    state.attachments.length >= (state.mode === "markdown" ? 9 : 1)
+                    state.uploading || state.sending || state.attachments.length >= 36 ||
+                    (state.mode === "markdown" && state.attachments.filter((a) => a.kind !== "file").length >= 9)
                   )
                     return notice("会话或图片数量已变更");
                   const r = await api("StickerSelect", { bot_hash: bot, scope, id: s.id });
                   const a = {
                     upload_id: r.upload_id,
                     name: s.name,
+                    file: new File([blob], s.name + "." + (blob.type.split("/")[1] === "jpeg" ? "jpg" : blob.type.split("/")[1]), { type: blob.type }),
                     preview: URL.createObjectURL(blob),
                     marker: "img_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
                   };

@@ -680,6 +680,12 @@ class Bridge:
                 '图片正在发送',
                 '图片清理失败',
                 '图片名称无效',
+                '文件名称无效',
+                '文件上传失败',
+                '文件过大',
+                '附件类型无效',
+                '附件类型不匹配',
+                '附件大小不匹配',
                 '表情已失效',
                 '表情范围无效',
                 '缩略图不可用',
@@ -689,6 +695,18 @@ class Bridge:
             return errors.failure(keyword if keyword in allowed else '参数无效')
         except Exception:
             return errors.failure('操作失败')
+        finally:
+            # 凭据或权限校验可能早于 Sender 返回；文件发送请求结束后同样回收上传。
+            if event_name == 'QQOfficialConsole_Send' and isinstance(payload, dict):
+                files = payload.get('files')
+                bot = payload.get('bot_hash')
+                if isinstance(bot, str) and isinstance(files, list):
+                    for item in files:
+                        if isinstance(item, dict) and isinstance(item.get('upload_id'), str):
+                            try:
+                                self.media.abort(item['upload_id'], bot, kind='file')
+                            except (ValueError, OSError):
+                                pass
 
     def _handle(self, action, p):
         ok = {'ok': True, 'keyword': '成功'}
@@ -818,7 +836,8 @@ class Bridge:
                 ),
             )
         if action == 'UploadBegin':
-            return dict(ok, **self.media.begin(p.get('name'), p.get('size'), p.get('mime') or '', bot))
+            return dict(ok, **self.media.begin(p.get('name'), p.get('size'), p.get('mime') or '', bot,
+                                               kind=p.get('kind', 'image')))
         if action == 'UploadChunk':
             return dict(ok, **self.media.chunk(p.get('upload_id'), p.get('index'), p.get('data_b64'), bot))
         if action == 'UploadAbort':
@@ -1020,14 +1039,15 @@ class Bridge:
                     else self._admin(event, bot, chat_type, chat_id)
                 )
                 if denied:
-                    images = p.get('images')
-                    if isinstance(images, list):
-                        for image in images:
-                            if isinstance(image, dict) and isinstance(image.get('upload_id'), str):
-                                try:
-                                    self.media.abort(image['upload_id'], bot)
-                                except (ValueError, OSError):
-                                    pass
+                    for key, attachment_kind in (('images', 'image'), ('files', 'file')):
+                        attachments = p.get(key)
+                        if isinstance(attachments, list):
+                            for attachment in attachments:
+                                if isinstance(attachment, dict) and isinstance(attachment.get('upload_id'), str):
+                                    try:
+                                        self.media.abort(attachment['upload_id'], bot, kind=attachment_kind)
+                                    except (ValueError, OSError):
+                                        pass
                     result = denied
                 else:
                     result = sender.send(payload)
@@ -1036,6 +1056,8 @@ class Bridge:
             kind = p.get('kind', 'text')
             content = p.get('markdown') if kind == 'markdown' else p.get('text')
             content = content if isinstance(content, str) else ''
+            if kind == 'file':
+                content = '\n'.join(item['name'] for item in sender.sent_files)
             card = p.get('card') if isinstance(p.get('card'), dict) else {}
             result['local_id'] = self.store.add_message(
                 bot,
@@ -1048,12 +1070,12 @@ class Bridge:
                     'reply_to': p.get('quote_id'),
                     'sender_id': str(getattr(event.bot_info, 'id', '')),
                     'sender_name': '机器人',
-                    'msg_kind': kind if kind in ('text', 'markdown', 'card') else 'unknown',
+                    'msg_kind': kind if kind in ('text', 'markdown', 'card', 'file') else 'unknown',
                     'content_text': content
                     if kind != 'card'
                     else str((card.get('content') if isinstance(card.get('content'), dict) else {}).get('title') or ''),
                     'content_json': {'text': content, 'card': card, 'has_image': bool(p.get('images')),
-                                     'images': sender.sent_images},
+                                     'images': sender.sent_images, 'files': sender.sent_files},
                     'send_channel': result.get('channel'),
                     'error_code': result.get('error_code'),
                     'keyword': None if result.get('ok') and not result.get('pending_review') else result.get('keyword'),
@@ -1061,6 +1083,7 @@ class Bridge:
                 unread=False,
             )
             result['images'] = sender.sent_images
+            result['files'] = sender.sent_files
             return result
         if action == 'PrivateReply':
             # 群消息私聊回复（2026-11-17）：群消息的 msg_id 也能用于发单聊消息，

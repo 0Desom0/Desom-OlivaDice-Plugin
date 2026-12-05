@@ -526,3 +526,51 @@ def test_chat_action_mutes_group_and_silences_counts(console):
     assert len(store.list_messages(bot, 'qq_group', 'alice', limit=10)) == 3
     assert bridge(console, 'ChatAction', **dict(target, action='mute', value=False))['ok']
     assert store.get_chat(bot, 'qq_group', 'alice')['muted'] == 0
+
+
+@pytest.mark.parametrize('upload_ok', [True, False])
+def test_file_bridge_metadata_storage_and_cleanup(console, monkeypatch, upload_ok):
+    uploads = []
+
+    def resource(event, path, chat_id, type_path, type_chat, file_name=None):
+        uploads.append(Path(path))
+        assert Path(path).read_bytes() == b'arbitrary file'
+        assert (chat_id, type_path, type_chat, file_name) == ('alice', 'files', 'qq_users', '文档.bin')
+        return 'secret-file-info' if upload_ok else None
+
+    monkeypatch.setattr(OlivOS.qqGuildv2SDK.event_action, 'setResourceUploadFast', resource)
+    ident = bridge(console, 'UploadBegin', kind='file', name='文档.bin', size=14)['upload_id']
+    assert bridge(console, 'UploadChunk', upload_id=ident, index=0,
+                  data_b64=base64.b64encode(b'arbitrary file').decode())['complete']
+    assert not bridge(console, 'StickerSave', upload_id=ident, name='bad', scope='bot')['ok']
+    target = {'chat_type': 'qq_private', 'chat_id': 'alice'}
+    result = bridge(console, 'Send', **target, kind='file',
+                    files=[{'upload_id': ident, 'name': 'forged', 'size': 1, 'file_info': 'forged'}])
+    assert result['ok'] is upload_ok
+    assert result['files'] == [{'name': '文档.bin', 'size': 14}] and result['images'] == []
+    rows = bridge(console, 'PullMessages', **target)['messages']
+    row = next(item for item in rows if item['id'] == result['local_id'])
+    assert row['msg_kind'] == 'file' and row['content_text'] == '文档.bin'
+    content = json.loads(row['content_json'])
+    assert content['files'] == result['files'] and content['images'] == []
+    assert 'secret-file-info' not in row['content_json'] and str(uploads[0]) not in row['content_json']
+    assert not uploads[0].exists()
+    assert not bridge(console, 'UploadAbort', upload_id=ident)['ok']
+    assert len(console.calls) == int(upload_ok)
+    if upload_ok:
+        api = console.calls[0][0]
+        assert api.data.msg_type == 7 and api.data.media == {'file_info': 'secret-file-info'}
+    assert not bridge(console, 'Send', **target, kind='file', files=[{'upload_id': ident}])['ok']
+    assert len(uploads) == 1 and len(console.calls) == int(upload_ok)
+
+
+def test_file_bridge_validation_errors_and_early_cleanup(console):
+    assert bridge(console, 'UploadBegin', kind='file', name='huge.bin',
+                  size=20 * 1024 * 1024 + 1)['keyword'] == '文件过大'
+    assert bridge(console, 'UploadBegin', kind='file', name='../bad.bin', size=1)['keyword'] == '文件名称无效'
+    ident = bridge(console, 'UploadBegin', kind='file', name='file.txt', size=1)['upload_id']
+    bridge(console, 'UploadChunk', upload_id=ident, index=0, data_b64='eA==')
+    result = bridge(console, 'Send', chat_type='qq_private', chat_id='alice', kind='file',
+                    files=[{'upload_id': ident}], private_reply={'group_id': 'none', 'message_id': 1})
+    assert not result['ok'] and not console.calls
+    assert not bridge(console, 'UploadAbort', upload_id=ident)['ok']

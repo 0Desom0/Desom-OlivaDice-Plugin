@@ -264,3 +264,97 @@ def test_sent_read_expires_and_rejects_symlink(manager, tmp_path):
         manager.read_sent_chunk(image, 0, 30)
     manager.cleanup_sent(30)
     assert outside.read_bytes() == PNG and path.is_symlink()
+
+
+def file_upload(manager, data=b'arbitrary\x00bytes', name='报告.zip', bot='bot-a'):
+    ident = manager.begin(name, len(data), bot_hash=bot, kind='file')['upload_id']
+    for index, start in enumerate(range(0, len(data), media.CHUNK_SIZE)):
+        manager.chunk(ident, index, encoded(data[start:start + media.CHUNK_SIZE]), bot)
+    return ident
+
+
+@pytest.mark.parametrize('name', ['报告.zip', 'binary.exe', 'README', 'not-image.png'])
+def test_file_arbitrary_data_and_original_metadata(manager, name):
+    ident = file_upload(manager, name=name)
+    path = Path(manager.resolve(ident, 'bot-a', kind='file'))
+    assert path.parent == manager.temp and path.name == ident + '.part'
+    assert path.read_bytes() == b'arbitrary\x00bytes'
+    assert manager.file_metadata(ident, 'bot-a') == {'name': name, 'size': 15}
+    with manager.sending([ident], 'bot-a', kind='file'):
+        with pytest.raises(ValueError):
+            manager.abort(ident, 'bot-a')
+    assert not path.exists()
+
+
+@pytest.mark.parametrize('name', ['../x.zip', 'a/b', 'a\\b', 'C:x', '.', '..', 'NUL.txt',
+                                  'a*', 'a?', 'a"', 'a<', 'a>', 'a|', 'a\x00', 'a\n', 'x.', 'x '])
+def test_file_invalid_names_rejected(manager, name):
+    with pytest.raises(ValueError):
+        manager.begin(name, 1, bot_hash='bot-a', kind='file')
+    assert not temp_files(manager)
+
+
+def test_file_size_limit_and_kind_validation(manager):
+    ident = manager.begin('max.bin', media.MAX_FILE_SIZE, bot_hash='bot-a', kind='file')['upload_id']
+    chunk = encoded(b'x' * media.CHUNK_SIZE)
+    for index in range(media.MAX_FILE_SIZE // media.CHUNK_SIZE):
+        result = manager.chunk(ident, index, chunk, 'bot-a')
+    assert result['complete'] and result['received'] == media.MAX_FILE_SIZE
+    manager.abort(ident, 'bot-a')
+    for size in (media.MAX_FILE_SIZE + 1, 0, -1, True):
+        with pytest.raises(ValueError):
+            manager.begin('bad.bin', size, bot_hash='bot-a', kind='file')
+    with pytest.raises(ValueError):
+        manager.begin('bad.png', 1, bot_hash='bot-a', kind='other')
+    assert not temp_files(manager)
+
+
+def test_file_cross_bot_and_image_consumers_rejected(manager):
+    ident = file_upload(manager, data=PNG, name='actually.png')
+    for operation in (
+        lambda: manager.resolve(ident, 'bot-b', kind='file'),
+        lambda: manager.file_metadata(ident, 'bot-b'),
+        lambda: manager.abort(ident, 'bot-b'),
+        lambda: manager.sending([ident], 'bot-b', kind='file').__enter__(),
+        lambda: manager.resolve(ident, 'bot-a'),
+        lambda: manager.save(ident, 'not sticker', 'bot', 'bot-a'),
+        lambda: manager.sending([ident], 'bot-a').__enter__(),
+    ):
+        with pytest.raises(ValueError):
+            operation()
+    with manager.sending([ident], 'bot-a', kind='file') as paths:
+        with pytest.raises(ValueError, match='类型'):
+            manager.persist_sent(paths, [{}])
+    assert not temp_files(manager) and not list(manager.sent.iterdir())
+    image = upload(manager)
+    with pytest.raises(ValueError, match='类型'):
+        with manager.sending([image], 'bot-a', kind='file'):
+            pass
+    manager.abort(image, 'bot-a')
+
+
+def test_file_chunk_order_overrun_and_expiration(manager):
+    ident = manager.begin('parts.bin', media.CHUNK_SIZE + 1, bot_hash='bot-a', kind='file')['upload_id']
+    with pytest.raises(ValueError):
+        manager.chunk(ident, 1, encoded(b'x'), 'bot-a')
+    with pytest.raises(ValueError):
+        manager.chunk(ident, 0, encoded(b'x'), 'bot-b')
+    manager.chunk(ident, 0, encoded(b'x' * media.CHUNK_SIZE), 'bot-a')
+    with pytest.raises(ValueError):
+        manager.chunk(ident, 1, encoded(b'xx'), 'bot-a')
+    assert not temp_files(manager)
+    ident = file_upload(manager)
+    manager._uploads[ident]['touched'] -= media.UPLOAD_IDLE_SECONDS + 1
+    new = manager.begin('new.bin', 1, bot_hash='bot-a', kind='file')['upload_id']
+    with pytest.raises(ValueError):
+        manager.resolve(ident, 'bot-a', kind='file')
+    manager.abort(new, 'bot-a')
+
+
+def test_file_failed_consumer_removes_claimed_file(manager):
+    ident = file_upload(manager)
+    path = Path(manager.resolve(ident, 'bot-a', kind='file'))
+    with pytest.raises(RuntimeError):
+        with manager.sending([ident], 'bot-a', kind='file'):
+            raise RuntimeError('consumer failed')
+    assert not path.exists() and not manager._claimed
