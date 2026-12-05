@@ -1,6 +1,6 @@
 # -*- encoding: utf-8 -*-
 '''
-这里不要动，这是msgCustom.py的自定义回复管理器，是往GUI中注入自定义回复的地方。
+这里是 msgCustom.py 的自定义回复管理器，保留 NativeGUI 注入并可选注册 WebUI 字段说明。
 '''
 
 import OlivOS
@@ -8,6 +8,7 @@ import OlivaDiceCore
 import YourPluginName
 import os
 import json
+import sys
 
 has_NativeGUI = False
 try:
@@ -35,3 +36,22 @@ def initMsgCustom(bot_info_dict):
     OlivaDiceCore.msgCustom.dictTValue.update(YourPluginName.msgCustom.dictTValue)
     if has_NativeGUI:
         OlivaDiceNativeGUI.msgCustom.dictStrCustomNote.update(YourPluginName.msgCustom.dictStrCustomNote)
+
+
+def register_webui_reply_fields(Proc):
+    """只向已启用且支持 v1 接口的 WebUI 注册；不主动加载 WebUI。"""
+    loaded = set(Proc.get_plugin_list())
+    for namespace in ('OlivaDiceWebUI', 'OlivaDiceWebUIStandalone'):
+        if namespace not in loaded:
+            continue
+        module = sys.modules.get(namespace)
+        if getattr(module, 'REPLY_FIELD_API_VERSION', None) != 1:
+            continue
+        register = getattr(module, 'register_reply_fields', None)
+        if not callable(register):
+            continue
+        try:
+            # 重命名插件时，此 owner 与 app.json 的 namespace 一并替换。
+            register('YourPluginName', YourPluginName.msgCustom.dictReplyFields)
+        except (TypeError, ValueError) as exc:
+            Proc.log(3, 'YourPluginName: %s 回复字段说明注册失败：%s' % (namespace, exc))
