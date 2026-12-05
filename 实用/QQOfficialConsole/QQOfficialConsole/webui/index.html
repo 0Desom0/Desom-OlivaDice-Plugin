@@ -390,6 +390,23 @@
       .tools {
         flex-wrap: wrap;
       }
+      .tools #uploadFile {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+        padding: 6px 10px;
+        border: 1px solid var(--line);
+        background: var(--at-bg);
+        color: var(--accent);
+        font-size: 14px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      #uploadFile svg {
+        width: 18px;
+        height: 18px;
+      }
       .drop-target {
         outline: 2px dashed var(--accent);
         outline-offset: -3px;
@@ -1024,19 +1041,130 @@
       .action-item.danger .action-text b {
         color: #e84550;
       }
+      #dialog.sticker-dialog {
+        width: min(680px, 100%);
+      }
+      .sticker-library {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        min-width: 0;
+      }
+      .sticker-toolbar,
+      .sticker-search-row,
+      .sticker-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .sticker-toolbar .segmented {
+        flex: 1;
+        min-width: 180px;
+      }
+      .sticker-toolbar > button {
+        border: 1px solid var(--line);
+        font-size: 14px;
+      }
+      .sticker-search-row input {
+        flex: 1;
+        min-width: 120px;
+        border-radius: 10px;
+        background: var(--bg);
+      }
+      .sticker-count,
+      .sticker-hint {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .sticker-count {
+        font-variant-numeric: tabular-nums;
+      }
+      .sticker-hint {
+        margin: 0;
+      }
       .sticker-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-        gap: 8px;
+        grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+        gap: 10px;
       }
       .sticker {
-        background: #8881;
-        border-radius: 8px;
-        padding: 8px;
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--bg);
         overflow: hidden;
       }
-      .sticker button {
-        padding: 5px;
+      .sticker:hover,
+      .sticker:focus-within {
+        border-color: var(--accent);
+        box-shadow: 0 3px 12px var(--at-bg);
+      }
+      .sticker-select {
+        width: 100%;
+        padding: 8px;
+        text-align: center;
+        border-radius: 13px;
+      }
+      .sticker-select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -3px;
+      }
+      .sticker-image {
+        display: grid;
+        place-items: center;
+        aspect-ratio: 1;
+        border-radius: 9px;
+        background: var(--panel);
+        overflow: hidden;
+      }
+      .sticker-image img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+      .sticker-name {
+        display: block;
+        margin-top: 7px;
+        font-size: 13px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+      .sticker-actions {
+        gap: 0;
+        border-top: 1px solid var(--line);
+      }
+      .sticker-actions button {
+        flex: 1;
+        font-size: 12px;
+        padding: 5px 2px;
+        border-radius: 0;
+      }
+      .sticker-actions .danger {
+        color: var(--muted);
+      }
+      .sticker-actions .danger:hover {
+        color: var(--text);
+        background: var(--line);
+      }
+      .sticker-actions[hidden],
+      .sticker[hidden],
+      .sticker-empty[hidden] {
+        display: none;
+      }
+      .sticker-empty {
+        grid-column: 1 / -1;
+        padding: 36px 16px;
+        border: 1px dashed var(--line);
+        border-radius: 14px;
+        text-align: center;
+        color: var(--muted);
+      }
+      .sticker-empty strong {
+        display: block;
+        margin-bottom: 6px;
+        color: var(--text);
       }
       .mobile {
         display: none;
@@ -1704,7 +1832,7 @@
               <option value="text">文本</option>
               <option value="card">卡片</option></select
             ><button id="mention" title="提及成员">＠</button><button id="image" title="上传图片">▧</button
-            ><button id="uploadFile" title="上传文件" aria-label="上传文件">文件</button
+            ><button id="uploadFile" title="上传文件（支持多选）" aria-label="上传文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/><path d="M12 17v-6m-3 3 3-3 3 3"/></svg><span>上传文件</span></button
             ><button id="stickers" title="表情包">☺</button><button id="history" title="消息记录">◷</button>
           </div>
           <div id="cardFields" hidden>
@@ -2069,6 +2197,9 @@
       }
       // 打开弹窗：name 是标题，compact 传 true 用窄版（短列表用，别占满屏）。
       function dialog(name, compact) {
+        $("dialogBody")._cleanup?.();
+        $("dialogBody")._cleanup = null;
+        $("dialog").classList.remove("sticker-dialog");
         for (const url of $("dialogBody")._urls || []) URL.revokeObjectURL(url);
         $("dialogBody")._urls = [];
         $("dialog").classList.toggle("compact", !!compact);
@@ -2078,6 +2209,8 @@
         return $("dialogBody");
       }
       function closeDialog() {
+        $("dialogBody")._cleanup?.();
+        $("dialogBody")._cleanup = null;
         for (const url of $("dialogBody")._urls || []) URL.revokeObjectURL(url);
         $("dialogBody")._urls = [];
         $("overlay").hidden = true;
@@ -5377,17 +5510,20 @@
           }),
         );
       };
-      let stickerScope = "bot";
+      let stickerScope = "bot", stickerQuery = "", stickerManaging = false;
       $("stickers").onclick = () => {
         if (!state.bot) return notice("请先选择机器人");
         saveRange();
+        stickerQuery = "";
+        stickerManaging = false;
         showStickers();
       };
-      async function readStickerBlob(id, scope, bot) {
+      async function readStickerBlob(id, scope, bot, active = () => true) {
         const parts = [];
         let size = 0,
           mime = "";
         for (let index = 0; index < 40; index++) {
+          if (!active()) return null;
           const r = await api("StickerRead", { bot_hash: bot, scope, id, index });
           if (
             !/^image\/(png|jpeg|gif|webp)$/.test(r.mime) ||
@@ -5409,72 +5545,119 @@
         }
         throw Error("图片读取失败");
       }
-      async function stickerPreview(s, scope, image, box) {
+      async function stickerPreview(s, scope, bot, image, box, active) {
         try {
-          if (!image.isConnected || $("overlay").hidden) return;
-          const r = await api("StickerRead", { bot_hash: state.bot, scope, id: s.id, index: 0 });
-          if (!r.complete || !/^image\/(png|jpeg|gif|webp)$/.test(r.mime) || Number(r.size) > 256 * 1024)
-            return;
-          const bytes = Uint8Array.from(atob(r.data_b64), (c) => c.charCodeAt(0));
-          if (bytes.length > 256 * 1024 || !image.isConnected || $("overlay").hidden) return;
-          const blob = new Blob([bytes], { type: r.mime });
+          const blob = s.previewBlob || await readStickerBlob(s.id, scope, bot, active);
+          if (!blob || !active() || !image.isConnected) return;
           s.previewBlob = blob;
           const url = URL.createObjectURL(blob);
           box._urls.push(url);
           image.src = url;
         } catch (e) {
-          image.alt = s.name;
+          if (active()) image.alt = "预览不可用，点击仍可尝试插入";
         }
       }
       async function showStickers() {
-        const scope = stickerScope,
+        const scope = stickerScope, bot = state.bot,
           box = dialog("表情包"),
-          bar = el("div", null, "row");
-        for (const [value, label] of [
-          ["bot", "本机器人"],
-          ["global", "全局"],
-        ])
-          bar.append(
-            button((scope === value ? "✓ " : "") + label, () => {
-              stickerScope = value;
-              showStickers();
-            }),
-          );
+          library = el("div", null, "sticker-library"),
+          bar = el("div", null, "sticker-toolbar"),
+          searchRow = el("div", null, "sticker-search-row"),
+          search = input("search", "搜索表情名称", stickerQuery),
+          count = el("span", "加载中…", "sticker-count"),
+          grid = el("div", null, "sticker-grid"),
+          empty = el("div", null, "sticker-empty");
+        $("dialog").classList.add("sticker-dialog");
+        search.setAttribute("aria-label", "搜索表情名称");
+        count.setAttribute("role", "status");
+        const manage = button(stickerManaging ? "完成" : "管理", () => {
+          stickerManaging = !stickerManaging;
+          manage.textContent = stickerManaging ? "完成" : "管理";
+          manage.setAttribute("aria-pressed", String(stickerManaging));
+          for (const actions of grid.querySelectorAll(".sticker-actions")) actions.hidden = !stickerManaging;
+        });
+        manage.setAttribute("aria-pressed", String(stickerManaging));
         bar.append(
-          button("上传", () => {
+          segmented([["bot", "本机器人"], ["global", "全局共享"]], scope, (value) => {
+            stickerScope = value;
+            showStickers();
+          }),
+          manage,
+          button("上传表情", () => {
+            if (state.uploading || state.sending) return notice("当前操作尚未结束");
             imagePurpose = "sticker";
             $("file").click();
-          }),
+          }, "primary"),
         );
-        box.append(bar);
-        const grid = el("div", null, "sticker-grid");
-        box.append(grid);
+        searchRow.append(search, count);
+        grid.append(empty);
+        library.append(bar, searchRow, el("p", "点击表情加入草稿 · 管理中可重命名或删除", "sticker-hint"), grid);
+        box.append(library);
+        let stopped = false, loading = false;
+        const pending = [], active = () => !stopped && library.isConnected && bot === state.bot;
+        // 只读可见缩略图，串行读取；切换分组或关闭弹窗即停止后续分片。
+        const observer = new IntersectionObserver((entries) => {
+          for (const entry of entries) if (entry.isIntersecting) {
+            observer.unobserve(entry.target);
+            pending.push(entry.target);
+          }
+          loadPreviews();
+        }, { root: box, rootMargin: "80px" });
+        box._cleanup = () => { stopped = true; observer.disconnect(); pending.length = 0; };
+        async function loadPreviews() {
+          if (loading) return;
+          loading = true;
+          try {
+            while (pending.length && active()) {
+              const image = pending.shift();
+              if (image.closest(".sticker").hidden) { observer.observe(image); continue; }
+              await stickerPreview(image._sticker, scope, bot, image, box, active);
+            }
+          } finally { loading = false; }
+        }
+        const cards = [];
+        function filter() {
+          const query = search.value.trim().toLocaleLowerCase();
+          stickerQuery = search.value;
+          let visible = 0;
+          for (const [s, item] of cards) {
+            item.hidden = !s.name.toLocaleLowerCase().includes(query);
+            if (!item.hidden) visible++;
+          }
+          count.textContent = query ? `${visible} / ${cards.length} 个` : `${cards.length} 个表情`;
+          empty.hidden = visible > 0;
+          empty.replaceChildren(el("strong", cards.length ? "没有匹配的表情" : "还没有收藏表情"),
+            el("span", cards.length ? "换个名称试试，或清空搜索" : "点击上方「上传表情」，建立你的表情库"));
+        }
+        search.oninput = filter;
         try {
-          const r = await api("StickerList", { bot_hash: state.bot, scope });
-          if (!grid.isConnected) return;
-          if (!r.stickers?.length) grid.append(el("div", "暂无表情包", "empty"));
-          const previews = [];
+          const r = await api("StickerList", { bot_hash: bot, scope });
+          if (!active()) return;
           for (const s of r.stickers || []) {
             const item = el("div", null, "sticker"),
+              actions = el("div", null, "sticker-actions"),
+              image = el("img"),
+              preview = el("span", null, "sticker-image"),
               select = button("", async () => {
                 try {
                   if (!state.chat) return notice("请先选择会话");
-                  if (state.uploading || state.sending || state.attachments.length >= 36 ||
+                  if (state.uploading || state.sending) return notice("当前操作尚未结束");
+                  if (state.attachments.length >= 36 ||
                       (state.mode === "markdown" && state.attachments.filter((a) => a.kind !== "file").length >= 9))
                     return notice("图片数量已达上限");
-                  const bot = state.bot,
-                    blob = s.previewBlob || (await readStickerBlob(s.id, scope, bot));
-                  if (
-                    bot !== state.bot ||
-                    !state.chat ||
-                    state.uploading || state.sending || state.attachments.length >= 36 ||
-                    (state.mode === "markdown" && state.attachments.filter((a) => a.kind !== "file").length >= 9)
-                  )
+                  select.disabled = true;
+                  const current = ctx(), blob = s.previewBlob || await readStickerBlob(s.id, scope, bot, active);
+                  if (!blob || !active()) return;
+                  if (!sameChat(current) || state.uploading || state.sending || state.attachments.length >= 36 ||
+                      (state.mode === "markdown" && state.attachments.filter((a) => a.kind !== "file").length >= 9))
                     return notice("会话或图片数量已变更");
                   const r = await api("StickerSelect", { bot_hash: bot, scope, id: s.id });
+                  if (!active() || !sameChat(current)) {
+                    api("UploadAbort", { bot_hash: bot, upload_id: r.upload_id }).catch(error);
+                    return;
+                  }
                   const a = {
-                    upload_id: r.upload_id,
-                    name: s.name,
+                    upload_id: r.upload_id, name: s.name,
                     file: new File([blob], s.name + "." + (blob.type.split("/")[1] === "jpeg" ? "jpg" : blob.type.split("/")[1]), { type: blob.type }),
                     preview: URL.createObjectURL(blob),
                     marker: "img_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
@@ -5482,45 +5665,41 @@
                   state.attachments.push(a);
                   placeImage(a);
                   closeDialog();
-                } catch (e) {
-                  error(e);
-                }
-              }),
-              image = el("img");
+                } catch (e) { error(e); }
+                finally { select.disabled = false; }
+              }, "sticker-select");
+            select.setAttribute("aria-label", "插入表情 " + s.name);
+            select.title = s.name;
             image.alt = s.name;
-            image.style.cssText = "width:72px;height:72px;object-fit:contain;display:block";
-            select.append(image, el("div", s.name));
-            item.append(
-              select,
+            image._sticker = s;
+            preview.append(image);
+            select.append(preview, el("span", s.name, "sticker-name"));
+            actions.hidden = !stickerManaging;
+            actions.append(
               button("重命名", async () => {
                 const name = prompt("新名称", s.name);
                 if (name === null || !name.trim()) return;
                 try {
-                  await api("StickerRename", { bot_hash: state.bot, scope, id: s.id, name: name.trim() });
-                  showStickers();
-                } catch (e) {
-                  error(e);
-                }
+                  await api("StickerRename", { bot_hash: bot, scope, id: s.id, name: name.trim() });
+                  if (active()) showStickers();
+                } catch (e) { error(e); }
               }),
               button("删除", async () => {
                 if (!confirm("确认删除表情包「" + s.name + "」？")) return;
                 try {
-                  await api("StickerDelete", { bot_hash: state.bot, scope, id: s.id });
-                  showStickers();
-                } catch (e) {
-                  error(e);
-                }
-              }),
+                  await api("StickerDelete", { bot_hash: bot, scope, id: s.id });
+                  if (active()) showStickers();
+                } catch (e) { error(e); }
+              }, "danger"),
             );
+            item.append(select, actions);
+            cards.push([s, item]);
             grid.append(item);
-            if (previews.length < 12) previews.push([s, image]);
+            observer.observe(image);
           }
-          for (const [s, image] of previews) {
-            if (!grid.isConnected || $("overlay").hidden) break;
-            await stickerPreview(s, scope, image, box);
-          }
+          filter();
         } catch (e) {
-          grid.append(el("div", e.message, "error"));
+          if (active()) { count.textContent = "加载失败"; empty.textContent = e.message; }
         }
       }
       async function saveStickerFile(file) {

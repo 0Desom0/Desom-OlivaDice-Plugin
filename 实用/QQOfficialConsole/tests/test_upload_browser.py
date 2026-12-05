@@ -1,4 +1,4 @@
-"""真实 WebUI 的文件草稿、串行发送及窄屏搜索；父页桥不连接 QQ。"""
+"""真实 WebUI 的文件草稿、表情库及窄屏布局；父页桥只保存测试内存数据，不连接 QQ。"""
 import base64
 from pathlib import Path
 
@@ -19,7 +19,53 @@ const chat = {bot_hash:'test-bot',chat_type:'qq_group',chat_id:'test-group',
 const message = {...chat,id:11,direction:'in',sender_id:'member',sender_name:'Sender'.repeat(30),
     chat_name:'ChatName'.repeat(30),msg_kind:'text',content_text:'LongUnbrokenBody'.repeat(30),
     content_json:{},created_at:1735689600};
-window.bridge = {requests:[],sends:[],uploads:{},errors:[],active:0,maxActive:0};
+const stickerPng = '__STICKER_PNG__';
+const stickerMeta = ({id,name,scope}) => ({id,name,scope});
+window.bridge = {requests:[],sends:[],uploads:{},errors:[],active:0,maxActive:0,nextSticker:0,
+    stickers:{bot:Array.from({length:15}, (_, index) => ({
+        id:'bot-'+String(index+1).padStart(2,'0'), name:'机器人表情'+String(index+1).padStart(2,'0'),
+        scope:'bot',mime:'image/png',data_b64:stickerPng,
+    })),global:[{id:'global-01',name:'全局表情',scope:'global',mime:'image/png',data_b64:stickerPng}]}};
+function stickerReply(action, p) {
+    const records = bridge.stickers[p.scope];
+    const fail = keyword => {
+        bridge.errors.push(keyword);
+        return {ok:false,keyword};
+    };
+    if (p.bot_hash !== 'test-bot' || !records) return fail('Invalid sticker scope');
+    if (action === 'StickerList') return {ok:true,stickers:records.map(stickerMeta)};
+    if (action === 'StickerSave') {
+        const upload = bridge.uploads[p.upload_id];
+        if (!upload || upload.bot_hash !== p.bot_hash || upload.bytes !== upload.size || upload.kind !== 'image')
+            return fail('Sticker saved before image upload completed');
+        const sticker = {id:'saved-'+(++bridge.nextSticker),name:p.name,scope:p.scope,mime:upload.mime,
+            data_b64:btoa(upload.chunks.map(chunk => atob(chunk)).join(''))};
+        records.push(sticker);
+        return {ok:true,sticker:stickerMeta(sticker)};
+    }
+    const index = records.findIndex(sticker => sticker.id === p.id);
+    if (index < 0) return fail('Sticker not found in requested scope');
+    const sticker = records[index];
+    switch (action) {
+        case 'StickerRead':
+            if (p.index !== 0) return fail('Invalid sticker chunk index');
+            return {ok:true,id:sticker.id,index:0,mime:sticker.mime,size:atob(sticker.data_b64).length,
+                data_b64:sticker.data_b64,complete:true};
+        case 'StickerSelect': {
+            const id = 'upload-'+Object.keys(bridge.uploads).length;
+            const size = atob(sticker.data_b64).length;
+            bridge.uploads[id] = {bot_hash:p.bot_hash,name:sticker.name,kind:'image',mime:sticker.mime,
+                size,bytes:size,chunks:[sticker.data_b64]};
+            return {ok:true,upload_id:id};
+        }
+        case 'StickerRename':
+            sticker.name = p.name;
+            return {ok:true,sticker:stickerMeta(sticker)};
+        case 'StickerDelete':
+            records.splice(index,1);
+            return {ok:true};
+    }
+}
 function reply(source, request, payload) {
     source.postMessage({type:'olivos:plugin_reply',request_id:request.request_id,payload}, '*');
 }
@@ -53,6 +99,9 @@ window.addEventListener('message', e => {
         case 'CachePut': case 'UploadAbort': break;
         case 'SearchGlobal': result = {...result,chats:[chat],messages:[message]}; break;
         case 'SearchChat': result.messages = [message]; break;
+        case 'StickerList': case 'StickerRead': case 'StickerSelect':
+        case 'StickerSave': case 'StickerRename': case 'StickerDelete':
+            result = stickerReply(action, p); break;
         case 'UploadBegin': {
             const id = 'upload-'+Object.keys(bridge.uploads).length;
             bridge.uploads[id] = {...p,chunks:[],bytes:0};
@@ -88,7 +137,9 @@ window.addEventListener('message', e => {
     }
     reply(e.source, d, result);
 });
-</script><iframe id="plugin" src="/index.html"></iframe></body></html>'''
+</script><iframe id="plugin" src="/index.html"></iframe></body></html>'''.replace(
+    '__STICKER_PNG__', base64.b64encode(PNG).decode('ascii'),
+)
 
 
 def file_payload(name, image=False):
@@ -391,7 +442,8 @@ def assert_no_horizontal_overflow(ui, selector):
         const failures = [];
         const viewport = document.documentElement.clientWidth;
         for (const node of [document.documentElement, root, ...root.querySelectorAll(
-            '.search-form,.search-results,.result,.search-msg-head,input,label,.segmented,.segmented button')]) {
+            '.search-form,.search-results,.result,.search-msg-head,input,label,.segmented,.segmented button,' +
+            '.sticker-library,.sticker-toolbar,.sticker-search-row,.sticker-grid,.sticker,.sticker-select,.sticker-actions')]) {
             const rect = node.getBoundingClientRect();
             if (!rect.width || !rect.height) continue;
             if (rect.left < -1 || rect.right > viewport + 1 || node.scrollWidth > node.clientWidth + 1)
@@ -434,3 +486,199 @@ def test_mobile_search_long_body_dates_and_filters_fit(console_page, width):
     request = ui.requests('SearchChat')[-1]
     assert request['start_at'] is not None and request['end_at'] > request['start_at']
     assert request['only_self'] is True
+
+
+@pytest.mark.parametrize(('width', 'height'), [(973, 525), (320, 844)])
+def test_upload_file_entry_is_visible_and_opens_multiple_chooser(console_page, width, height):
+    ui = console_page
+    ui.page.set_viewport_size({'width': width, 'height': height})
+    upload = ui.frame.get_by_role('button', name='上传文件', exact=True)
+    expect(upload).to_be_visible()
+    expect(upload).to_be_enabled()
+    expect(upload).to_be_in_viewport()
+    assert upload.evaluate('''button => {
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+            && button.contains(hit);
+    }''')
+    with ui.page.expect_file_chooser() as chooser:
+        upload.click()
+    assert chooser.value.is_multiple()
+    chooser.value.set_files([file_payload('responsive.png', True), file_payload('responsive.txt')])
+    expect(ui.frame.locator('#attachments .attachment')).to_have_count(2)
+    expect(ui.frame.locator('#editor .edit-image')).to_have_count(0)
+    ui.idle()
+    assert [(p['name'], p['kind']) for p in ui.requests('UploadBegin')] == [
+        ('responsive.png', 'file'), ('responsive.txt', 'file'),
+    ]
+    assert ui.sends() == []
+
+
+@pytest.mark.parametrize(('width', 'height', 'color_scheme'), [(973, 525, 'light'), (320, 844, 'dark')])
+def test_sticker_search_scope_preview_and_draft_only(console_page, width, height, color_scheme):
+    ui = console_page
+    ui.page.set_viewport_size({'width': width, 'height': height})
+    ui.page.emulate_media(color_scheme=color_scheme)
+    ui.frame.locator('#editor').fill('保留原草稿')
+    ui.frame.locator('#stickers').click()
+    library = ui.frame.locator('.sticker-library')
+    search = library.locator('input[aria-label="搜索表情名称"]')
+    expect(library).to_be_visible()
+    expect(search).to_be_in_viewport()
+    expect(library.locator('.sticker:visible')).to_have_count(15)
+    expect(library.locator('.sticker-actions[hidden]')).to_have_count(15)
+    expect(library.locator('.sticker-actions:visible')).to_have_count(0)
+    expect(library.get_by_role('button', name='管理', exact=True)).to_be_visible()
+    assert_no_horizontal_overflow(ui, '#dialogBody')
+
+    search.fill('表情15')
+    expect(library.locator('.sticker:visible .sticker-name')).to_have_text(['机器人表情15'])
+    expect(library.locator('.sticker[hidden]')).to_have_count(14)
+    select = library.get_by_role('button', name='插入表情 机器人表情15', exact=True)
+    preview = select.locator('.sticker-image img')
+    expect(preview).to_be_visible()
+    expect(preview).to_have_js_property('naturalWidth', 1)
+    expect(preview).to_have_js_property('complete', True)
+    assert any(p['id'] == 'bot-15' and p['scope'] == 'bot' and p['index'] == 0
+               for p in ui.requests('StickerRead'))
+
+    library.locator('.segmented button[data-value="global"]').click()
+    expect(search).to_have_value('表情15')
+    expect(library.locator('.sticker:visible')).to_have_count(0)
+    expect(library.locator('.sticker-empty')).to_be_visible()
+    expect(library.locator('.sticker-empty')).to_contain_text('没有匹配的表情')
+    search.fill('表情')
+    expect(library.locator('.sticker:visible .sticker-name')).to_have_text(['全局表情'])
+    assert ui.requests('StickerList')[-1]['scope'] == 'global'
+    library.locator('.segmented button[data-value="bot"]').click()
+    expect(search).to_have_value('表情')
+    expect(library.locator('.sticker:visible')).to_have_count(15)
+    assert ui.requests('StickerList')[-1]['scope'] == 'bot'
+    search.fill('不存在的名字')
+    expect(library.locator('.sticker:visible')).to_have_count(0)
+    expect(library.locator('.sticker-empty')).to_contain_text('没有匹配的表情')
+    expect(library.locator('.sticker-empty')).to_contain_text('清空搜索')
+    search.fill('表情15')
+    expect(preview).to_have_js_property('naturalWidth', 1)
+    select.click()
+    expect(ui.frame.locator('#overlay')).to_be_hidden()
+    expect(ui.frame.locator('#editor')).to_contain_text('保留原草稿')
+    expect(ui.frame.locator('#editor .edit-image')).to_have_count(1)
+    ui.idle()
+    selected = ui.requests('StickerSelect')
+    assert len(selected) == 1
+    assert (selected[0]['bot_hash'], selected[0]['scope'], selected[0]['id']) == ('test-bot', 'bot', 'bot-15')
+    assert ui.requests('UploadBegin') == []
+    assert ui.sends() == []
+
+
+@pytest.mark.parametrize('scope', ['bot', 'global'])
+def test_sticker_management_dialogs_and_upload_preserve_scope(console_page, scope):
+    ui = console_page
+    ui.frame.locator('#stickers').click()
+    library = ui.frame.locator('.sticker-library')
+    if scope == 'global':
+        library.locator('.segmented button[data-value="global"]').click()
+    original_names = [f'机器人表情{n:02}' for n in range(1, 16)] if scope == 'bot' else ['全局表情']
+    original_name = original_names[0]
+    original_id = 'bot-01' if scope == 'bot' else 'global-01'
+    expect(library.locator('.sticker:visible .sticker-name')).to_have_text(original_names)
+    expect(library.locator('.sticker-actions[hidden]')).to_have_count(len(original_names))
+    expect(library.locator('.sticker-actions:visible')).to_have_count(0)
+    library.get_by_role('button', name='管理', exact=True).click()
+    expect(library.get_by_role('button', name='完成', exact=True)).to_be_visible()
+    expect(library.locator('.sticker-actions:visible')).to_have_count(len(original_names))
+
+    dialogs = []
+
+    def respond(kind, message, answer):
+        def handle(dialog):
+            dialogs.append((dialog.type, dialog.message))
+            assert dialog.type == kind
+            assert dialog.message == message
+            if answer is None:
+                dialog.dismiss()
+            else:
+                dialog.accept(answer)
+        ui.page.once('dialog', handle)
+
+    card = library.get_by_role('button', name='插入表情 ' + original_name, exact=True).locator('..')
+    respond('prompt', '新名称', None)
+    card.get_by_role('button', name='重命名', exact=True).click()
+    expect(card).to_be_visible()
+    assert ui.requests('StickerRename') == []
+    renamed = original_name + '已改名'
+    respond('prompt', '新名称', renamed)
+    card.get_by_role('button', name='重命名', exact=True).click()
+    card = library.get_by_role('button', name='插入表情 ' + renamed, exact=True).locator('..')
+    expect(card).to_be_visible()
+    expect(library.get_by_role('button', name='完成', exact=True)).to_be_visible()
+    expect(card.locator('.sticker-actions')).to_be_visible()
+    rename_requests = ui.requests('StickerRename')
+    assert len(rename_requests) == 1
+    assert rename_requests[0]['name'] == renamed
+
+    confirm_message = '确认删除表情包「' + renamed + '」？'
+    respond('confirm', confirm_message, None)
+    card.get_by_role('button', name='删除', exact=True).click()
+    expect(card).to_be_visible()
+    assert ui.requests('StickerDelete') == []
+    respond('confirm', confirm_message, '')
+    card.get_by_role('button', name='删除', exact=True).click()
+    expect(library.get_by_role('button', name='插入表情 ' + renamed, exact=True)).to_have_count(0)
+    expect(library.locator('.sticker:visible')).to_have_count(len(original_names) - 1)
+    assert len(ui.requests('StickerDelete')) == 1
+
+    respond('prompt', '表情包名称', None)
+    with ui.page.expect_file_chooser() as cancelled_upload:
+        library.get_by_role('button', name='上传表情', exact=True).click()
+    cancelled_upload.value.set_files([file_payload('cancelled.png', True)])
+    ui.idle()
+    assert ui.requests('UploadBegin') == []
+    assert ui.requests('StickerSave') == []
+    uploaded_name = '新增表情' + scope
+    respond('prompt', '表情包名称', uploaded_name)
+    with ui.page.expect_file_chooser() as upload:
+        library.get_by_role('button', name='上传表情', exact=True).click()
+    upload.value.set_files([file_payload('saved.png', True)])
+    saved = library.get_by_role('button', name='插入表情 ' + uploaded_name, exact=True)
+    expect(saved).to_be_visible()
+    expect(saved.locator('.sticker-image img')).to_have_js_property('naturalWidth', 1)
+    expect(library.locator('.sticker:visible')).to_have_count(len(original_names))
+    expect(library.get_by_role('button', name='完成', exact=True)).to_be_visible()
+    expect(library.locator('.sticker-actions:visible')).to_have_count(len(original_names))
+    ui.idle()
+    assert len(dialogs) == 6
+    assert [(p['name'], p['kind']) for p in ui.requests('UploadBegin')] == [('saved.png', 'image')]
+    assert [base64.b64decode(p['data_b64']) for p in ui.requests('UploadChunk')] == [PNG]
+    saved_requests = ui.requests('StickerSave')
+    assert len(saved_requests) == 1
+    assert saved_requests[0]['name'] == uploaded_name
+    for action in ['StickerRename', 'StickerDelete', 'StickerSave']:
+        request = ui.requests(action)[0]
+        assert (request['bot_hash'], request['scope']) == ('test-bot', scope)
+        if action != 'StickerSave':
+            assert request['id'] == original_id
+
+    other_scope = 'global' if scope == 'bot' else 'bot'
+    other_names = ['全局表情'] if scope == 'bot' else [f'机器人表情{n:02}' for n in range(1, 16)]
+    library.locator(f'.segmented button[data-value="{other_scope}"]').click()
+    expect(library.locator('.sticker:visible .sticker-name')).to_have_text(other_names)
+    library.locator(f'.segmented button[data-value="{scope}"]').click()
+    expect(library.locator('.sticker:visible .sticker-name')).to_have_text(original_names[1:] + [uploaded_name])
+    search = library.locator('input[aria-label="搜索表情名称"]')
+    search.fill(uploaded_name)
+    expect(library.locator('.sticker:visible')).to_have_count(1)
+    library.get_by_role('button', name='完成', exact=True).click()
+    expect(library.locator('.sticker-actions:visible')).to_have_count(0)
+    expect(library.get_by_role('button', name='管理', exact=True)).to_be_visible()
+    ui.frame.locator('#dialogClose').click()
+    ui.frame.locator('#stickers').click()
+    expect(search).to_have_value('')
+    expect(library.locator('.sticker:visible')).to_have_count(len(original_names))
+    expect(library.locator('.sticker-actions[hidden]')).to_have_count(len(original_names))
+    expect(library.get_by_role('button', name='管理', exact=True)).to_be_visible()
+    expect(ui.frame.locator('#editor .edit-image')).to_have_count(0)
+    expect(ui.frame.locator('#attachments .attachment')).to_have_count(0)
+    assert ui.sends() == []
