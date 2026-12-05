@@ -1,6 +1,6 @@
 # -*- encoding: utf-8 -*-
 '''
-这里写你的回复。注意插件前置：OlivaDiceCore，写命令请跳转到第183行。
+这里写你的回复。注意插件前置：OlivaDiceCore，命令示例见 unity_reply 末尾。
 '''
 
 import OlivOS
@@ -30,8 +30,9 @@ def unity_init(plugin_event, Proc):
     pass
 
 def data_init(plugin_event, Proc):
-    # 这里是数据初始化，通常用于加载数据等
+    # init_after 先完成 Core 回复注入，再可选注册 WebUI 字段说明。
     YourPluginName.msgCustomManager.initMsgCustom(Proc.Proc_data['bot_info_dict'])
+    YourPluginName.msgCustomManager.register_webui_reply_fields(Proc)
 
 def unity_reply(plugin_event, Proc):
     OlivaDiceCore.userConfig.setMsgCount()
