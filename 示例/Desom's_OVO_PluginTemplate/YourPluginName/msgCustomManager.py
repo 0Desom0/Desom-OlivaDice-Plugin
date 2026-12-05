@@ -53,5 +53,5 @@ def register_webui_reply_fields(Proc):
         try:
             # 重命名插件时，此 owner 与 app.json 的 namespace 一并替换。
             register('YourPluginName', YourPluginName.msgCustom.dictReplyFields)
-        except (TypeError, ValueError) as exc:
+        except Exception as exc:
             Proc.log(3, 'YourPluginName: %s 回复字段说明注册失败：%s' % (namespace, exc))
