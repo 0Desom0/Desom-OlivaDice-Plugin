@@ -137,6 +137,17 @@ def validate_entry(entry: dict[str, Any], app: dict[str, Any] | None = None) -> 
     description = entry.get("description")
     if isinstance(description, str) and forum_url and isinstance(forum_url, str) and forum_url not in description:
         errors.append("description 需要包含 forum_url（模板：详情请查看论坛发布链接：<论坛链接>）")
+    tags = entry.get("tags")
+    if not isinstance(tags, list) or not tags:
+        errors.append("plugins.json 缺少字段 tags")
+    else:
+        if len(tags) > 8:
+            errors.append("tags 最多 8 个")
+        if len(set(tags)) != len(tags):
+            errors.append("tags 不能重复")
+        for tag in tags:
+            if not isinstance(tag, str) or not re.match(r"^[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff-]{0,23}$", tag):
+                errors.append(f"tag 非法: {tag!r}（需为小写字母/数字/中文/连字符，最长 24 字符）")
     exclude = entry.get("exclude", [])
     if not isinstance(exclude, list) or not all(isinstance(x, str) and x for x in exclude):
         errors.append("exclude 必须是字符串数组")
@@ -276,6 +287,7 @@ def notes_for(entry: dict[str, Any], app: dict[str, Any]) -> str:
         str(app.get("info") or entry.get("name") or ""),
         "",
         f"- 详细介绍：{entry.get('description', '')}",
+        f"- 标签：{'、'.join(entry.get('tags') or [])}",
         f"- Namespace：`{entry['namespace']}`",
         f"- 插件目录：`{entry['path']}`",
         f"- 兼容 SVN：`{app.get('compatible_svn')}`",
@@ -477,6 +489,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             "forum_url": entry.get("forum_url", ""),
             "summary": app.get("info", ""),
             "description": entry.get("description", ""),
+            "tags": list(entry.get("tags") or []),
             "path": entry["path"],
         })
         print(f"BUILT {ns}: {len(rels)} files, {len(payload)} B, sha256={sha256}")
@@ -608,17 +621,18 @@ def render_markdown() -> str:
         "",
     ]
     for cat, items in groups:
-        lines += [f"## {cat}（{len(items)}）", "", "| 插件 | 版本 | 一句话介绍 | 详细介绍 | 下载 |", "| --- | --- | --- | --- | --- |"]
+        lines += [f"## {cat}（{len(items)}）", "", "| 插件 | 版本 | 一句话介绍 | 详细介绍 | 标签 | 下载 |", "| --- | --- | --- | --- | --- | --- |"]
         for entry in items:
             app = load_app_json(entry_root(entry))
             ns = entry["namespace"]
             name = escape_table(entry["name"])
             summary = escape_table(app.get("info", ""))
             description = escape_table(entry.get("description", ""))
+            tags = escape_table("、".join(entry.get("tags") or []))
             url = release_url(repo, make_tag(ns, app))
             lines.append(
                 f"| `{ns}` {name} | v{app['version']}（svn {app['svn']}，兼容 {app.get('compatible_svn')}） "
-                f"| {summary} | {description} | [下载]({url}) |"
+                f"| {summary} | {description} | {tags} | [下载]({url}) |"
             )
         lines.append("")
     lines += [

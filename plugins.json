@@ -13,6 +13,12 @@
         "*青果插件*",
         "人物卡模板",
         "狩魂者帮助文档"
+      ],
+      "tags": [
+        "olivadice",
+        "trpg",
+        "规则插件",
+        "狩魂者"
       ]
     },
     {
@@ -26,6 +32,12 @@
         "*青果插件*",
         "人物卡模板",
         "恩惠卡帮助文档+牌堆"
+      ],
+      "tags": [
+        "olivadice",
+        "trpg",
+        "规则插件",
+        "喵影奇谋"
       ]
     },
     {
@@ -38,6 +50,12 @@
       "exclude": [
         "*青果插件*",
         "人物卡模板"
+      ],
+      "tags": [
+        "olivadice",
+        "trpg",
+        "规则插件",
+        "三角机构"
       ]
     },
     {
@@ -50,6 +68,12 @@
       "exclude": [
         "*青果插件*",
         "人物卡模板"
+      ],
+      "tags": [
+        "olivadice",
+        "trpg",
+        "规则插件",
+        "三尺之下"
       ]
     },
     {
@@ -62,6 +86,12 @@
       "exclude": [
         "*青果插件*",
         "人物卡模板"
+      ],
+      "tags": [
+        "olivadice",
+        "trpg",
+        "规则插件",
+        "匕首之心"
       ]
     },
     {
@@ -74,6 +104,12 @@
       "exclude": [
         "*青果插件*",
         "人物卡模板"
+      ],
+      "tags": [
+        "olivadice",
+        "trpg",
+        "规则插件",
+        "母舰"
       ]
     },
     {
@@ -82,7 +118,14 @@
       "name": "COC 角色卡排序",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/836-olivadicesortcoc",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/836-olivadicesortcoc"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/836-olivadicesortcoc",
+      "tags": [
+        "olivadice",
+        "跑团",
+        "coc",
+        "角色卡",
+        "工具"
+      ]
     },
     {
       "namespace": "SmartInterceptor",
@@ -90,7 +133,13 @@
       "name": "拦截词插件",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/707-smartinterceptor",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/707-smartinterceptor"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/707-smartinterceptor",
+      "tags": [
+        "olivos",
+        "拦截词",
+        "实用工具",
+        "olivadice"
+      ]
     },
     {
       "namespace": "messageRecall",
@@ -98,7 +147,13 @@
       "name": "撤回消息插件",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/860",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/860"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/860",
+      "tags": [
+        "olivos",
+        "撤回",
+        "群管理",
+        "实用工具"
+      ]
     },
     {
       "namespace": "OlivaDiceManager",
@@ -106,7 +161,13 @@
       "name": "群管功能",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/866-olivadicemanager",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/866-olivadicemanager"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/866-olivadicemanager",
+      "tags": [
+        "olivadice",
+        "群管理",
+        "实用工具",
+        "管理"
+      ]
     },
     {
       "namespace": "StatusPlugin",
@@ -114,7 +175,13 @@
       "name": "系统状态查询",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/887-statusplugin",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/887-statusplugin"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/887-statusplugin",
+      "tags": [
+        "olivos",
+        "状态查询",
+        "系统",
+        "实用工具"
+      ]
     },
     {
       "namespace": "BiliShareInfo",
@@ -122,7 +189,13 @@
       "name": "BiliShareInfo",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/920-bilishareinfo-b",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/920-bilishareinfo-b"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/920-bilishareinfo-b",
+      "tags": [
+        "bilibili",
+        "链接解析",
+        "实用工具",
+        "olivos"
+      ]
     },
     {
       "namespace": "StatusHud",
@@ -130,7 +203,13 @@
       "name": "骰点结果状态栏",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/939-statushud",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/939-statushud"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/939-statushud",
+      "tags": [
+        "olivadice",
+        "状态栏",
+        "onedice",
+        "实用工具"
+      ]
     },
     {
       "namespace": "MultiCustomSwitch",
@@ -138,7 +217,13 @@
       "name": "多自定义回复切换",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/938-multicustomswitch",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/938-multicustomswitch"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/938-multicustomswitch",
+      "tags": [
+        "olivos",
+        "自定义回复",
+        "webui",
+        "实用工具"
+      ]
     },
     {
       "namespace": "QQGroupAuthorize",
@@ -149,6 +234,12 @@
       "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize",
       "exclude": [
         "data/**"
+      ],
+      "tags": [
+        "qq官方机器人",
+        "qqguildv2",
+        "授权",
+        "实用工具"
       ]
     },
     {
@@ -157,7 +248,13 @@
       "name": "QQ自定义菜单与指令面板",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/933-qq-qqbotmenupanel",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/933-qq-qqbotmenupanel"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/933-qq-qqbotmenupanel",
+      "tags": [
+        "qq官方机器人",
+        "qqguildv2",
+        "菜单面板",
+        "webui"
+      ]
     },
     {
       "namespace": "QQOfficialConsole",
@@ -165,7 +262,13 @@
       "name": "QQ 官方机器人控制台",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/944-qq-qq",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/944-qq-qq"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/944-qq-qq",
+      "tags": [
+        "qq官方机器人",
+        "控制台",
+        "消息管理",
+        "实用工具"
+      ]
     },
     {
       "namespace": "OlivaDiceAnKa",
@@ -173,7 +276,13 @@
       "name": "安价插件",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/898-olivadiceanka",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/898-olivadiceanka"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/898-olivadiceanka",
+      "tags": [
+        "olivadice",
+        "安价",
+        "跑团",
+        "实用工具"
+      ]
     },
     {
       "namespace": "QQGroupForward",
@@ -181,7 +290,13 @@
       "name": "QQ 群消息转发",
       "category": "实用插件",
       "forum_url": "https://forum.olivos.run/d/884-qqqqgroupforward",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/884-qqqqgroupforward"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/884-qqqqgroupforward",
+      "tags": [
+        "qq",
+        "消息转发",
+        "多群",
+        "实用工具"
+      ]
     },
     {
       "namespace": "LiarBar",
@@ -189,7 +304,13 @@
       "name": "骗子酒馆",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/881-liars-bar",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/881-liars-bar"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/881-liars-bar",
+      "tags": [
+        "olivos",
+        "小游戏",
+        "纸牌",
+        "娱乐"
+      ]
     },
     {
       "namespace": "TexasHoldem",
@@ -197,7 +318,13 @@
       "name": "德州扑克",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/882-texas-holdem",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/882-texas-holdem"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/882-texas-holdem",
+      "tags": [
+        "olivos",
+        "小游戏",
+        "扑克",
+        "娱乐"
+      ]
     },
     {
       "namespace": "Buckshot",
@@ -205,7 +332,13 @@
       "name": "恶魔轮盘赌威力加强版",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/858-26-3",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/858-26-3"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/858-26-3",
+      "tags": [
+        "olivos",
+        "小游戏",
+        "轮盘赌",
+        "娱乐"
+      ]
     },
     {
       "namespace": "JrrpChange",
@@ -213,7 +346,13 @@
       "name": "Jrrp自定义文案",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/837-jrrpchangejrrp",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/837-jrrpchangejrrp"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/837-jrrpchangejrrp",
+      "tags": [
+        "olivadice",
+        "jrrp",
+        "自定义文案",
+        "娱乐"
+      ]
     },
     {
       "namespace": "qianliexian",
@@ -221,7 +360,13 @@
       "name": "电所有人前列腺",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/865",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/865"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/865",
+      "tags": [
+        "olivos",
+        "表情包",
+        "整活",
+        "娱乐"
+      ]
     },
     {
       "namespace": "cocmeme",
@@ -229,7 +374,13 @@
       "name": "跑团梗图",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/615",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/615"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/615",
+      "tags": [
+        "olivadice",
+        "跑团",
+        "梗图",
+        "娱乐"
+      ]
     },
     {
       "namespace": "jrlp",
@@ -237,7 +388,13 @@
       "name": "今日老婆",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/856",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/856"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/856",
+      "tags": [
+        "olivos",
+        "今日老婆",
+        "抽签",
+        "娱乐"
+      ]
     },
     {
       "namespace": "OlivaDiceLexNinjutsu",
@@ -245,7 +402,13 @@
       "name": "释放忍术语音插件",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/863",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/863"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/863",
+      "tags": [
+        "olivos",
+        "忍术",
+        "语音",
+        "娱乐"
+      ]
     },
     {
       "namespace": "CyberGladiator",
@@ -253,7 +416,13 @@
       "name": "赛博角斗场",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/908-ai",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/908-ai"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/908-ai",
+      "tags": [
+        "olivos",
+        "ai",
+        "竞技",
+        "娱乐"
+      ]
     },
     {
       "namespace": "IWannaSearch",
@@ -261,7 +430,13 @@
       "name": "I Wanna Search 查询插件",
       "category": "娱乐插件",
       "forum_url": "https://forum.olivos.run/d/918-i-wanna-fangame-archive",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/918-i-wanna-fangame-archive"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/918-i-wanna-fangame-archive",
+      "tags": [
+        "i-wanna",
+        "查询",
+        "游戏资料",
+        "娱乐"
+      ]
     },
     {
       "namespace": "LexNinjutsu",
@@ -269,7 +444,13 @@
       "name": "吓我一跳我释放忍术！",
       "category": "待更新",
       "forum_url": "https://forum.olivos.run/d/818",
-      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/818"
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/818",
+      "tags": [
+        "olivadice",
+        "忍术",
+        "trpg",
+        "娱乐"
+      ]
     }
   ]
 }
