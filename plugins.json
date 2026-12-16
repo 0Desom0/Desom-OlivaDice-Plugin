@@ -7,8 +7,8 @@
       "path": "实用/OlivaDiceShouHun",
       "name": "狩魂者模块",
       "category": "规则插件",
-      "summary": "狩魂者跑团规则模块，含人物卡相关指令",
       "forum_url": "https://forum.olivos.run/d/827",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/827",
       "exclude": [
         "*青果插件*",
         "人物卡模板",
@@ -20,8 +20,8 @@
       "path": "实用/OlivaDiceCats",
       "name": "喵影奇谋模块",
       "category": "规则插件",
-      "summary": "喵影奇谋跑团规则模块，cats 指令",
       "forum_url": "https://forum.olivos.run/d/847",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/847",
       "exclude": [
         "*青果插件*",
         "人物卡模板",
@@ -33,8 +33,8 @@
       "path": "实用/OlivaDiceTA",
       "name": "三角机构模块",
       "category": "规则插件",
-      "summary": "三角机构跑团规则模块",
       "forum_url": "https://forum.olivos.run/d/849-triangle-agency",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/849-triangle-agency",
       "exclude": [
         "*青果插件*",
         "人物卡模板"
@@ -45,8 +45,8 @@
       "path": "实用/OlivaDiceSanchi",
       "name": "三尺之下模块",
       "category": "规则插件",
-      "summary": "三尺之下跑团规则模块",
       "forum_url": "https://forum.olivos.run/d/850",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/850",
       "exclude": [
         "*青果插件*",
         "人物卡模板"
@@ -57,8 +57,8 @@
       "path": "实用/OlivaDiceDH",
       "name": "匕首之心模块",
       "category": "规则插件",
-      "summary": "匕首之心跑团规则模块",
       "forum_url": "https://forum.olivos.run/d/871-daggerheart",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/871-daggerheart",
       "exclude": [
         "*青果插件*",
         "人物卡模板"
@@ -69,8 +69,8 @@
       "path": "实用/OlivaDiceMS",
       "name": "母舰模块",
       "category": "规则插件",
-      "summary": "母舰（Mothership）跑团规则模块",
       "forum_url": "https://forum.olivos.run/d/886-mothership",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/886-mothership",
       "exclude": [
         "*青果插件*",
         "人物卡模板"
@@ -81,72 +81,72 @@
       "path": "实用/OlivaDiceSortCOC",
       "name": "COC 角色卡排序",
       "category": "实用插件",
-      "summary": "排序 COC 制卡结果并合并转发",
-      "forum_url": "https://forum.olivos.run/d/836-olivadicesortcoc"
+      "forum_url": "https://forum.olivos.run/d/836-olivadicesortcoc",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/836-olivadicesortcoc"
     },
     {
       "namespace": "SmartInterceptor",
       "path": "实用/SmartInterceptor",
       "name": "拦截词插件",
       "category": "实用插件",
-      "summary": "拦截词插件，避免命令与其他 bot 冲突（前置 OlivaDiceCore）",
-      "forum_url": "https://forum.olivos.run/d/707-smartinterceptor"
+      "forum_url": "https://forum.olivos.run/d/707-smartinterceptor",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/707-smartinterceptor"
     },
     {
       "namespace": "messageRecall",
       "path": "实用/messageRecall",
       "name": "撤回消息插件",
       "category": "实用插件",
-      "summary": "通过回复撤回群聊/单聊消息",
-      "forum_url": "https://forum.olivos.run/d/860"
+      "forum_url": "https://forum.olivos.run/d/860",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/860"
     },
     {
       "namespace": "OlivaDiceManager",
       "path": "实用/OlivaDiceManager",
       "name": "群管功能",
       "category": "实用插件",
-      "summary": "群名、管理员、禁言、踢人、名片、公告等群管功能",
-      "forum_url": "https://forum.olivos.run/d/866-olivadicemanager"
+      "forum_url": "https://forum.olivos.run/d/866-olivadicemanager",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/866-olivadicemanager"
     },
     {
       "namespace": "StatusPlugin",
       "path": "实用/StatusPlugin",
       "name": "系统状态查询",
       "category": "实用插件",
-      "summary": "查看当前服务器状态",
-      "forum_url": "https://forum.olivos.run/d/887-statusplugin"
+      "forum_url": "https://forum.olivos.run/d/887-statusplugin",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/887-statusplugin"
     },
     {
       "namespace": "BiliShareInfo",
       "path": "娱乐/BiliShareInfo",
       "name": "BiliShareInfo",
       "category": "实用插件",
-      "summary": "自动解析 B 站视频、小程序与直播间链接",
-      "forum_url": "https://forum.olivos.run/d/920-bilishareinfo-b"
+      "forum_url": "https://forum.olivos.run/d/920-bilishareinfo-b",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/920-bilishareinfo-b"
     },
     {
       "namespace": "StatusHud",
       "path": "实用/StatusHud",
       "name": "骰点结果状态栏",
       "category": "实用插件",
-      "summary": "在骰点结果前显示当前人物卡状态",
-      "forum_url": "https://forum.olivos.run/d/939-statushud"
+      "forum_url": "https://forum.olivos.run/d/939-statushud",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/939-statushud"
     },
     {
       "namespace": "MultiCustomSwitch",
       "path": "实用/MultiCustomSwitch",
       "name": "多自定义回复切换",
       "category": "实用插件",
-      "summary": "按群切换自定义回复，支持 WebUI 与 GUI 管理",
-      "forum_url": "https://forum.olivos.run/d/938-multicustomswitch"
+      "forum_url": "https://forum.olivos.run/d/938-multicustomswitch",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/938-multicustomswitch"
     },
     {
       "namespace": "QQGroupAuthorize",
       "path": "实用/QQGroupAuthorize",
       "name": "获取主动授权",
       "category": "实用插件",
-      "summary": "QQ 官方机器人群授权设置图与入群自动发图",
       "forum_url": "https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize",
       "exclude": [
         "data/**"
       ]
@@ -156,120 +156,120 @@
       "path": "实用/QQBotMenuPanel",
       "name": "QQ自定义菜单与指令面板",
       "category": "实用插件",
-      "summary": "QQ 官方机器人自定义菜单与指令面板管理",
-      "forum_url": "https://forum.olivos.run/d/933-qq-qqbotmenupanel"
+      "forum_url": "https://forum.olivos.run/d/933-qq-qqbotmenupanel",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/933-qq-qqbotmenupanel"
     },
     {
       "namespace": "QQOfficialConsole",
       "path": "实用/QQOfficialConsole/QQOfficialConsole",
       "name": "QQ 官方机器人控制台",
       "category": "实用插件",
-      "summary": "QQ 官方机器人多账号收发与会话管理控制台",
-      "forum_url": "https://forum.olivos.run/d/944-qq-qq"
+      "forum_url": "https://forum.olivos.run/d/944-qq-qq",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/944-qq-qq"
     },
     {
       "namespace": "OlivaDiceAnKa",
       "path": "实用/OlivaDiceAnKa",
       "name": "安价插件",
       "category": "实用插件",
-      "summary": "基于 OlivaDice 的分群安价插件",
-      "forum_url": "https://forum.olivos.run/d/898-olivadiceanka"
+      "forum_url": "https://forum.olivos.run/d/898-olivadiceanka",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/898-olivadiceanka"
     },
     {
       "namespace": "QQGroupForward",
       "path": "实用/QQGroupForward",
       "name": "QQ 群消息转发",
       "category": "实用插件",
-      "summary": "QQ 多群链接转发（单向/双向）",
-      "forum_url": "https://forum.olivos.run/d/884-qqqqgroupforward"
+      "forum_url": "https://forum.olivos.run/d/884-qqqqgroupforward",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/884-qqqqgroupforward"
     },
     {
       "namespace": "LiarBar",
       "path": "娱乐/LiarBar",
       "name": "骗子酒馆",
       "category": "娱乐插件",
-      "summary": "骗子酒馆多人纸牌游戏",
-      "forum_url": "https://forum.olivos.run/d/881-liars-bar"
+      "forum_url": "https://forum.olivos.run/d/881-liars-bar",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/881-liars-bar"
     },
     {
       "namespace": "TexasHoldem",
       "path": "娱乐/TexasHoldem",
       "name": "德州扑克",
       "category": "娱乐插件",
-      "summary": "德州扑克多人桌游",
-      "forum_url": "https://forum.olivos.run/d/882-texas-holdem"
+      "forum_url": "https://forum.olivos.run/d/882-texas-holdem",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/882-texas-holdem"
     },
     {
       "namespace": "Buckshot",
       "path": "娱乐/Buckshot",
       "name": "恶魔轮盘赌威力加强版",
       "category": "娱乐插件",
-      "summary": "恶魔轮盘赌威力加强版（26 道具 / 3 模式）",
-      "forum_url": "https://forum.olivos.run/d/858-26-3"
+      "forum_url": "https://forum.olivos.run/d/858-26-3",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/858-26-3"
     },
     {
       "namespace": "JrrpChange",
       "path": "娱乐/JrrpChange",
       "name": "Jrrp自定义文案",
       "category": "娱乐插件",
-      "summary": "自定义 jrrp 文案",
-      "forum_url": "https://forum.olivos.run/d/837-jrrpchangejrrp"
+      "forum_url": "https://forum.olivos.run/d/837-jrrpchangejrrp",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/837-jrrpchangejrrp"
     },
     {
       "namespace": "qianliexian",
       "path": "娱乐/qianliexian",
       "name": "电所有人前列腺",
       "category": "娱乐插件",
-      "summary": "电所有人前列腺表情包生成器",
-      "forum_url": "https://forum.olivos.run/d/865"
+      "forum_url": "https://forum.olivos.run/d/865",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/865"
     },
     {
       "namespace": "cocmeme",
       "path": "娱乐/含Data的插件，注意要复制Data/cocmeme",
       "name": "跑团梗图",
       "category": "娱乐插件",
-      "summary": "跑团梗图随机抽取（含图包）",
-      "forum_url": "https://forum.olivos.run/d/615"
+      "forum_url": "https://forum.olivos.run/d/615",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/615"
     },
     {
       "namespace": "jrlp",
       "path": "娱乐/jrlp",
       "name": "今日老婆",
       "category": "娱乐插件",
-      "summary": "今日老婆抽签插件",
-      "forum_url": "https://forum.olivos.run/d/856"
+      "forum_url": "https://forum.olivos.run/d/856",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/856"
     },
     {
       "namespace": "OlivaDiceLexNinjutsu",
       "path": "娱乐/OlivaDiceLexNinjutsu",
       "name": "释放忍术语音插件",
       "category": "娱乐插件",
-      "summary": "蕾忍释放忍术语音插件",
-      "forum_url": "https://forum.olivos.run/d/863"
+      "forum_url": "https://forum.olivos.run/d/863",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/863"
     },
     {
       "namespace": "CyberGladiator",
       "path": "娱乐/CyberGladiator",
       "name": "赛博角斗场",
       "category": "娱乐插件",
-      "summary": "AI 赛博斗蛐蛐/文字大逃杀插件",
-      "forum_url": "https://forum.olivos.run/d/908-ai"
+      "forum_url": "https://forum.olivos.run/d/908-ai",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/908-ai"
     },
     {
       "namespace": "IWannaSearch",
       "path": "娱乐/IWannaSearch",
       "name": "I Wanna Search 查询插件",
       "category": "娱乐插件",
-      "summary": "I Wanna fangame archive 查询插件",
-      "forum_url": "https://forum.olivos.run/d/918-i-wanna-fangame-archive"
+      "forum_url": "https://forum.olivos.run/d/918-i-wanna-fangame-archive",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/918-i-wanna-fangame-archive"
     },
     {
       "namespace": "LexNinjutsu",
       "path": "待更新/LexNinjutsu",
       "name": "吓我一跳我释放忍术！",
       "category": "待更新",
-      "summary": "旧版蕾忍忍术插件（待更新）",
-      "forum_url": "https://forum.olivos.run/d/818"
+      "forum_url": "https://forum.olivos.run/d/818",
+      "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/818"
     }
   ]
 }

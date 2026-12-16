@@ -128,12 +128,15 @@ def validate_entry(entry: dict[str, Any], app: dict[str, Any] | None = None) -> 
     errors: list[str] = []
     ns = entry.get("namespace")
     errors.extend(validate_namespace(ns))
-    for field in ("name", "category", "summary", "path"):
+    for field in ("name", "category", "description", "path"):
         if not isinstance(entry.get(field), str) or not entry[field].strip():
             errors.append(f"plugins.json 缺少字段 {field}")
     forum_url = entry.get("forum_url")
     if forum_url not in (None, "") and (not isinstance(forum_url, str) or not forum_url.startswith("https://")):
         errors.append("forum_url 必须是 https:// 链接")
+    description = entry.get("description")
+    if isinstance(description, str) and forum_url and isinstance(forum_url, str) and forum_url not in description:
+        errors.append("description 需要包含 forum_url（模板：详情请查看论坛发布链接：<论坛链接>）")
     exclude = entry.get("exclude", [])
     if not isinstance(exclude, list) or not all(isinstance(x, str) and x for x in exclude):
         errors.append("exclude 必须是字符串数组")
@@ -270,8 +273,9 @@ def notes_for(entry: dict[str, Any], app: dict[str, Any]) -> str:
     lines = [
         f"## {entry['name']} v{app['version']}（svn {app['svn']}）",
         "",
-        str(app.get("info") or entry.get("summary") or ""),
+        str(app.get("info") or entry.get("name") or ""),
         "",
+        f"- 详细介绍：{entry.get('description', '')}",
         f"- Namespace：`{entry['namespace']}`",
         f"- 插件目录：`{entry['path']}`",
         f"- 兼容 SVN：`{app.get('compatible_svn')}`",
@@ -471,7 +475,8 @@ def cmd_build(args: argparse.Namespace) -> int:
             "sha256": sha256,
             "file_count": len(rels),
             "forum_url": entry.get("forum_url", ""),
-            "summary": entry.get("summary", ""),
+            "summary": app.get("info", ""),
+            "description": entry.get("description", ""),
             "path": entry["path"],
         })
         print(f"BUILT {ns}: {len(rels)} files, {len(payload)} B, sha256={sha256}")
@@ -514,9 +519,15 @@ def cmd_release(args: argparse.Namespace) -> int:
         raise CiError("缺少 --repo 或 GITHUB_REPOSITORY")
     force = args.force
     plan_path = Path(args.plan) if args.plan else manifest_path.parent.parent / "plan.json"
-    if not args.force and plan_path.is_file():
+    plan_reasons: dict[str, str] = {}
+    if plan_path.is_file():
         try:
-            force = bool(json.loads(plan_path.read_text(encoding="utf-8")).get("force"))
+            plan_data = json.loads(plan_path.read_text(encoding="utf-8"))
+            if not args.force:
+                force = bool(plan_data.get("force"))
+            for target in plan_data.get("targets", []):
+                if isinstance(target, dict) and isinstance(target.get("namespace"), str):
+                    plan_reasons[target["namespace"]] = str(target.get("reason") or "")
         except ValueError:
             pass
     target = args.target or os.environ.get("GITHUB_SHA", "")
@@ -528,11 +539,12 @@ def cmd_release(args: argparse.Namespace) -> int:
     for item in items:
         tag = item["tag"]
         asset = Path(item["asset_path"])
+        recreate = force or "manifest" in plan_reasons.get(item["namespace"], "")
         existing = release_exists(repo, tag, env=env) if not args.dry_run else None
         if existing:
-            if force:
+            if recreate:
                 if args.dry_run:
-                    print(f"[dry-run] 删除已有 Release {tag}")
+                    print(f"[dry-run] 删除已有 Release {tag} 并重建")
                 else:
                     gh(["release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag"], env=env)
             else:
@@ -596,18 +608,17 @@ def render_markdown() -> str:
         "",
     ]
     for cat, items in groups:
-        lines += [f"## {cat}（{len(items)}）", "", "| 插件 | 版本 | 简介 | 论坛帖 | 下载 |", "| --- | --- | --- | --- | --- |"]
+        lines += [f"## {cat}（{len(items)}）", "", "| 插件 | 版本 | 一句话介绍 | 详细介绍 | 下载 |", "| --- | --- | --- | --- | --- |"]
         for entry in items:
             app = load_app_json(entry_root(entry))
             ns = entry["namespace"]
             name = escape_table(entry["name"])
-            summary = escape_table(entry.get("summary", ""))
-            forum = entry.get("forum_url")
-            forum_cell = f"[论坛帖]({forum})" if forum else "—"
+            summary = escape_table(app.get("info", ""))
+            description = escape_table(entry.get("description", ""))
             url = release_url(repo, make_tag(ns, app))
             lines.append(
                 f"| `{ns}` {name} | v{app['version']}（svn {app['svn']}，兼容 {app.get('compatible_svn')}） "
-                f"| {summary} | {forum_cell} | [下载]({url}) |"
+                f"| {summary} | {description} | [下载]({url}) |"
             )
         lines.append("")
     lines += [
