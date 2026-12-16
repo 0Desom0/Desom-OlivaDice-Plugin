@@ -12,6 +12,8 @@
 
 👇以下是插件列表👇
 
+> 各插件的当前版本与下载链接见 CI 自动维护的 **[PLUGINS.md](PLUGINS.md)**；在 `plugins.json` 登记后 push 改动插件 `app.json` 会自动打包发布。
+
 ### 🧩娱乐
   * `CyberGladiator` -- 赛博角斗场，群聊 AI 文字大逃杀插件，支持 GUI 配置、分段播报、自动归档与反作弊约束。论坛发布地址：待发布
   * `LiarBar` -- 骗子酒馆，多人回合制纸牌游戏。论坛发布地址：https://forum.olivos.run/d/881-liars-bar

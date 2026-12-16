@@ -24,3 +24,8 @@ tts_debug/
 .workbuddy
 # CelestePlugin 运行期缓存（本地索引/封面），别提交
 /娱乐/CelestePlugin/plugin/
+# 插件 CI 本地构建产物
+/dist/
+/plan.json
+# QQGroupAuthorize 本地运行/测试数据
+/实用/QQGroupAuthorize/data/

@@ -1,0 +1,84 @@
+name: Build & Release Plugins
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - plugins.json
+      - "**/app.json"
+      - scripts/plugin_ci.py
+      - .github/workflows/plugin-release.yml
+  workflow_dispatch:
+    inputs:
+      namespaces:
+        description: "要处理的 namespace（逗号或空格分隔，留空 = 清单全部）"
+        required: false
+        default: ""
+      force:
+        description: "强制删除并重建同版本 Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plugin-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Validate all plugin entries
+        run: python scripts/plugin_ci.py validate
+
+      - name: Plan targets
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_AFTER: ${{ github.sha }}
+          INPUT_NAMESPACES: ${{ inputs.namespaces }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: python scripts/plugin_ci.py plan --output plan.json
+
+      - name: Build OPK packages
+        if: steps.plan.outputs.has_targets == 'true'
+        run: python scripts/plugin_ci.py build --plan plan.json --output-dir dist
+
+      - name: Publish GitHub Releases
+        if: steps.plan.outputs.has_targets == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/plugin_ci.py release \
+            --manifest dist/build-manifest.json \
+            --plan plan.json \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}"
+
+      - name: Refresh PLUGINS.md
+        run: |
+          python scripts/plugin_ci.py render --write
+          if git diff --quiet -- PLUGINS.md; then
+            echo "PLUGINS.md 已是最新"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add PLUGINS.md
+            git commit -m "chore: 自动更新插件清单"
+            git push
+          fi
