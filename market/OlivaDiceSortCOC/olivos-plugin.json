@@ -1,0 +1,47 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "OlivaDiceSortCOC",
+  "summary": "OlivaDice排序生成COC角色卡，合并转发发送",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/836-olivadicesortcoc",
+  "category": "utility",
+  "tags": [
+    "olivadice",
+    "跑团",
+    "coc",
+    "角色卡",
+    "工具"
+  ],
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/836-olivadicesortcoc",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceNativeGUI"
+      },
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "OlivaDiceSortCOC.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/836-olivadicesortcoc"
+}

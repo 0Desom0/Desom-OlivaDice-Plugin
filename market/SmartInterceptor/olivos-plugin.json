@@ -1,0 +1,43 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "SmartInterceptor",
+  "summary": "OlivOS拦截词插件，能够阻断对应的拦截词防止匹配命令和其他bot冲突（前置：OlivaDiceCore）",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/707-smartinterceptor",
+  "category": "utility",
+  "tags": [
+    "olivos",
+    "拦截词",
+    "实用工具",
+    "olivadice"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/707-smartinterceptor",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "SmartInterceptor.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/707-smartinterceptor"
+}

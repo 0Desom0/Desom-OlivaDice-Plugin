@@ -1,0 +1,38 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "StatusHud",
+  "summary": "为调用 OneDice 的指令结果添加当前人物卡状态；QQ 官方机器人优先使用 Markdown 引用样式显示。",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/939-statushud",
+  "category": "utility",
+  "tags": [
+    "olivadice",
+    "状态栏",
+    "onedice",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/939-statushud",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "StatusHud.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/939-statushud"
+}

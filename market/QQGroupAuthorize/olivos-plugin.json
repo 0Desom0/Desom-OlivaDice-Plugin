@@ -1,0 +1,51 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "QQGroupAuthorize",
+  "summary": "QQ 群授权设置 PNG 指引；骰主可按 bot 开启自身入群自动发图，默认关闭。",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize",
+  "category": "utility",
+  "tags": [
+    "qq官方机器人",
+    "qqguildv2",
+    "授权",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore"
+      }
+    ],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "Pillow",
+        "import_name": "PIL"
+      },
+      {
+        "package": "requests",
+        "import_name": "requests"
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "QQGroupAuthorize.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize"
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "cocmeme",
+  "summary": "一些关于跑团梗图的随机抽取，图包来源于：烟雨咸鱼，使用方法：输入[cocmeme]或输入[跑团梗图]",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/615",
+  "category": "entertainment",
+  "tags": [
+    "olivadice",
+    "跑团",
+    "梗图",
+    "娱乐"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/615",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "cocmeme.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/615"
+}

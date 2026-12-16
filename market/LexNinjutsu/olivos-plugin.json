@@ -1,0 +1,43 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "LexNinjutsu",
+  "summary": "释放忍术插件，具有完备的管理系统（前置：OlivaDiceCore）",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/818",
+  "category": "trpg",
+  "tags": [
+    "olivadice",
+    "忍术",
+    "trpg",
+    "娱乐"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/818",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "LexNinjutsu.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/818"
+}

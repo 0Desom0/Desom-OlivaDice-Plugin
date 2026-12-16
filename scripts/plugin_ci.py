@@ -30,6 +30,23 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_FILE = ROOT / "plugins.json"
 PLUGINS_MD = ROOT / "PLUGINS.md"
+MARKET_DIR = ROOT / "market"
+MARKET_SCHEMA_URL = "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json"
+
+MARKET_CATEGORY_MAP = {
+    "规则插件": "trpg",
+    "实用插件": "utility",
+    "娱乐插件": "entertainment",
+    "待更新": "trpg",
+}
+PYTHON_PACKAGES = {
+    "PIL": ("Pillow", "PIL"),
+    "requests": ("requests", "requests"),
+    "psutil": ("psutil", "psutil"),
+    "yaml": ("PyYAML", "yaml"),
+    "websocket": ("websocket-client", "websocket"),
+}
+PLUGIN_DEP_NAMES = {"OlivaDiceCore", "OlivaDiceNativeGUI"}
 
 WINDOWS_RESERVED = {
     "CON", "PRN", "AUX", "NUL",
@@ -178,6 +195,15 @@ def validate_entry(entry: dict[str, Any], app: dict[str, Any] | None = None) -> 
     elif (root / "main.py").stat().st_size == 0:
         errors.append("main.py 是空文件")
 
+    info = app.get("info")
+    if not isinstance(info, str) or not info.strip():
+        errors.append("app.json 缺少 info（市场 summary 将直接使用它）")
+    else:
+        if len(info) < 10 or len(info) > 120:
+            errors.append(f"app.json info 长度必须为 10-120 字符（当前 {len(info)}），市场 summary 会直接使用它")
+        if "\r" in info or "\n" in info:
+            errors.append("app.json info 必须是单行文本")
+
     for rel, path in files:
         if rel.endswith(".opk") or rel.endswith(".zip"):
             errors.append(f"打包文件里不允许内嵌 OPK/ZIP: {rel}")
@@ -250,6 +276,232 @@ def collect_files(root: Path, excludes: list[str]) -> list[tuple[str, Path]]:
     return result
 
 
+def read_spdx_license(root: Path) -> str:
+    license_path = root / "LICENSE"
+    if not license_path.is_file():
+        raise CiError(f"缺少 LICENSE: {root.relative_to(ROOT).as_posix()}")
+    text = license_path.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+\-]+)", text)
+    if not match:
+        raise CiError(f"LICENSE 缺少 SPDX-License-Identifier: {root.relative_to(ROOT).as_posix()}")
+    return match.group(1)
+
+
+def _handler_catches_import_error(handler: ast.ExceptHandler) -> bool:
+    if handler.type is None:
+        return True
+    exceptions = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    for exc in exceptions:
+        if isinstance(exc, ast.Name) and exc.id in ("ImportError", "ModuleNotFoundError", "Exception", "BaseException"):
+            return True
+    return False
+
+
+def scan_dependencies(record: dict[str, Any]) -> dict[str, Any]:
+    entry = record["entry"]
+    ns = entry["namespace"]
+    files = record["files"]
+    local_modules: set[str] = set()
+    for rel, _ in files:
+        if rel.endswith(".py"):
+            parts = rel.split("/")
+            if len(parts) == 1:
+                local_modules.add(Path(parts[0]).stem)
+            else:
+                local_modules.add(parts[0])
+    local_modules.add(ns)
+
+    required_plugins: set[str] = set()
+    optional_plugins: set[str] = set()
+    required_python: dict[str, tuple[str, str]] = {}
+    optional_python: dict[str, tuple[str, str]] = {}
+    unknown: set[str] = set()
+
+    def record_import(module: str, optional: bool) -> None:
+        root = module.split(".")[0]
+        if not root:
+            return
+        if root in local_modules or root.lower() == "olivos" or root == "plugin":
+            return
+        if root in sys.stdlib_module_names or root in sys.builtin_module_names:
+            return
+        if root in PLUGIN_DEP_NAMES:
+            (optional_plugins if optional else required_plugins).add(root)
+            return
+        if root in PYTHON_PACKAGES:
+            target = optional_python if optional else required_python
+            target[root] = PYTHON_PACKAGES[root]
+            return
+        if not optional:
+            unknown.add(root)
+
+    def walk(node: ast.AST, optional: bool) -> None:
+        if isinstance(node, ast.Try):
+            catches = any(_handler_catches_import_error(h) for h in node.handlers)
+            for child in node.body:
+                walk(child, optional or catches)
+            for handler in node.handlers:
+                walk(handler, optional)
+            for child in node.orelse:
+                walk(child, optional)
+            for child in node.finalbody:
+                walk(child, optional)
+            return
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                record_import(alias.name, optional)
+            return
+        if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                record_import(node.module, optional)
+            return
+        for child in ast.iter_child_nodes(node):
+            walk(child, optional)
+
+    for rel, path in files:
+        if not rel.endswith(".py"):
+            continue
+        try:
+            source = path.read_bytes().decode("utf-8")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(source, filename=rel)
+        except (UnicodeDecodeError, SyntaxError) as exc:
+            raise CiError(f"{ns}: 依赖分析失败 {rel}: {exc}") from exc
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            walk(tree, False)
+
+    if unknown:
+        raise CiError(f"{ns}: 存在未映射的内置库导入，请在 PYTHON_PACKAGES 中补充: {sorted(unknown)}")
+
+    python_deps: list[dict[str, Any]] = []
+    for module in sorted(required_python):
+        package, import_name = required_python[module]
+        python_deps.append({"package": package, "import_name": import_name})
+    for module in sorted(optional_python):
+        if module in required_python:
+            continue
+        package, import_name = optional_python[module]
+        python_deps.append({"package": package, "import_name": import_name, "optional": True})
+
+    return {
+        "plugins": [{"namespace": dep} for dep in sorted(required_plugins)],
+        "optional_plugins": [{"namespace": dep} for dep in sorted(optional_plugins - required_plugins)],
+        "conflicts": [],
+        "python": python_deps,
+    }
+
+
+def market_manifest_path(namespace: str) -> Path:
+    return MARKET_DIR / namespace / "olivos-plugin.json"
+
+
+def make_market_manifest(record: dict[str, Any]) -> dict[str, Any]:
+    entry = record["entry"]
+    app = record["app"]
+    root = record["root"]
+    ns = entry["namespace"]
+    repo_url = "https://github.com/0Desom0/Desom-OlivaDice-Plugin"
+    category = MARKET_CATEGORY_MAP.get(entry.get("category", ""))
+    if category is None:
+        raise CiError(f"{ns}: 未映射的市场 category: {entry.get('category')!r}")
+    deps = scan_dependencies(record)
+    own_namespaces = {item["namespace"] for item in load_manifest()["plugins"] if isinstance(item, dict)}
+    required_plugins = []
+    optional_plugins = list(deps["optional_plugins"])
+    for dep in deps["plugins"]:
+        if dep.get("namespace") in own_namespaces:
+            required_plugins.append(dep)
+        else:
+            optional_plugins.append({
+                "namespace": dep.get("namespace"),
+                "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明",
+            })
+    deps["plugins"] = required_plugins
+    deps["optional_plugins"] = optional_plugins
+    data: dict[str, Any] = {
+        "$schema": MARKET_SCHEMA_URL,
+        "schema_version": 1,
+        "namespace": ns,
+        "summary": app["info"],
+        "description": entry["description"],
+        "category": category,
+        "tags": list(entry["tags"]),
+        "license": read_spdx_license(root),
+        "homepage": repo_url,
+        "repository": repo_url,
+        "docs": entry.get("forum_url") or repo_url,
+        "issues": repo_url + "/issues",
+        "maintainers": [{"name": "Desom-fu", "github": "Desom-fu"}],
+        "compatibility": {"min_olivos_svn": app["compatible_svn"]},
+        "dependencies": deps,
+        "release": {"asset_name": f"{ns}.opk"},
+    }
+    if entry.get("forum_url"):
+        data["forum_url"] = entry["forum_url"]
+    return data
+
+
+def validate_market_manifest_data(data: dict[str, Any], ns: str) -> list[str]:
+    errors: list[str] = []
+    if data.get("schema_version") != 1:
+        errors.append("schema_version 必须为 1")
+    if data.get("namespace") != ns:
+        errors.append("namespace 与条目不一致")
+    summary = data.get("summary")
+    if not isinstance(summary, str) or len(summary) < 10 or len(summary) > 120 or "\n" in summary or "\r" in summary:
+        errors.append("summary 必须为 10-120 字符单行文本")
+    description = data.get("description")
+    if not isinstance(description, str) or not description or len(description) > 8000:
+        errors.append("description 必须为 1-8000 字符")
+    if data.get("category") not in ("core", "trpg", "utility", "entertainment", "admin", "adapter", "webui", "other"):
+        errors.append(f"category 非法: {data.get('category')!r}")
+    tags = data.get("tags")
+    if not isinstance(tags, list) or not tags or len(tags) > 8 or len(set(tags)) != len(tags):
+        errors.append("tags 必须为 1-8 个且不重复")
+    elif any(not isinstance(tag, str) or not re.match(r"^[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff-]{0,23}$", tag) for tag in tags):
+        errors.append("tags 含非法字符")
+    if not isinstance(data.get("license"), str) or not data["license"]:
+        errors.append("license 缺失")
+    if data.get("release", {}).get("asset_name") != f"{ns}.opk":
+        errors.append("release.asset_name 必须为 <namespace>.opk")
+    return errors
+
+
+def write_market_manifests(records: list[dict[str, Any]]) -> list[Path]:
+    written: list[Path] = []
+    for record in records:
+        ns = record["entry"]["namespace"]
+        data = make_market_manifest(record)
+        errors = validate_market_manifest_data(data, ns)
+        if errors:
+            raise CiError(f"{ns}: 生成的 olivos-plugin.json 校验失败:\n  - " + "\n  - ".join(errors))
+        path = market_manifest_path(ns)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        written.append(path)
+    return written
+
+
+def validate_market_manifests(records: list[dict[str, Any]]) -> None:
+    for record in records:
+        ns = record["entry"]["namespace"]
+        expected = make_market_manifest(record)
+        errors = validate_market_manifest_data(expected, ns)
+        if errors:
+            raise CiError(f"{ns}: olivos-plugin.json 校验失败:\n  - " + "\n  - ".join(errors))
+        path = market_manifest_path(ns)
+        if not path.is_file():
+            raise CiError(f"{ns}: 缺少 {path.relative_to(ROOT).as_posix()}，请运行 python scripts/plugin_ci.py render --write")
+        try:
+            actual = strict_json_load(path)
+        except CiError as exc:
+            raise CiError(f"{ns}: {exc}") from exc
+        if actual != expected:
+            raise CiError(f"{ns}: {path.relative_to(ROOT).as_posix()} 已过期，请运行 python scripts/plugin_ci.py render --write")
+
+
 def validate_all() -> list[dict[str, Any]]:
     manifest = load_manifest()
     plugins = manifest["plugins"]
@@ -299,8 +551,9 @@ def notes_for(entry: dict[str, Any], app: dict[str, Any]) -> str:
 
 def cmd_validate(_args: argparse.Namespace) -> int:
     records = validate_all()
+    validate_market_manifests(records)
     total_files = sum(len(r["files"]) for r in records)
-    print(f"OK 校验 {len(records)} 个插件，共 {total_files} 个待打包文件")
+    print(f"OK 校验 {len(records)} 个插件，共 {total_files} 个待打包文件，市场清单同步")
     return 0
 
 
@@ -379,9 +632,10 @@ def cmd_plan(args: argparse.Namespace) -> int:
             app = record["app"]
             reasons: list[str] = []
             app_json_rel = f"{root_rel}/app.json"
+            market_rel = f"market/{ns}/olivos-plugin.json"
             if app_json_rel in changed:
                 reasons.append("app.json")
-            if old_manifest is not None and old_entries.get(ns) != entry:
+            if (old_manifest is not None and old_entries.get(ns) != entry) or market_rel in changed:
                 reasons.append("manifest")
 
             if app_json_rel in changed:
@@ -599,9 +853,10 @@ def escape_table(text: str) -> str:
 
 
 def render_markdown() -> str:
+    records = validate_all()
     manifest = load_manifest()
     repo = manifest.get("repository") or os.environ.get("GITHUB_REPOSITORY", "0Desom0/Desom-OlivaDice-Plugin")
-    entries = manifest["plugins"]
+    entries = [record["entry"] for record in records]
 
     groups: list[tuple[str, list[dict[str, Any]]]] = []
     group_index: dict[str, int] = {}
@@ -649,7 +904,9 @@ def cmd_render(args: argparse.Namespace) -> int:
     text = render_markdown()
     if args.write:
         PLUGINS_MD.write_text(text, encoding="utf-8")
-        print(f"已写入 {PLUGINS_MD.relative_to(ROOT).as_posix()}")
+        records = validate_all()
+        written = write_market_manifests(records)
+        print(f"已写入 {PLUGINS_MD.relative_to(ROOT).as_posix()} 和 {len(written)} 个市场清单")
     else:
         print(text)
     return 0

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "QQGroupForward",
+  "summary": "QQ群多群链接转发（单向/双向，支持一对多/多对一）",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/884-qqqqgroupforward",
+  "category": "utility",
+  "tags": [
+    "qq",
+    "消息转发",
+    "多群",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/884-qqqqgroupforward",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 100
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "QQGroupForward.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/884-qqqqgroupforward"
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "MultiCustomSwitch",
+  "summary": "提供按群切换自定义回复及独立 WebUI、GUI 管理。使用 .mcs help 查看帮助。",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/938-multicustomswitch",
+  "category": "utility",
+  "tags": [
+    "olivos",
+    "自定义回复",
+    "webui",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/938-multicustomswitch",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "MultiCustomSwitch.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/938-multicustomswitch"
+}

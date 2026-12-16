@@ -1,0 +1,42 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "IWannaSearch",
+  "summary": "I Wanna fangame archive 查询插件",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/918-i-wanna-fangame-archive",
+  "category": "entertainment",
+  "tags": [
+    "i-wanna",
+    "查询",
+    "游戏资料",
+    "娱乐"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/918-i-wanna-fangame-archive",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "IWannaSearch.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/918-i-wanna-fangame-archive"
+}

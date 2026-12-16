@@ -1,0 +1,51 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "Buckshot",
+  "summary": "恶魔轮盘超级加强版 OlivOS 版移植自我用 NoneBot 平台开发的插件。该 NoneBot 插件最初移植自 [樱井咲夜]（QQ：1394232566）开发的 OlivOS 原版插件，在此对原作者表示特别感谢。",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/858-26-3",
+  "category": "entertainment",
+  "tags": [
+    "olivos",
+    "小游戏",
+    "轮盘赌",
+    "娱乐"
+  ],
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/858-26-3",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceNativeGUI"
+      },
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "requests",
+        "import_name": "requests"
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "Buckshot.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/858-26-3"
+}

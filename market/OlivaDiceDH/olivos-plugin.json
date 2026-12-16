@@ -1,0 +1,46 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "OlivaDiceDH",
+  "summary": "这里是OlivaDice的匕首之心模块，实现了匕首之心规则的功能。",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/871-daggerheart",
+  "category": "trpg",
+  "tags": [
+    "olivadice",
+    "trpg",
+    "规则插件",
+    "匕首之心"
+  ],
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/871-daggerheart",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceNativeGUI"
+      },
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": []
+  },
+  "release": {
+    "asset_name": "OlivaDiceDH.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/871-daggerheart"
+}

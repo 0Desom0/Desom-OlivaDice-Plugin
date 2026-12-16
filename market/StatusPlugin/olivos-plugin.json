@@ -1,0 +1,47 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "StatusPlugin",
+  "summary": "StatusPlugin，显示当前服务器状态",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/887-statusplugin",
+  "category": "utility",
+  "tags": [
+    "olivos",
+    "状态查询",
+    "系统",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/887-statusplugin",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceCore"
+      }
+    ],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "psutil",
+        "import_name": "psutil"
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "StatusPlugin.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/887-statusplugin"
+}

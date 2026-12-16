@@ -1,0 +1,51 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "OlivaDiceLexNinjutsu",
+  "summary": "（原插件作者：凛素子）握握手,握握双手。可用于释放忍术，从忍法帖获取忍术信息并释放忍术音频。支持忍术搜索、信息查询、同音匹配（可选）、数据持久化、本地音频下载等功能。",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/863",
+  "category": "entertainment",
+  "tags": [
+    "olivos",
+    "忍术",
+    "语音",
+    "娱乐"
+  ],
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/863",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [
+      {
+        "namespace": "OlivaDiceNativeGUI"
+      },
+      {
+        "namespace": "OlivaDiceCore",
+        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+      }
+    ],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "requests",
+        "import_name": "requests"
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "OlivaDiceLexNinjutsu.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/863"
+}

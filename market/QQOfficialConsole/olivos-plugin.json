@@ -1,0 +1,44 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "QQOfficialConsole",
+  "summary": "QQ 官方机器人多账号收发与会话管理控制台",
+  "description": "详情请查看论坛发布链接：https://forum.olivos.run/d/944-qq-qq",
+  "category": "utility",
+  "tags": [
+    "qq官方机器人",
+    "控制台",
+    "消息管理",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/944-qq-qq",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "Pillow",
+        "import_name": "PIL",
+        "optional": true
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "QQOfficialConsole.opk"
+  },
+  "forum_url": "https://forum.olivos.run/d/944-qq-qq"
+}
