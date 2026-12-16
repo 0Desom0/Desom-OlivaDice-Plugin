@@ -25,6 +25,18 @@ HISTORY_SOURCES = {'hist': ('hisy', 'cnhist'), 'hisy': ('hisy',), 'cnhist': ('cn
 HOSTS = {'gb': 'https://goldberries.net', 'gist': 'https://cngist.com',
          'hisy': 'https://www.hardclears.com', 'cnhist': 'https://bbs.celemiao.com'}
 _SUFFIX = re.compile(r'\s*(?:\[\s*(?:f?c|v?\d+(?:\.\d+)+)\s*\]|\(\s*(?:f?c|v?\d+(?:\.\d+)+)\s*\))$', re.I)
+# Hisy 给合集子图加 `[SJ]`/`[SSC24]` 前缀，CNHist 偶有 `{wip}`；去前缀版本作为别名参与跨站匹配。
+_PREFIX_TAG = re.compile(r'^\s*(?:\[[^\]\s]{1,16}\]|【[^】\s]{1,16}】|\{[^}\s]{1,16}\})\s*(?=\S)')
+# Hisy 写 `(Pride Ending)`，CNHist 写 `(Pride)`。
+_ENDING_TAG = re.compile(r'\s+ending(\s*[)\]])\s*$', re.I)
+_CLEAR_TAG = re.compile(r'[\[(]\s*(f?c)\s*[\])]\s*$', re.I)
+_GREEK = re.compile(r'[\u0370-\u03ff\u1f00-\u1fff]+')
+_GREEK_TO_LATIN = str.maketrans({
+    'α': 'a', 'β': 'b', 'γ': 'g', 'δ': 'd', 'ε': 'e', 'ζ': 'z', 'η': 'e', 'θ': 'th',
+    'ι': 'i', 'κ': 'k', 'λ': 'l', 'μ': 'm', 'ν': 'n', 'ξ': 'x', 'ο': 'o', 'π': 'p',
+    'ρ': 'r', 'σ': 's', 'ς': 's', 'τ': 't', 'υ': 'u', 'φ': 'ph', 'χ': 'ch', 'ψ': 'ps', 'ω': 'o',
+})
+_HIST_SOURCES = frozenset(('hisy', 'cnhist'))
 _YEAR = re.compile(r'\b(?:19|20)[0-9]{2}\b')
 _INDEX_LOCK = threading.Lock()
 _index_cache = None
@@ -148,6 +160,18 @@ class Entry:
         return self.titles[0][0]
 
 
+def _greek_alias(value):
+    # 仅对希腊字母段做拉丁转写（如 `Αβαδδών-City` -> `abaddon-City`），不影响原名与其他文字。
+    if not _GREEK.search(value):
+        return ''
+    return _GREEK.sub(
+        lambda match: ''.join(
+            ch for ch in unicodedata.normalize('NFKD', match[0]) if unicodedata.category(ch) != 'Mn'
+        ).casefold().translate(_GREEK_TO_LATIN),
+        value,
+    )
+
+
 def _entry(source, raw, campaign=None):
     if source == 'hisy':
         key = raw.get('slug')
@@ -171,6 +195,10 @@ def _entry(source, raw, campaign=None):
         link = raw.get('page_url')
     aliases = raw.get('searchAliases')
     names = (raw.get('name'), raw.get('cnName'), *(aliases if isinstance(aliases, list) else ()))
+    names = (*names, *(_PREFIX_TAG.sub('', x) for x in names if isinstance(x, str) and _PREFIX_TAG.match(x)))
+    if source in _HIST_SOURCES:
+        names = (*names, *(_ENDING_TAG.sub(r'\1', x) for x in names if isinstance(x, str) and _ENDING_TAG.search(x)))
+    names = (*names, *(alias for x in names if isinstance(x, str) and (alias := _greek_alias(x))))
     titles = tuple(dict.fromkeys((''.join(words), words) for name in names if (words := tokens(name))))
     if not text(key) or not titles:
         return None
@@ -280,9 +308,30 @@ def _score_entry(entry, query, words, author, year, *, extra_words=(), strict_au
     return score
 
 
+def _clear_tag(name):
+    # 难图站把 Clear / Full Clear 拆成 `[C]`/`[FC]` 两条；无标记返回 None。
+    match = _CLEAR_TAG.search(name)
+    return match[1].casefold() if match else None
+
+
+def _same_hist_map(left, right):
+    """两个难图站之间的同图判定：作者名常写法不同或挂合集账号，同一 mod 下同名即同图。"""
+    if left.gamebanana_id and left.gamebanana_id == right.gamebanana_id:
+        return True
+    # 合集子图与单独发布版 mod 号不同，靠同作者 + 合集前缀确认。
+    return bool(left.author and normalize(left.author) == normalize(right.author)
+                and (_PREFIX_TAG.match(left.name) or _PREFIX_TAG.match(right.name)))
+
+
 def _same_map(left, right):
     if left.source == right.source:
         return left.key == right.key
+    if {left.source, right.source} == _HIST_SOURCES:
+        # 无标记条目视作普通通关（[C]），只配无标记或 [C]，不配 [FC]。
+        if (_clear_tag(left.name) or 'c') != (_clear_tag(right.name) or 'c'):
+            return False
+        if {x[0] for x in left.titles} & {x[0] for x in right.titles} and _same_hist_map(left, right):
+            return True
     if left.gamebanana_id and right.gamebanana_id and left.gamebanana_id != right.gamebanana_id:
         return False
     same_mod = left.gamebanana_id and left.gamebanana_id == right.gamebanana_id

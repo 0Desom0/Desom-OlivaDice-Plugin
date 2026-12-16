@@ -526,6 +526,59 @@ class GoldenTests(unittest.TestCase):
         index = golden.TitleIndex([gist_entry, cnhist_entry])
         self.assertEqual(golden._resolve_history(index, 'hist', '暗月遗迹'), [cnhist_entry])
 
+    def test_hist_sites_merge_prefixed_split_and_renamed_entries(self):
+        def hisy(slug, name, author, mod):
+            return golden._entry('hisy', {'slug': slug, 'name': name, 'creator': {'name': author},
+                                          'gamebananaUrl': f'https://gamebanana.com/mods/{mod}'})
+
+        def cn(slug, name, author, mod):
+            return golden._entry('cnhist', {'slug': slug, 'name': name, 'author': author,
+                                            'publishUrl': f'https://gamebanana.com/mods/{mod}'})
+
+        hisy_maps = [
+            hisy('sj-the-solar-express', '[SJ] The Solar Express', 'Soloiini', 424541),
+            hisy('ssc24-penumbra', '[SSC24] Penumbra', 'Maya', 713014),
+            hisy('lavande-fc', 'Lavande [FC]', 'Le N', 557112),
+            hisy('lavande-c', 'Lavande [C]', 'Le N', 557112),
+            hisy('black-magic-fc', 'Black Magic [FC]', 'Pulse', 540960),
+            hisy('black-magic-c', 'Black Magic [C]', 'Pulse', 540960),
+            hisy('dragonfruit-decline-fc', 'Dragonfruit Decline [FC]', '#mapping-grandmaster', 473798),
+            hisy('pale-violet', 'Pale Violet', 'Egrym', 470435),
+            hisy('annihilate-pride', 'Annihilate (Pride Ending)', 'MrGlasses', 589573),
+            hisy('afterlife', 'AFTERLIFE', 'noelle', 653812),
+            hisy('city', 'Αβαδδών-City', 'JuliaRRQ', 566170),
+            hisy('rehabilitation', 'rehabilitation', 'constantwkb', 111),
+        ]
+        cn_maps = [
+            cn('the-solar-express', 'The Solar Express', 'Soloiini', 424541),
+            cn('penumbra', 'Penumbra', 'Maya', 532531),
+            cn('lavande-c', 'Lavande [C]', 'Le N', 557112),
+            cn('black-magic', 'Black Magic', 'Pulse', 540960),
+            cn('dragonfruit-decline', 'Dragonfruit Decline', '#mapping-grandmaster', 473798),
+            cn('pale-violet-fc', 'Pale Violet [FC]', 'Egrym', 470435),
+            cn('annihilate-pride', 'Annihilate (Pride)', 'MrGlasses', 589573),
+            cn('afterlife', 'AFTERLIFE', 'Noelleyz', 653812),
+            cn('abaddon-city', 'Abaddon City', 'JuliaRRQ', 566170),
+            cn('rehabilitation', 'Rehabilitation', 'Almunde', 222),
+        ]
+        index = golden.TitleIndex([*hisy_maps, *cn_maps])
+        pairs = {cn_entry.key: getattr(index.related(cn_entry, 'hisy'), 'key', None) for cn_entry in cn_maps}
+        self.assertEqual(pairs, {
+            'the-solar-express': 'sj-the-solar-express', 'penumbra': 'ssc24-penumbra', 'lavande-c': 'lavande-c',
+            'black-magic': 'black-magic-c', 'dragonfruit-decline': None, 'pale-violet-fc': None,
+            'annihilate-pride': 'annihilate-pride', 'afterlife': 'afterlife', 'abaddon-city': 'city',
+            'rehabilitation': None,
+        })
+        self.assertIsNone(index.related(hisy_maps[2], 'cnhist'))
+        self.assertIsNone(index.related(hisy_maps[4], 'cnhist'))
+        self.assertEqual(index.related(hisy_maps[5], 'cnhist'), cn_maps[3])
+        self.assertIsNone(index.related(hisy_maps[6], 'cnhist'))
+        self.assertIsNone(index.related(hisy_maps[7], 'cnhist'))
+        self.assertEqual(index.related(hisy_maps[10], 'cnhist'), cn_maps[8])
+        self.assertEqual(golden._resolve_history(index, 'hist', 'the solar express'), [hisy_maps[0]])
+        self.assertEqual(golden._resolve_history(index, 'hist', 'Abaddon City'), [hisy_maps[10]])
+        self.assertEqual(golden._resolve_history(index, 'hist', 'Αβαδδών-City'), [hisy_maps[10]])
+
     def test_online_mixed_tier_and_cn_gb_diff_formatting(self):
         self.assertEqual(tier.format_mixed_tier('t20', 20)[:2], ('ohT0 / T20', 't20'))
         self.assertEqual(tier.format_mixed_tier('t15', 14)[:2], ('omT1 / cnT15 / gbT14', 't15'))

@@ -210,5 +210,6 @@ class Event(object):
         elif plugin_event.data.event == 'OlivaAIAgent_Menu_Reload':
             OlivaAIAgent.conf.load()
             OlivaAIAgent.mcp.invalidate()
+            OlivaAIAgent.pacing.clear_peakup_cache()
             OlivaAIAgent.conf.log(Proc, 2, '配置已重载')
 

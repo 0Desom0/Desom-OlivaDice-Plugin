@@ -7,6 +7,7 @@ OlivaAIAgent 潜行模式（群聊融入，移植并增强自刺客 msg.py）
 比刺客更强：潜行 AI 也能被 @/前缀切到全权限 agent；潜行本身可选开工具（骰点/查询）。
 '''
 
+from collections import OrderedDict
 import json
 import os
 import random
@@ -17,9 +18,12 @@ from datetime import datetime
 
 import OlivaAIAgent
 
-_history = {}          # "platform|group_id" -> DynamicQueue
+_HISTORY_CACHE_MAX = 128
+_GROUP_LOCKS_MAX = 256
+
+_history = OrderedDict()          # "platform|group_id" -> DynamicQueue
 _history_lock = threading.RLock()
-_group_locks = {}      # "platform|group_id" -> SlackableFairLock
+_group_locks = OrderedDict()      # "platform|group_id" -> SlackableFairLock
 _glock_lock = threading.Lock()
 _group_agent_tasks = {}  # "platform|group_id" -> 仍在运行的统一群聊 Agent 任务令牌列表
 _group_agent_tasks_lock = threading.RLock()
@@ -326,6 +330,22 @@ def _newQueue():
     return OlivaAIAgent.pacing.DynamicQueue(keep=keep, max_grow=max_grow)
 
 
+def _persistQueue(key, queue):
+    try:
+        OlivaAIAgent.conf.atomicDump(list(queue), _histPath(key))
+    except Exception:
+        pass
+
+
+def _capHistory(keep_key=None):
+    while len(_history) > _HISTORY_CACHE_MAX:
+        oldest_key, oldest_q = _history.popitem(last=False)
+        if oldest_key == keep_key and len(_history) > 0:
+            _history[oldest_key] = oldest_q
+            continue
+        _persistQueue(oldest_key, oldest_q)
+
+
 def _getQueue(key):
     with _history_lock:
         if key not in _history:
@@ -351,22 +371,28 @@ def _getQueue(key):
             except Exception:
                 pass
             _history[key] = q
+            _capHistory(keep_key=key)
+        else:
+            _history.move_to_end(key)
         return _history[key]
 
 
-def _persist(key):
-    try:
-        OlivaAIAgent.conf.atomicDump(list(_history[key]), _histPath(key))
-    except Exception:
-        pass
+def _persist(key, queue=None):
+    target = queue if queue is not None else _history.get(key)
+    if target is None:
+        return
+    _persistQueue(key, target)
 
 
 def clearGroupHistory(platform, group_id):
     '''清空某群潜行历史（供 .ai clear group 真正清掉群 AI 读取的上下文）。'''
     key = _hkey(platform, group_id)
     with _history_lock:
-        _history[key] = _newQueue()
-        _persist(key)
+        q = _newQueue()
+        _history[key] = q
+        _history.move_to_end(key)
+        _persist(key, q)
+        _capHistory(keep_key=key)
     OlivaAIAgent.conversation.clearThread(platform, group_id)
     _loadMemoryState()
     suffix = '|%s|%s' % (platform, group_id)
@@ -385,6 +411,16 @@ def getGroupLock(platform, group_id):
             _group_locks[key] = OlivaAIAgent.pacing.SlackableFairLock(slack, cooldown)
         else:
             _group_locks[key].update_timing(slack, cooldown)
+            _group_locks.move_to_end(key)
+        if len(_group_locks) > _GROUP_LOCKS_MAX:
+            for old_key in list(_group_locks.keys()):
+                if len(_group_locks) <= _GROUP_LOCKS_MAX:
+                    break
+                if old_key == key:
+                    continue
+                candidate = _group_locks.get(old_key)
+                if candidate is not None and candidate.isIdle():
+                    _group_locks.pop(old_key, None)
         return _group_locks[key]
 
 
@@ -405,13 +441,13 @@ def addToHistory(
 ):
     '''把一条消息（图片已转摘要）加入历史并持久化。'''
     key = _hkey(platform, group_id)
-    q = _getQueue(key)
     max_len = int(OlivaAIAgent.conf.get('ambient', 'max_message_length', default=2048))
     msg = str(message)
     visual_facts = ('[图片:', '[图片：', '[表情包:', '[表情包：')
     if len(msg) > max_len and '[OP:image,' not in msg and not any(marker in msg for marker in visual_facts):
         msg = msg[:max_len] + '...'
     with _history_lock:
+        q = _getQueue(key)
         last_seq = max((int(item.get('history_seq', 0)) for item in q), default=0)
         entry = {
             'history_seq': last_seq + 1,
@@ -454,7 +490,6 @@ def addSelfReply(
 ):
     '''把自己的回复以 assistant 身份记入历史（nickname=None 标记自己）。'''
     key = _hkey(platform, group_id)
-    q = _getQueue(key)
     clean = re.sub(r'\[发图片[:：].*?\]', '[发图片]', str(text))
     clean = re.sub(r'\[(?:CQ|OP):image[^\]]*\]', '[发图片]', clean)
     ids = [str(item) for item in (message_ids or []) if item not in [None, '', '-1', -1]]
@@ -462,6 +497,7 @@ def addSelfReply(
     indexes = [str(item) for item in (message_indexes or []) if item not in [None, '', '-1', -1]]
     indexes = list(dict.fromkeys(indexes))
     with _history_lock:
+        q = _getQueue(key)
         last_seq = max((int(item.get('history_seq', 0)) for item in q), default=0)
         entry = {
             'history_seq': last_seq + 1,
@@ -505,11 +541,11 @@ def addPluginMessage(
         str(item) for item in (message_ids or []) if item not in [None, '', '-1', -1]
     ))
     key = _hkey(platform, group_id)
-    q = _getQueue(key)
     max_len = int(OlivaAIAgent.conf.get('ambient', 'max_message_length', default=2048))
     if len(content) > max_len:
         content = content[:max_len] + '...'
     with _history_lock:
+        q = _getQueue(key)
         # 同一条插件消息可能被 Core 的多个 hook 点重复上报，按最近若干条去重。
         for item in list(q)[-6:]:
             if (
@@ -2572,3 +2608,7 @@ def saveAll():
     with _history_lock:
         for key in list(_history.keys()):
             _persist(key)
+    try:
+        OlivaAIAgent.pacing.clear_peakup_cache()
+    except Exception:
+        pass

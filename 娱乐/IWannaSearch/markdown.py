@@ -194,15 +194,17 @@ def page_keyboard(page_index: int, total_page: int):
     return keyboard([nav])
 
 
-def build_header(plugin_event) -> str:
-    """Markdown 不支持引用，用首行 @发送者 + 原消息代替。"""
+def build_header(plugin_event, chat_type: str = '') -> str:
+    """Markdown 不支持引用，用首行 @发送者 + 原消息代替；QQ C2C 私聊不支持 qqbot-at-user。"""
     from . import utils
 
     if utils.load_global_config().get('reply_quote_switch', True) is False:
         return ''
     data = getattr(plugin_event, 'data', None)
+    extend = getattr(data, 'extend', None)
+    is_direct = chat_type == 'qq_private' or (isinstance(extend, dict) and bool(extend.get('flag_from_direct')))
     user_id = safe_text(getattr(data, 'user_id', None)).strip()
-    if not user_id:
+    if not user_id and not is_direct:
         return ''
     text = OP_PATTERN.sub('', safe_text(getattr(data, 'message', ''))).strip()
     # OlivOS 偶尔把没有正文的回调事件传成字符串 "null"/"None"，别把它印在引用行里
@@ -210,6 +212,8 @@ def build_header(plugin_event) -> str:
         text = ''
     if len(text) > 40:
         text = f'{text[:40]}…'
+    if is_direct:
+        return f'> {text}' if text else ''
     at_tag = f'<qqbot-at-user id="{user_id}" />'
     # 引用行保持 Markdown 块引用（行首 ">"）
     return f'> {at_tag}：{text}' if text else f'> {at_tag}'
@@ -297,7 +301,7 @@ def reply_markdown(plugin_event, content: str, keyboard_dict=None, images=None) 
         extend = getattr(getattr(plugin_event, 'data', None), 'extend', {})
         log_failure(f'拿不到会话类型 chat_type={chat_type!r} chat_id={chat_id!r} extend_keys={list(extend) if isinstance(extend, dict) else extend!r}')
         return False
-    header = build_header(plugin_event)
+    header = build_header(plugin_event, chat_type=chat_type)
     if header:
         text = f'{header}\n\n{text}'
     payload = {'chat_type': chat_type, 'chat_id': chat_id, 'markdown': {'content': text}}

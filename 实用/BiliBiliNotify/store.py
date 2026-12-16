@@ -16,6 +16,20 @@ LOCK = RLock()
 _snapshots = {}
 _recent = deque(maxlen=20)
 _log_lock = RLock()
+_REPLACE_ATTEMPTS = 5
+_REPLACE_DELAY_SECONDS = 0.02
+
+
+def _replace_with_retry(src, dst):
+    # Windows 下杀毒软件或索引进程偶发短暂占用目标文件，短暂退避避免误报 StorageError。
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt + 1 >= _REPLACE_ATTEMPTS:
+                raise
+            time.sleep(_REPLACE_DELAY_SECONDS * (attempt + 1))
 
 
 class StorageError(OSError):
@@ -42,8 +56,8 @@ def _write(path, value):
         if path.exists():
             # 先更新备份，再替换主文件；失败时原路径始终保留完整 JSON。
             shutil.copyfile(path, backup_temp)
-            os.replace(backup_temp, backup)
-        os.replace(temp, path)
+            _replace_with_retry(backup_temp, backup)
+        _replace_with_retry(temp, path)
     except (OSError, ValueError, TypeError) as error:
         for leftover in (temp, backup_temp):
             try:
@@ -98,7 +112,7 @@ def _load(path, default):
     except (ValueError, UnicodeError) as error:
         archived = path.with_name(f'{path.name}.corrupt-{time.time_ns()}')
         try:
-            os.replace(path, archived)
+            _replace_with_retry(path, archived)
         except OSError as archive_error:
             _persist_error(path, '归档', archive_error)
             raise StorageError('无法归档损坏的配置') from archive_error

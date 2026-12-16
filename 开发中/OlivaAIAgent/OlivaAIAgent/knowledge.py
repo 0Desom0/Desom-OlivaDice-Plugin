@@ -63,6 +63,10 @@ def loadStatic():
     except Exception:
         pass
     _static_sig = sig
+    try:
+        OlivaAIAgent.pacing.clear_peakup_cache()
+    except Exception:
+        pass
     return len(_static)
 
 
@@ -141,6 +145,11 @@ def hotReload():
                         _mem[bh] = loaded
                         _mem_mtime[bh] = m
                     changed.append('记忆')
+        except Exception:
+            pass
+    if changed:
+        try:
+            OlivaAIAgent.pacing.clear_peakup_cache()
         except Exception:
             pass
     return changed

@@ -476,6 +476,93 @@ class Suite(unittest.TestCase):
             release.set()
             notify.stop(self.proc)
 
+    def test_livesocket_stop_unblocks_recv(self):
+        """对端静默保持连接时，stop() 应立即中断阻塞中的 sock.recv() 而不等待 40s 超时。"""
+        import threading
+        import websocket
+
+        class SilentSock:
+            def __init__(self):
+                self._timeout = 40.0
+                self.closed = threading.Event()
+                self.authed = threading.Event()
+
+            def settimeout(self, value):
+                self._timeout = value
+
+            def gettimeout(self):
+                return self._timeout
+
+            def sendall(self, data):
+                self.authed.set()
+
+            def send(self, data):
+                self.authed.set()
+                return len(data)
+
+            def recv(self, size):
+                # 模拟对端既不推送数据也不回关闭帧的长时间静默读。
+                self.closed.wait(self._timeout)
+                return b''
+
+            def shutdown(self, how):
+                self.closed.set()
+
+            def close(self):
+                self.closed.set()
+
+        fake_tcp = SilentSock()
+        ws = websocket.WebSocket()
+        ws.sock = fake_tcp
+        ws.connected = True
+
+        logs = []
+        watcher = livesocket.LiveWatcher('1024', lambda _: None, logs.append)
+        danmu_ok = ({'token': 'tok', 'host_list': [{'host': '127.0.0.1'}]}, None)
+        try:
+            with (patch.object(bili_api, 'danmu_info', return_value=danmu_ok),
+                  patch.object(bili_api, 'buvid_text', return_value=''),
+                  patch.object(bili_api, 'login_uid', return_value=0),
+                  patch.object(websocket, 'create_connection', return_value=ws)):
+                watcher.start()
+                self.assertTrue(fake_tcp.authed.wait(2))
+                deadline = time.monotonic() + 2
+                while watcher._socket is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertIsNotNone(watcher._socket)
+                time.sleep(0.05)
+                began = time.monotonic()
+                watcher.stop()
+                elapsed = time.monotonic() - began
+                watcher.join(timeout=2)
+            self.assertLess(elapsed, 1.0)
+            self.assertFalse(watcher.is_alive())
+            self.assertEqual(watcher.fail_count, 0)
+            self.assertEqual(logs, [])
+        finally:
+            fake_tcp.close()
+            watcher.stop()
+
+    def test_storage_replace_retry(self):
+        """os.replace 遇到短暂 PermissionError 时应退避重试直至成功。"""
+        import os
+
+        store.load_bot(BOT)
+        real_replace = os.replace
+        attempts = [0]
+
+        def flaky_replace(src, dst):
+            attempts[0] += 1
+            if attempts[0] <= 2:
+                raise PermissionError('transient lock')
+            return real_replace(src, dst)
+
+        with patch.object(store.os, 'replace', side_effect=flaky_replace):
+            with store.edit_bot(BOT) as value:
+                value['poll']['live_seconds'] = 8
+        self.assertGreaterEqual(attempts[0], 3)
+        self.assertEqual(store.bot_config(BOT)['poll']['live_seconds'], 8)
+
 
 class PhaseOneSuite(Suite):
     def setUp(self):
@@ -2569,6 +2656,8 @@ CASES = (
     (Suite, 'test_livesocket', '弹幕包解析'), (Suite, 'test_manifest', '清单与文件结构'),
     (Suite, 'test_atall_admin_guard', '@全体管理权限与回退'),
     (Suite, 'test_maintain_does_not_block_tick', '后台维护锁外请求不阻塞 tick'),
+    (Suite, 'test_livesocket_stop_unblocks_recv', '长连接关停立即中断阻塞读取'),
+    (Suite, 'test_storage_replace_retry', '存储替换短暂拒访退避重试'),
     (ChainSuite, 'test_dynamic_three_chain_cascade', '动态三链条级联、冷却与日志去噪'),
     (ChainSuite, 'test_video_three_chain_cascade', '视频三链条级联与关注流归一化'),
     (ChainSuite, 'test_live_three_chain_and_normalization', '直播三步探测与单间字段对齐'),

@@ -1,6 +1,7 @@
 # -*- encoding: utf-8 -*-
 '''群聊接话策略：线程归属、可选上下文隔离、工具门控与接话短日志。'''
 
+from collections import OrderedDict
 import json
 import os
 import re
@@ -36,10 +37,24 @@ REASON_ZH = {
 SEARCH_TOOLS = frozenset({'web_search', 'fetch_url'})
 COMMAND_TOOLS = frozenset({'run_command'})
 
+_THREADS_MAX = 512
 _thread_lock = threading.RLock()
-_threads = {}
+_threads = OrderedDict()
 _budget_lock = threading.RLock()
 _budget = {'date': '', 'usage': {}}
+
+
+def _pruneThreads(now, ttl):
+    expire = max(float(ttl) * 2.0, 600.0)
+    if len(_threads) > _THREADS_MAX // 2:
+        stale_keys = [
+            k for k, v in _threads.items()
+            if (now - float((v or {}).get('updated_at') or 0)) > expire
+        ]
+        for k in stale_keys:
+            _threads.pop(k, None)
+    while len(_threads) > _THREADS_MAX:
+        _threads.popitem(last=False)
 
 
 def _scopeKey(platform, group_id):
@@ -175,6 +190,8 @@ def observeIncoming(platform, group_id, parsed, user_id, nickname=None, force=Fa
             state['owner_name'] = nick if is_owner else state.get('owner_name', '')
             state['updated_at'] = now
             _threads[key] = state
+            _threads.move_to_end(key)
+            _pruneThreads(now, ttl)
         snapshot = {
             'owner_id': owner_id,
             'owner_name': state.get('owner_name', ''),
@@ -189,12 +206,15 @@ def observeIncoming(platform, group_id, parsed, user_id, nickname=None, force=Fa
 
 def observeOutgoing(platform, group_id):
     now = time.time()
+    ttl = _ttlSec()
     key = _scopeKey(platform, group_id)
     with _thread_lock:
         state = dict(_threads.get(key) or {})
         state['last_bot_at'] = now
         state['updated_at'] = now
         _threads[key] = state
+        _threads.move_to_end(key)
+        _pruneThreads(now, ttl)
 
 
 def clearThread(platform, group_id):

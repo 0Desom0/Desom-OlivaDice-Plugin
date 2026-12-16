@@ -7,6 +7,7 @@ OlivaAIAgent 记忆管理
 - 群滚动上下文: 内存中的最近群消息缓冲，用于自由唤醒与上下文注入
 '''
 
+from collections import OrderedDict
 import json
 import os
 import re
@@ -17,16 +18,51 @@ import OlivaAIAgent
 
 _lock = threading.RLock()
 
+_SESSIONS_CACHE_MAX = 256
+_MEMORIES_CACHE_MAX = 512
+_GROUP_BUFFER_MAX = 256
+
 # {key: [msg, ...]}  msg 为内部格式 dict
-_sessions = {}
+_sessions = OrderedDict()
 _dirty_sessions = set()
 
 # {'user|platform|id': [ {'time','content'}, ... ]}
-_memories = {}
+_memories = OrderedDict()
 _dirty_memories = set()
 
 # {(platform, group_id): [ {'time','user_id','name','text'}, ... ]}
-_group_buffer = {}
+_group_buffer = OrderedDict()
+
+
+def _capSessions(keep_key=None):
+    while len(_sessions) > _SESSIONS_CACHE_MAX:
+        oldest_key, oldest_data = _sessions.popitem(last=False)
+        if oldest_key == keep_key and len(_sessions) > 0:
+            _sessions[oldest_key] = oldest_data
+            continue
+        if oldest_key in _dirty_sessions:
+            _save_json(_session_path(oldest_key), oldest_data)
+            _dirty_sessions.discard(oldest_key)
+
+
+def _capMemories(keep_key=None):
+    while len(_memories) > _MEMORIES_CACHE_MAX:
+        oldest_key, oldest_data = _memories.popitem(last=False)
+        if oldest_key == keep_key and len(_memories) > 0:
+            _memories[oldest_key] = oldest_data
+            continue
+        if oldest_key in _dirty_memories:
+            _save_json(_memory_path(oldest_key), oldest_data)
+            _dirty_memories.discard(oldest_key)
+        _memory_mtime.pop(oldest_key, None)
+
+
+def _capGroupBuffer(keep_key=None):
+    while len(_group_buffer) > _GROUP_BUFFER_MAX:
+        oldest_key, oldest_buf = _group_buffer.popitem(last=False)
+        if oldest_key == keep_key and len(_group_buffer) > 0:
+            _group_buffer[oldest_key] = oldest_buf
+            continue
 
 
 def _safe_name(s):
@@ -79,6 +115,9 @@ def getSession(key, bot_hash=None):
             if not isinstance(data, list):
                 data = []
             _sessions[key] = data
+            _capSessions(keep_key=key)
+        else:
+            _sessions.move_to_end(key)
         result = []
         for message in _sessions[key]:
             item = dict(message)
@@ -120,14 +159,19 @@ def appendSession(key, msgs, bot_hash=None):
         while data and data[0].get('role') != 'user':
             data = data[1:]
         _sessions[key] = data
-        _dirty_sessions.add(key)
+        _sessions.move_to_end(key)
         _save_json(_session_path(key), _sessions[key])
+        _dirty_sessions.discard(key)
+        _capSessions(keep_key=key)
 
 
 def clearSession(key):
     with _lock:
         _sessions[key] = []
+        _sessions.move_to_end(key)
         _save_json(_session_path(key), [])
+        _dirty_sessions.discard(key)
+        _capSessions(keep_key=key)
 
 
 def clearGroupSessions(platform, group_id):
@@ -139,6 +183,7 @@ def clearGroupSessions(platform, group_id):
             if key.startswith(prefix):
                 _sessions[key] = []
                 _save_json(_session_path(key), [])
+                _dirty_sessions.discard(key)
                 count += 1
         # 磁盘上未加载的
         sess_dir = OlivaAIAgent.conf.dataPath + '/sessions'
@@ -170,6 +215,9 @@ def _getMem(key):
         if key not in _memories:
             _memories[key] = _load_json(_memory_path(key), [])
             _touchMemMtime(key)
+            _capMemories(keep_key=key)
+        else:
+            _memories.move_to_end(key)
         return _memories[key]
 
 
@@ -208,8 +256,11 @@ def memDelete(key, index):
 def memClear(key):
     with _lock:
         _memories[key] = []
+        _memories.move_to_end(key)
         _save_json(_memory_path(key), [])
+        _dirty_memories.discard(key)
         _touchMemMtime(key)
+        _capMemories(keep_key=key)
 
 
 def hotReload():
@@ -256,7 +307,12 @@ def bufferAppend(platform, group_id, user_id, name, text):
     text = OlivaAIAgent.contentSafety.hiddenForMemory(text)
     k = (str(platform), str(group_id))
     with _lock:
-        buf = _group_buffer.setdefault(k, [])
+        buf = _group_buffer.get(k)
+        if buf is None:
+            buf = []
+            _group_buffer[k] = buf
+        else:
+            _group_buffer.move_to_end(k)
         buf.append({
             'time': time.strftime('%H:%M'),
             'user_id': str(user_id),
@@ -265,11 +321,14 @@ def bufferAppend(platform, group_id, user_id, name, text):
         })
         while len(buf) > cap:
             buf.pop(0)
+        _capGroupBuffer(keep_key=k)
 
 
 def bufferGet(platform, group_id, limit=None):
     k = (str(platform), str(group_id))
     with _lock:
+        if k in _group_buffer:
+            _group_buffer.move_to_end(k)
         buf = list(_group_buffer.get(k, []))
     if limit is not None:
         buf = buf[-int(limit):]

@@ -7,12 +7,19 @@ OlivaAIAgent 节律与匹配核心（移植/增强自刺客插件）
 纯 Python 实现，无第三方依赖。
 '''
 
+from collections import OrderedDict
 import functools
+import hashlib
 import threading
 import time
 
+_cache_lock = threading.RLock()
 _gPeakUpCache = {}
-_gBigramIndex = {}
+_gBigramIndex = OrderedDict()
+_RECOMMEND_RANK_CACHE_MAX = 4096
+_RECOMMEND_RANK_MAX_WORD2_LEN = 256
+_PEAKUP_CACHE_MAX_PER_DICT = 128
+_BIGRAM_INDEX_MAX = 32
 
 
 class SlackableFairLock:
@@ -89,6 +96,10 @@ class SlackableFairLock:
         with self._lock:
             return self._held
 
+    def isIdle(self):
+        with self._lock:
+            return not self._held and self._count == 0
+
     def _isLast(self):
         return self._count <= 1
 
@@ -139,8 +150,7 @@ class DynamicQueue:
         return list(self.queue)
 
 
-@functools.lru_cache(maxsize=50000)
-def get_recommendRank(word1_in, word2_in, gate_rank=1000, rate=0.1):
+def _compute_recommendRank(word1_in, word2_in, gate_rank=1000, rate=0.1):
     '''LCS + 编辑距离综合排名，越小越相关。移植自刺客 tools.get_recommendRank。'''
     word1 = word1_in.lower()
     word2 = word2_in.lower()
@@ -177,6 +187,22 @@ def get_recommendRank(word1_in, word2_in, gate_rank=1000, rate=0.1):
     return iRank
 
 
+@functools.lru_cache(maxsize=_RECOMMEND_RANK_CACHE_MAX)
+def _cached_recommendRank(word1_in, word2_in, gate_rank=1000, rate=0.1):
+    return _compute_recommendRank(word1_in, word2_in, gate_rank=gate_rank, rate=rate)
+
+
+def get_recommendRank(word1_in, word2_in, gate_rank=1000, rate=0.1):
+    '''LCS + 编辑距离综合排名。长聊天记录(word2 > 256)不入 LRU，避免把整段历史钉在内存里。'''
+    if isinstance(word2_in, str) and len(word2_in) > _RECOMMEND_RANK_MAX_WORD2_LEN:
+        return _compute_recommendRank(word1_in, word2_in, gate_rank=gate_rank, rate=rate)
+    return _cached_recommendRank(word1_in, word2_in, gate_rank=gate_rank, rate=rate)
+
+
+get_recommendRank.cache_clear = _cached_recommendRank.cache_clear
+get_recommendRank.cache_info = _cached_recommendRank.cache_info
+
+
 def get_recommendMatch(rank, gate_rank=1000):
     return rank < gate_rank
 
@@ -188,44 +214,63 @@ def _bigrams(text):
     return {value[index:index + 2] for index in range(len(value) - 1)}
 
 
+def _targetCacheKey(target):
+    text = str(target or '')
+    if len(text) <= 96:
+        return text
+    return 'sha1:' + hashlib.sha1(text.encode('utf-8', 'ignore')).hexdigest()
+
+
 def _getBigramIndex(dictName, dictMap, ageing, timestamp):
     '''按词典键建立 bigram 倒排，避免每次检索都扫完全表。'''
     keys = list(dictMap.keys()) if isinstance(dictMap, dict) else []
     signature = (len(keys), keys[0] if keys else '', keys[-1] if keys else '')
-    cached = _gBigramIndex.get(dictName)
-    if (
-        cached
-        and cached.get('sig') == signature
-        and timestamp - cached.get('timestamp', 0) < ageing
-    ):
-        return cached['index']
+    with _cache_lock:
+        cached = _gBigramIndex.get(dictName)
+        if (
+            cached
+            and cached.get('sig') == signature
+            and timestamp - cached.get('timestamp', 0) < ageing
+        ):
+            _gBigramIndex.move_to_end(dictName)
+            return cached['index']
     index = {}
     for key in keys:
         for token in _bigrams(key):
             index.setdefault(token, []).append(key)
-    _gBigramIndex[dictName] = {
-        'sig': signature,
-        'index': index,
-        'timestamp': timestamp,
-    }
+    with _cache_lock:
+        _gBigramIndex[dictName] = {
+            'sig': signature,
+            'index': index,
+            'timestamp': timestamp,
+        }
+        _gBigramIndex.move_to_end(dictName)
+        while len(_gBigramIndex) > _BIGRAM_INDEX_MAX:
+            _gBigramIndex.popitem(last=False)
     return index
 
 
 def peak_up_recommendMatch(target, dictMap, dictName, ageing, rate=1.0, matchedList=None, father=None):
-    '''对 dictMap 的键做模糊匹配，命中则返回子字典。带 bigram 倒排预筛与结果缓存。'''
+    '''对 dictMap 的键做模糊匹配，命中则返回子字典。带 bigram 倒排预筛与有界 LRU 结果缓存。'''
     timestamp = int(time.perf_counter())
     res = {}
-    res_key_list = []
+    res_key_list = None
     matchedList_this = set(matchedList) if isinstance(matchedList, list) else set()
-    if dictName not in _gPeakUpCache:
-        _gPeakUpCache[dictName] = {}
-    for k in list(_gPeakUpCache[dictName].keys()):
-        if timestamp - _gPeakUpCache.get(dictName, {}).get(k, {}).get('timestamp', 0) >= ageing:
-            _gPeakUpCache[dictName].pop(k, None)
+    cache_key = _targetCacheKey(target)
+    with _cache_lock:
+        bucket = _gPeakUpCache.get(dictName)
+        if not isinstance(bucket, OrderedDict):
+            bucket = OrderedDict(bucket or ())
+            _gPeakUpCache[dictName] = bucket
+        for k in list(bucket.keys()):
+            if timestamp - bucket.get(k, {}).get('timestamp', 0) >= ageing:
+                bucket.pop(k, None)
+        if isinstance(dictMap, dict) and cache_key in bucket:
+            bucket.move_to_end(cache_key)
+            res_key_list = bucket.get(cache_key, {}).get('keylist', None)
     if isinstance(dictMap, dict):
-        if target in _gPeakUpCache[dictName]:
-            res_key_list = _gPeakUpCache.get(dictName, {}).get(target, {}).get('keylist', None)
-        else:
+        if res_key_list is None:
+            res_key_list = []
             target_bigrams = _bigrams(target)
             index = _getBigramIndex(dictName, dictMap, ageing, timestamp)
             candidates = []
@@ -249,7 +294,20 @@ def peak_up_recommendMatch(target, dictMap, dictName, ageing, rate=1.0, matchedL
         if not isinstance(res_key_list, list):
             res_key_list = []
         else:
-            _gPeakUpCache[dictName][target] = {'timestamp': timestamp, 'keylist': res_key_list}
+            with _cache_lock:
+                bucket = _gPeakUpCache.get(dictName)
+                if not isinstance(bucket, OrderedDict):
+                    bucket = OrderedDict(bucket or ())
+                    _gPeakUpCache[dictName] = bucket
+                bucket[cache_key] = {'timestamp': timestamp, 'keylist': list(res_key_list)}
+                bucket.move_to_end(cache_key)
+                while len(bucket) > _PEAKUP_CACHE_MAX_PER_DICT:
+                    bucket.popitem(last=False)
+                while len(_gPeakUpCache) > _BIGRAM_INDEX_MAX:
+                    oldest_dict = next(iter(_gPeakUpCache))
+                    if oldest_dict == dictName:
+                        break
+                    _gPeakUpCache.pop(oldest_dict, None)
         for k in res_key_list:
             if k in dictMap and k not in matchedList_this:
                 res[k] = dictMap[k]
@@ -257,5 +315,7 @@ def peak_up_recommendMatch(target, dictMap, dictName, ageing, rate=1.0, matchedL
 
 
 def clear_peakup_cache():
-    _gPeakUpCache.clear()
-    _gBigramIndex.clear()
+    with _cache_lock:
+        _gPeakUpCache.clear()
+        _gBigramIndex.clear()
+    _cached_recommendRank.cache_clear()

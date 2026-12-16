@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -43,7 +43,8 @@ def isStandaloneEmojiMessage(message):
 
 
 # group_id -> deque[(file_name, data_dict)]
-_imageCache = {}
+_IMAGE_CACHE_MAX_GROUPS = 128
+_imageCache = OrderedDict()
 # 保护 _imageCache 的跨线程读写（派发线程写入 vs 潜行工作线程迭代）。
 # 对 knowledge 记忆里的“图片缓存”子字典则统一用 knowledge._lock 保护。
 _cache_lock = threading.RLock()
@@ -123,9 +124,11 @@ def _visionConf():
     if use_main:
         bc = OlivaAIAgent.aiClient.getBackendConf()
         return {'api_url': bc.get('api_url', ''), 'api_key': bc.get('api_key', ''),
-                'model': bc.get('model', ''), 'mode': oc.get('mode', 'url'), 'wire': bc.get('wire', 'openai')}
+                'model': bc.get('model', ''), 'mode': oc.get('mode', 'url'), 'wire': bc.get('wire', 'openai'),
+                'timeout_sec': oc.get('timeout_sec', 150)}
     return {'api_url': oc.get('api_url', ''), 'api_key': oc.get('api_key', ''),
-            'model': oc.get('model', ''), 'mode': oc.get('mode', 'base64'), 'wire': 'openai'}
+            'model': oc.get('model', ''), 'mode': oc.get('mode', 'base64'), 'wire': 'openai',
+            'timeout_sec': oc.get('timeout_sec', 150)}
 
 
 def getVisionStatus():
@@ -522,7 +525,7 @@ def _runOcr(file_name, image_url, trace_id=None):
 
 
 def _pushGroupCache(group_id, file_name, data):
-    qsize = int(OlivaAIAgent.conf.get('vision', 'queue_size', default=8))
+    qsize = max(1, int(OlivaAIAgent.conf.get('vision', 'queue_size', default=8)))
     with _cache_lock:
         q = _imageCache.get(group_id)
         if q is None or q.maxlen != qsize:
@@ -533,6 +536,9 @@ def _pushGroupCache(group_id, file_name, data):
         q = deque(kept, maxlen=qsize)
         q.append((file_name, data))
         _imageCache[group_id] = q
+        _imageCache.move_to_end(group_id)
+        while len(_imageCache) > _IMAGE_CACHE_MAX_GROUPS:
+            _imageCache.popitem(last=False)
 
 
 def _bgIngest(bot_hash, group_id, file_name, image_url, trace_id=None, cached_key=None, cached_data=None):

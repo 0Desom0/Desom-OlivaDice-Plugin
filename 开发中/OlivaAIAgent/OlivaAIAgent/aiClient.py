@@ -13,6 +13,7 @@ OlivaAIAgent AI 后端客户端
     {'ok':bool, 'text':str, 'tool_calls':[{'id','name','arguments'}], 'error':str, 'usage':dict}
 '''
 
+from collections import OrderedDict
 import hashlib
 import json
 import threading
@@ -24,9 +25,10 @@ import requests
 import OlivaAIAgent
 
 
+_CACHE_STATS_MAX = 256
 _cache_stats_lock = threading.Lock()
-_cache_stats = {}
-_cache_prefix_counts = {}
+_cache_stats = OrderedDict()
+_cache_prefix_counts = OrderedDict()
 
 
 def _requestCacheKey(bc, messages, tools):
@@ -57,6 +59,9 @@ def _observeCachePrefix(bc, cache_key):
     with _cache_stats_lock:
         previous = _cache_prefix_counts.get(scope, 0)
         _cache_prefix_counts[scope] = previous + 1
+        _cache_prefix_counts.move_to_end(scope)
+        while len(_cache_prefix_counts) > _CACHE_STATS_MAX:
+            _cache_prefix_counts.popitem(last=False)
     return {
         'cache_prefix_seen': previous > 0,
         'cache_prefix_requests': previous + 1,
@@ -75,10 +80,16 @@ def _recordCacheUsage(bc, usage, cache_key=''):
         cache_key or '*',
     )
     with _cache_stats_lock:
-        stats = _cache_stats.setdefault(key, {'requests': 0, 'cached_tokens': 0, 'input_tokens': 0})
+        stats = _cache_stats.get(key)
+        if stats is None:
+            stats = {'requests': 0, 'cached_tokens': 0, 'input_tokens': 0}
+            _cache_stats[key] = stats
         stats['requests'] += 1
         stats['cached_tokens'] += cached
         stats['input_tokens'] += input_tokens
+        _cache_stats.move_to_end(key)
+        while len(_cache_stats) > _CACHE_STATS_MAX:
+            _cache_stats.popitem(last=False)
         return {
             'cache_rate': '%.1f%%' % (cached * 100.0 / input_tokens),
             'cache_rate_total': '%.1f%%' % (stats['cached_tokens'] * 100.0 / stats['input_tokens']),

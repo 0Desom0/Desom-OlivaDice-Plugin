@@ -151,6 +151,29 @@ class IWannaListPageTest(unittest.TestCase):
         self.assertTrue(handled)
         self.assertEqual(0, session['page_index'])
 
+    def test_qq_private_markdown_omits_at_tag_in_header(self):
+        api = FakeMarkdownApi()
+        event = build_event(api)
+        event.plugin_info['func_type'] = 'private_message'
+        event.data.group_id = None
+        event.data.extend = {'flag_from_qq': True}
+        self.message.reply_result_page(event, self.session(index=0))
+
+        content = api.last_markdown
+        self.assertNotIn('<qqbot-at-user', content)
+        self.assertTrue(content.startswith('> .iw I wanna be the adventurer'))
+
+        direct_event = build_event(api)
+        direct_event.data.extend = {'flag_from_direct': True, 'flag_from_qq': True}
+        self.message.reply_result_page(direct_event, self.session(index=0))
+        self.assertNotIn('<qqbot-at-user', api.last_markdown)
+        self.assertTrue(api.last_markdown.startswith('> .iw I wanna be the adventurer'))
+
+        group_event = build_event(api)
+        group_event.data.extend = {'flag_from_qq': True}
+        self.message.reply_result_page(group_event, self.session(index=0))
+        self.assertIn('<qqbot-at-user id="user-1" />', api.last_markdown)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -37,6 +37,7 @@ _OP_MESSAGE = 5
 _OP_AUTH = 7
 _OP_AUTH_REPLY = 8
 _HEARTBEAT_SECONDS = 30
+_CONNECT_TIMEOUT = 10
 _RECV_TIMEOUT = 40
 _RETRY_MIN = 3
 _RETRY_MAX = 60
@@ -129,13 +130,34 @@ def wanted_events(messages):
     return events
 
 
+def _close_socket(sock):
+    """立即中断阻塞读取并关闭连接，避免 WebSocket.close() 等帧缓冲锁而卡住 save。"""
+    if sock is None:
+        return
+    # websocket-client 的 close() 会先发 CLOSE 再调 recv_frame()，会死等工作线程释放 frame_buffer.lock。
+    if callable(getattr(sock, 'abort', None)) and callable(getattr(sock, 'shutdown', None)):
+        try:
+            sock.abort()
+        except Exception:
+            pass
+        try:
+            sock.shutdown()
+            return
+        except Exception:
+            pass
+    try:
+        sock.close()
+    except Exception:
+        pass
+
+
 class LiveWatcher(threading.Thread):
     """单个直播间的长连接监听线程。
 
     - 收到 LIVE / PREPARING / ROOM_CLOSE 时调用 `on_event(kind)`；
     - 每条 JSON 对象均交给可选的 `on_message(msg)`；
     - 断线按 3→60 秒指数退避重连；
-    - `stop()` 后线程在 1 次接收超时内退出（宿主 save 时调用）。
+    - `stop()` 会立即中断接收并关闭连接，避免阻塞宿主 save。
     """
 
     def __init__(self, room_id, on_event, log=None, on_message=None):
@@ -153,12 +175,8 @@ class LiveWatcher(threading.Thread):
     def stop(self):
         self._stop_event.set()
         with self._lock:
-            sock = self._socket
-        if sock is not None:
-            try:
-                sock.close()
-            except Exception:
-                pass
+            sock, self._socket = self._socket, None
+        _close_socket(sock)
 
     def _auth_payload(self, token, buvid, uid):
         payload = {
@@ -235,11 +253,20 @@ class LiveWatcher(threading.Thread):
             uid = bili_api.login_uid()
             try:
                 sock = websocket.create_connection(
-                    'wss://%s/sub' % host, timeout=_RECV_TIMEOUT,
+                    'wss://%s/sub' % host, timeout=_CONNECT_TIMEOUT,
                     header={'User-Agent': _UA, 'Origin': 'https://live.bilibili.com'},
                 )
                 with self._lock:
-                    self._socket = sock
+                    if self._stop_event.is_set():
+                        closing = sock
+                    else:
+                        if callable(getattr(sock, 'settimeout', None)):
+                            sock.settimeout(_RECV_TIMEOUT)
+                        self._socket = sock
+                        closing = None
+                if closing is not None:
+                    _close_socket(closing)
+                    return
                 # 认证包同样要套 16 字节包头（_send 负责），裸发 JSON 会被服务端判成非法帧直接断开。
                 self._send(_OP_AUTH, self._auth_payload(token, buvid, uid))
                 self.fail_count = 0
@@ -250,6 +277,8 @@ class LiveWatcher(threading.Thread):
                     try:
                         frame = sock.recv()
                     except (websocket.WebSocketTimeoutException, socket.timeout):
+                        if self._stop_event.is_set():
+                            break
                         self.log('直播间 %s 长连接接收超时，准备重连' % self.room_id)
                         break
                     if frame is None:
@@ -258,16 +287,13 @@ class LiveWatcher(threading.Thread):
                         continue
                     self._dispatch_messages(parse_packet(frame))
             except Exception as error:
-                self.fail_count += 1
-                self.log('直播间 %s 长连接异常：%s' % (self.room_id, type(error).__name__))
+                if not self._stop_event.is_set():
+                    self.fail_count += 1
+                    self.log('直播间 %s 长连接异常：%s' % (self.room_id, type(error).__name__))
             finally:
                 with self._lock:
                     sock, self._socket = self._socket, None
-                if sock is not None:
-                    try:
-                        sock.close()
-                    except Exception:
-                        pass
+                _close_socket(sock)
             if self._stop_event.is_set():
                 return
             if self._wait_stop(delay):

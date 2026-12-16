@@ -1,6 +1,7 @@
 # -*- encoding: utf-8 -*-
 '''qqGuildv2 QQ 群/C2C 被动回复凭据轮换。'''
 
+from collections import OrderedDict
 import threading
 import time
 
@@ -13,9 +14,11 @@ _MAX_USES = {
     'qq_group': 5,
     'qq_private': 4,
 }
+_MAX_CREDENTIALS_PER_CHAT = 64
+_MAX_CHATS = 512
 _INSTALL_FLAG = '_oliva_ai_passive_reply_installed'
 _lock = threading.RLock()
-_credentials = {}
+_credentials = OrderedDict()
 _sequence = 0
 
 
@@ -107,10 +110,15 @@ def registerIncoming(plugin_event):
     with _lock:
         _prune(now)
         _sequence += 1
-        items = _credentials.setdefault(context['key'], {})
-        current = items.get(context['message_id'])
+        key = context['key']
+        items = _credentials.get(key)
+        if not isinstance(items, OrderedDict):
+            items = OrderedDict(items or ())
+            _credentials[key] = items
+        msg_id = context['message_id']
+        current = items.get(msg_id)
         if current is None:
-            items[context['message_id']] = {
+            items[msg_id] = {
                 'seen_at': now,
                 'order': _sequence,
                 'uses': 0,
@@ -118,6 +126,12 @@ def registerIncoming(plugin_event):
         else:
             current['seen_at'] = now
             current['order'] = _sequence
+        items.move_to_end(msg_id)
+        while len(items) > _MAX_CREDENTIALS_PER_CHAT:
+            items.popitem(last=False)
+        _credentials.move_to_end(key)
+        while len(_credentials) > _MAX_CHATS:
+            _credentials.popitem(last=False)
     return context
 
 
