@@ -32,7 +32,8 @@
     "python": []
   },
   "release": {
-    "asset_name": "messageRecall.opk"
+    "asset_name": "messageRecall.opk",
+    "tag_pattern": "^messageRecall-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/860"
 }

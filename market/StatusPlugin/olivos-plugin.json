@@ -41,7 +41,8 @@
     ]
   },
   "release": {
-    "asset_name": "StatusPlugin.opk"
+    "asset_name": "StatusPlugin.opk",
+    "tag_pattern": "^StatusPlugin-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/887-statusplugin"
 }

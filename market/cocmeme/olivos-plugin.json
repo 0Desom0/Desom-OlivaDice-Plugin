@@ -32,7 +32,8 @@
     "python": []
   },
   "release": {
-    "asset_name": "cocmeme.opk"
+    "asset_name": "cocmeme.opk",
+    "tag_pattern": "^cocmeme-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/615"
 }

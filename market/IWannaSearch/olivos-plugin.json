@@ -36,7 +36,8 @@
     "python": []
   },
   "release": {
-    "asset_name": "IWannaSearch.opk"
+    "asset_name": "IWannaSearch.opk",
+    "tag_pattern": "^IWannaSearch-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/918-i-wanna-fangame-archive"
 }

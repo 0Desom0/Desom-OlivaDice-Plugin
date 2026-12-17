@@ -36,7 +36,8 @@
     "python": []
   },
   "release": {
-    "asset_name": "CyberGladiator.opk"
+    "asset_name": "CyberGladiator.opk",
+    "tag_pattern": "^CyberGladiator-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/908-ai"
 }

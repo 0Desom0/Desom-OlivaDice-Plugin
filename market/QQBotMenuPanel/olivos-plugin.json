@@ -45,7 +45,8 @@
     ]
   },
   "release": {
-    "asset_name": "QQBotMenuPanel.opk"
+    "asset_name": "QQBotMenuPanel.opk",
+    "tag_pattern": "^QQBotMenuPanel-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/933-qq-qqbotmenupanel"
 }

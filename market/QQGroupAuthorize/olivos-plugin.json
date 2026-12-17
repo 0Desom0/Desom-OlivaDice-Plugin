@@ -45,7 +45,8 @@
     ]
   },
   "release": {
-    "asset_name": "QQGroupAuthorize.opk"
+    "asset_name": "QQGroupAuthorize.opk",
+    "tag_pattern": "^QQGroupAuthorize-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize"
 }

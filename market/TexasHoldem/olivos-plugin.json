@@ -26,14 +26,14 @@
     "min_olivos_svn": 190
   },
   "dependencies": {
-    "plugins": [],
+    "plugins": [
+      {
+        "namespace": "OlivaDiceCore"
+      }
+    ],
     "optional_plugins": [
       {
         "namespace": "OlivaDiceNativeGUI"
-      },
-      {
-        "namespace": "OlivaDiceCore",
-        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
       }
     ],
     "conflicts": [],
@@ -45,7 +45,8 @@
     ]
   },
   "release": {
-    "asset_name": "TexasHoldem.opk"
+    "asset_name": "TexasHoldem.opk",
+    "tag_pattern": "^TexasHoldem-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/882-texas-holdem"
 }

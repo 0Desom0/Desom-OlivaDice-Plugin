@@ -36,7 +36,8 @@
     "python": []
   },
   "release": {
-    "asset_name": "QQGroupForward.opk"
+    "asset_name": "QQGroupForward.opk",
+    "tag_pattern": "^QQGroupForward-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/884-qqqqgroupforward"
 }

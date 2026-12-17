@@ -38,7 +38,8 @@
     ]
   },
   "release": {
-    "asset_name": "QQOfficialConsole.opk"
+    "asset_name": "QQOfficialConsole.opk",
+    "tag_pattern": "^QQOfficialConsole-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/944-qq-qq"
 }

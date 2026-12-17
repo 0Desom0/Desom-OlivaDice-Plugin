@@ -47,6 +47,8 @@ PYTHON_PACKAGES = {
     "websocket": ("websocket-client", "websocket"),
 }
 PLUGIN_DEP_NAMES = {"OlivaDiceCore", "OlivaDiceNativeGUI"}
+# 已登记进 OlivOSPluginHub 的插件依赖可以写入 dependencies.plugins（必需）；未登记的仍暂放 optional_plugins。
+MARKET_REGISTERED_PLUGINS = {"OlivaDiceCore", "OlivaDiceNativeGUI"}
 
 WINDOWS_RESERVED = {
     "CON", "PRN", "AUX", "NUL",
@@ -411,7 +413,7 @@ def make_market_manifest(record: dict[str, Any]) -> dict[str, Any]:
     required_plugins = []
     optional_plugins = list(deps["optional_plugins"])
     for dep in deps["plugins"]:
-        if dep.get("namespace") in own_namespaces:
+        if dep.get("namespace") in own_namespaces or dep.get("namespace") in MARKET_REGISTERED_PLUGINS:
             required_plugins.append(dep)
         else:
             optional_plugins.append({
@@ -436,7 +438,10 @@ def make_market_manifest(record: dict[str, Any]) -> dict[str, Any]:
         "maintainers": [{"name": "Desom-fu", "github": "Desom-fu"}],
         "compatibility": {"min_olivos_svn": app["compatible_svn"]},
         "dependencies": deps,
-        "release": {"asset_name": f"{ns}.opk"},
+        "release": {
+            "asset_name": f"{ns}.opk",
+            "tag_pattern": rf"^{re.escape(ns)}-v[0-9]+(?:\.[0-9]+)*-svn[0-9]+$",
+        },
     }
     if entry.get("forum_url"):
         data["forum_url"] = entry["forum_url"]
@@ -464,8 +469,18 @@ def validate_market_manifest_data(data: dict[str, Any], ns: str) -> list[str]:
         errors.append("tags 含非法字符")
     if not isinstance(data.get("license"), str) or not data["license"]:
         errors.append("license 缺失")
-    if data.get("release", {}).get("asset_name") != f"{ns}.opk":
+    raw_release = data.get("release")
+    release = raw_release if isinstance(raw_release, dict) else {}
+    if release.get("asset_name") != f"{ns}.opk":
         errors.append("release.asset_name 必须为 <namespace>.opk")
+    tag_pattern = release.get("tag_pattern")
+    if not isinstance(tag_pattern, str) or not tag_pattern:
+        errors.append("release.tag_pattern 缺失（auto_release 筛选 Release 用）")
+    else:
+        try:
+            re.compile(tag_pattern)
+        except re.error as exc:
+            errors.append(f"release.tag_pattern 不是合法正则: {exc}")
     return errors
 
 

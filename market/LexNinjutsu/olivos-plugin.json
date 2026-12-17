@@ -26,18 +26,18 @@
     "min_olivos_svn": 190
   },
   "dependencies": {
-    "plugins": [],
-    "optional_plugins": [
+    "plugins": [
       {
-        "namespace": "OlivaDiceCore",
-        "reason": "核心插件尚未在插件市场登记，暂按可选联动插件声明"
+        "namespace": "OlivaDiceCore"
       }
     ],
+    "optional_plugins": [],
     "conflicts": [],
     "python": []
   },
   "release": {
-    "asset_name": "LexNinjutsu.opk"
+    "asset_name": "LexNinjutsu.opk",
+    "tag_pattern": "^LexNinjutsu-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
   },
   "forum_url": "https://forum.olivos.run/d/818"
 }
