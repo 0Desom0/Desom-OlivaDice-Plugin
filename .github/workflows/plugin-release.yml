@@ -85,3 +85,19 @@ jobs:
             --plan plan.json \
             --repo "${{ github.repository }}" \
             --target "$(git rev-parse HEAD)"
+
+      - name: Trigger market index refresh
+        if: steps.plan.outputs.has_targets == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.MARKET_DISPATCH_TOKEN }}
+          SOURCE_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "MARKET_DISPATCH_TOKEN 未配置；市场仓库会由每 6 小时定时任务刷新。"
+            exit 0
+          fi
+          gh api --method POST repos/OlivOS-Team/OlivOSPluginHub/dispatches \
+            -f event_type=plugin-release \
+            -f "client_payload[repository]=$SOURCE_REPO" \
+            -f "client_payload[sha]=$SOURCE_SHA"

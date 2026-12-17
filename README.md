@@ -13,6 +13,7 @@
 👇以下是插件列表👇
 
 > 各插件的当前版本与下载链接见 CI 自动维护的 **[PLUGINS.md](PLUGINS.md)**；在 `plugins.json` 登记后 push 改动插件 `app.json` 会自动打包发布。
+> 发布后若配置了 `MARKET_DISPATCH_TOKEN` Secret，会立即触发 OlivOSPluginHub 重建索引；未配置时由市场仓库每 6 小时定时刷新。
 
 ### 🧩娱乐
   * `CyberGladiator` -- 赛博角斗场，群聊 AI 文字大逃杀插件，支持 GUI 配置、分段播报、自动归档与反作弊约束。论坛发布地址：待发布
