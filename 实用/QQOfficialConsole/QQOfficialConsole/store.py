@@ -121,6 +121,9 @@ _CHAT_FIELDS = frozenset(
 
 
 class Store:
+    _BACKUP_WINDOW_SECONDS = 900
+    _BACKUP_CACHE_SECONDS = 5
+
     def __init__(self, root='plugin/data/QQOfficialConsole', max_open=8, idle_seconds=60):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -129,6 +132,7 @@ class Store:
         self.lock = threading.RLock()
         self._sessions = OrderedDict()
         self._meta = OrderedDict()
+        self._backup_cache = None
         self._global = self._open(
             self.root / 'global.sqlite3',
             'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);',
@@ -154,6 +158,38 @@ class Store:
 
     def _chat_path(self, bot_hash, chat_type, chat_id):
         return self._bot_path(bot_hash) / 'msg' / chat_type / (safe_id(chat_id) + '.sqlite3')
+
+    def _backup_window_active(self, now=None):
+        # OlivaDiceMaster 枚举文件后才逐个打包。关掉最后一个连接会删掉 -wal 和 -shm，
+        # 所以备份期间暂停自动回收和临时跨库查询，不影响手动 VACUUM 和关闭 Store。
+        now = time.monotonic() if now is None else now
+        if self._backup_cache is not None:
+            checked, active = self._backup_cache
+            if now - checked < self._BACKUP_CACHE_SECONDS:
+                return active
+
+        active = False
+        try:
+            directory = self.root.absolute().parent.parent / 'backup'
+            for path in directory.iterdir():
+                if not re.fullmatch(r'data_\d{4}-\d{2}-\d{2}_.*\.zip', path.name) or not path.is_file():
+                    continue
+                # Windows 上同一时刻的两个浮点时间戳可能舍入不同，导致新建的 zip 看似来自未来。
+                mtime_ns = path.stat().st_mtime_ns
+                if 0 <= time.time_ns() - mtime_ns <= self._BACKUP_WINDOW_SECONDS * 1_000_000_000:
+                    active = True
+                    break
+        except OSError:
+            active = False
+        self._backup_cache = (now, active)
+        return active
+
+    def _trim_lru(self, cache):
+        if len(cache) <= self.max_open or self._backup_window_active():
+            return
+        while len(cache) > self.max_open:
+            _, (old, _) = cache.popitem(last=False)
+            old.close()
 
     def _get_meta(self, bot_hash):
         key = str(bot_hash)
@@ -182,12 +218,12 @@ class Store:
                 db.execute("ALTER TABLE chats ADD COLUMN mention_kind TEXT NOT NULL DEFAULT ''")
                 db.commit()
         self._meta[key] = (db, now)
-        while len(self._meta) > self.max_open:
-            _, (old, _) = self._meta.popitem(last=False)
-            old.close()
+        self._trim_lru(self._meta)
         return db
 
     def _expire_meta(self, now, exclude=None):
+        if not self._meta or self._backup_window_active(now):
+            return
         for key, (db, touched) in list(self._meta.items()):
             if key != exclude and now - touched >= self.idle_seconds:
                 db.close()
@@ -233,12 +269,12 @@ class Store:
                     (SELECT seq FROM sqlite_sequence WHERE name='message_changes') - 10000;
                 END;''')
         self._sessions[key] = (db, now)
-        while len(self._sessions) > self.max_open:
-            _, (old, _) = self._sessions.popitem(last=False)
-            old.close()
+        self._trim_lru(self._sessions)
         return db
 
     def _expire(self, now, exclude=None):
+        if not self._sessions or self._backup_window_active(now):
+            return
         for key, (db, touched) in list(self._sessions.items()):
             if key != exclude and now - touched >= self.idle_seconds:
                 db.close()
@@ -483,7 +519,11 @@ class Store:
         单聊没有官方昵称接口，昵称只能靠事件带进来存进 members。
         直接遍历 msg 目录，不在 chats 表注册过的孤儿库也能查到。
         昵称等于 openid 说明当时事件里没带昵称（落库时退化成了 ID），不算数。
+        备份期间返回空字典，避免临时连接关闭时删除 -wal 和 -shm。
         """
+        with self.lock:
+            if self._backup_window_active():
+                return {}
         best = {}
         root = self._bot_path(bot_hash) / 'msg'
         for folder in (root / 'qq_group', root / 'qq_private'):
@@ -491,6 +531,9 @@ class Store:
                 continue
             for path in sorted(folder.glob('*.sqlite3')):
                 with self.lock:
+                    # 遍历数千个会话时备份可能中途开始，不能拿不完整的昵称补名。
+                    if self._backup_window_active():
+                        return {}
                     db = self._open(path, _CHAT)
                     try:
                         rows = db.execute(
@@ -999,6 +1042,7 @@ class Store:
 
         单聊没有昵称接口，搜索前先用成员缓存给还没名字的单聊补一次显示名，
         这样「搜名字定位会话」和点开会话时自动补名用的是同一份数据。
+        备份期间只按已有的会话信息匹配，不补名，消息列表返回空列表。
         """
         words = query.casefold().split()
         chats = self.list_chats(bot_hash, include_hidden)
@@ -1036,6 +1080,8 @@ class Store:
             if not path.exists():
                 continue
             with self.lock:
+                if self._backup_window_active():
+                    return {'chats': matching, 'messages': []}
                 db = self._open(path, _CHAT)
                 try:
                     rows = self.search_messages(
