@@ -251,13 +251,13 @@
     .card-title { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
     .card-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted-fg); }
 
-    .input, select.input, textarea.input {
+    .input {
       width: 100%; padding: 7px 10px; border: 1px solid var(--input); border-radius: var(--radius);
       background: var(--card); color: var(--fg); font: inherit; font-size: 13.5px;
       transition: border-color 150ms ease, box-shadow 150ms ease;
     }
     .input:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 22%, transparent); }
-    .select-sm { padding: 5px 8px; font-size: 12.5px; height: 32px; }
+    select.input.select-sm, .select-sm { padding: 0 8px; font-size: 12.5px; line-height: 1.25; height: 32px; }
     textarea.input { resize: vertical; min-height: 76px; }
 
     .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -369,7 +369,7 @@
       min-height: 32px; padding: 5px 11px; font-size: 13px;
     }
     .market-page-input {
-      width: 3.6em; min-height: 32px; height: 32px; padding: 4px 6px;
+      width: 3.6em; min-height: 32px; height: 32px; padding: 0 6px; font-size: 13px; line-height: 1.25;
       text-align: center; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-variant-numeric: tabular-nums;
     }
@@ -521,8 +521,8 @@
       .main-content { padding: 10px 10px calc(76px + env(safe-area-inset-bottom, 0px)); }
       .hide-xs { display: none !important; }
       .source-picker { min-width: 0; max-width: 146px; }
-      .input, select.input, textarea.input { font-size: 16px; }
-      .select-sm { font-size: 14px; height: 36px; }
+      .input { font-size: 16px; }
+      select.input.select-sm, .select-sm { padding: 0 8px; font-size: 14px; line-height: 1.25; height: 36px; }
       .btn { min-height: 40px; }
       .btn-sm { min-height: 36px; }
       .search-primary { grid-template-columns: minmax(0, 1fr); }
@@ -536,7 +536,7 @@
       .market-pagination { gap: 6px; padding-inline: 0; }
       .market-pagination-side { gap: 6px; }
       .market-pagination-side > button { padding: 4px 8px; font-size: 12px; min-height: 34px; }
-      .market-page-input { width: 3.1em; padding: 4px; font-size: 13px; height: 34px; min-height: 34px; }
+      .input.market-page-input { width: 3.1em; padding: 0 4px; font-size: 13px; line-height: 1.25; height: 34px; min-height: 34px; }
       .modal-backdrop { padding: 0; align-items: flex-end; }
       .modal-dialog { max-width: 100%; border-radius: 12px 12px 0 0; max-height: 92dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
       .sticky-actions.mobile-dock {
