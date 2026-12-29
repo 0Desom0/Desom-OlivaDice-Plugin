@@ -1,0 +1,2579 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>青果日志导出器</title>
+  <script>
+    try {
+      var savedScheme = localStorage.getItem('olivadice-log-exporter-theme');
+      if (savedScheme === 'light' || savedScheme === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+        document.documentElement.setAttribute('data-theme', savedScheme);
+      }
+    } catch (e) {}
+  </script>
+  <style>
+    /* 1:1 沿用 OlivaDiceWebUI 配色与排版规范，零构建单文件以适配 OlivOS 沙箱 iframe */
+    :root {
+      color-scheme: light dark;
+      --bg: hsl(214 24% 96%);
+      --fg: hsl(213 15% 15%);
+      --card: hsl(0 0% 100%);
+      --bar: hsl(206 40% 93%);
+      --bar-fg: hsl(198 90% 27%);
+      --primary: hsl(199 100% 46%);
+      --primary-hover: hsl(199 100% 40%);
+      --primary-fg: hsl(0 0% 100%);
+      --secondary: hsl(200 85% 96%);
+      --secondary-fg: hsl(197 100% 26%);
+      --muted: hsl(210 24% 94%);
+      --muted-fg: hsl(212 9% 42%);
+      --accent: hsl(198 94% 87%);
+      --accent-fg: hsl(197 100% 26%);
+      --border: hsl(208 22% 86%);
+      --input: hsl(206 26% 80%);
+      --ring: hsl(199 100% 46%);
+      --radius: 5px;
+      --status-info: hsl(197 100% 30%);
+      --status-info-bg: hsl(198 85% 94%);
+      --status-success: hsl(146 41% 30%);
+      --status-success-bg: hsl(146 50% 94%);
+      --status-warning: hsl(35 85% 37%);
+      --status-warning-bg: hsl(38 92% 94%);
+      --status-error: hsl(356 62% 45%);
+      --status-error-bg: hsl(356 75% 95%);
+      --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.05);
+      --shadow-md: 0 8px 24px rgb(15 23 42 / 0.12);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: hsl(220 11% 11%);
+        --fg: hsl(210 15% 93%);
+        --card: hsl(218 11% 15%);
+        --bar: hsl(212 18% 20%);
+        --bar-fg: hsl(199 92% 72%);
+        --primary: hsl(199 100% 46%);
+        --primary-hover: hsl(199 100% 52%);
+        --primary-fg: hsl(0 0% 100%);
+        --secondary: hsl(200 47% 18%);
+        --secondary-fg: hsl(199 100% 69%);
+        --muted: hsl(218 11% 19%);
+        --muted-fg: hsl(214 10% 70%);
+        --accent: hsl(197 100% 20%);
+        --accent-fg: hsl(200 100% 97%);
+        --border: hsl(215 9% 25%);
+        --input: hsl(215 10% 30%);
+        --status-info: hsl(199 100% 69%);
+        --status-info-bg: hsl(200 45% 18%);
+        --status-success: hsl(145 36% 66%);
+        --status-success-bg: hsl(146 30% 18%);
+        --status-warning: hsl(38 88% 64%);
+        --status-warning-bg: hsl(36 42% 18%);
+        --status-error: hsl(358 100% 79%);
+        --status-error-bg: hsl(356 40% 20%);
+        --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.28);
+        --shadow-md: 0 10px 28px rgb(0 0 0 / 0.45);
+      }
+      :root:not([data-theme="light"]) .icon-sun { display: block; }
+      :root:not([data-theme="light"]) .icon-moon { display: none; }
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: hsl(220 11% 11%);
+      --fg: hsl(210 15% 93%);
+      --card: hsl(218 11% 15%);
+      --bar: hsl(212 18% 20%);
+      --bar-fg: hsl(199 92% 72%);
+      --primary: hsl(199 100% 46%);
+      --primary-hover: hsl(199 100% 52%);
+      --primary-fg: hsl(0 0% 100%);
+      --secondary: hsl(200 47% 18%);
+      --secondary-fg: hsl(199 100% 69%);
+      --muted: hsl(218 11% 19%);
+      --muted-fg: hsl(214 10% 70%);
+      --accent: hsl(197 100% 20%);
+      --accent-fg: hsl(200 100% 97%);
+      --border: hsl(215 9% 25%);
+      --input: hsl(215 10% 30%);
+      --status-info: hsl(199 100% 69%);
+      --status-info-bg: hsl(200 45% 18%);
+      --status-success: hsl(145 36% 66%);
+      --status-success-bg: hsl(146 30% 18%);
+      --status-warning: hsl(38 88% 64%);
+      --status-warning-bg: hsl(36 42% 18%);
+      --status-error: hsl(358 100% 79%);
+      --status-error-bg: hsl(356 40% 20%);
+      --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.28);
+      --shadow-md: 0 10px 28px rgb(0 0 0 / 0.45);
+    }
+
+    :root[data-theme="light"] { color-scheme: light; }
+    .icon-sun { display: none; }
+    .icon-moon { display: block; }
+    :root[data-theme="dark"] .icon-sun { display: block; }
+    :root[data-theme="dark"] .icon-moon { display: none; }
+    :root[data-theme="light"] .icon-sun { display: none; }
+    :root[data-theme="light"] .icon-moon { display: block; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100dvh;
+      background: var(--bg); color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px; line-height: 1.5;
+      -webkit-text-size-adjust: 100%; overflow-x: clip;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted-fg) 35%, transparent); border-radius: 3px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .hidden { display: none !important; }
+
+    .app-shell { display: flex; flex-direction: column; min-height: 100dvh; }
+
+    /* 顶栏 */
+    .top-bar {
+      position: sticky; top: 0; z-index: 30;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 14px; background: var(--card); border-bottom: 1px solid var(--border);
+    }
+    .brand-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-badge {
+      width: 32px; height: 32px; flex: none; border-radius: var(--radius);
+      background: var(--secondary); color: var(--primary); border: 1px solid var(--border);
+      display: grid; place-items: center;
+    }
+    .brand-title { margin: 0; font-size: clamp(0.95rem, 0.9rem + 0.25vw, 1.08rem); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand-ver { font-size: 11px; color: var(--muted-fg); margin-left: 6px; font-weight: 400; }
+    .top-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .source-picker { max-width: 210px; }
+
+    /* 状态条 */
+    .status-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 6px 14px; background: var(--bar); color: var(--bar-fg);
+      border-bottom: 1px solid var(--border); font-size: 12px;
+    }
+    .status-metrics { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .metric-pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border-radius: 999px; background: color-mix(in srgb, var(--card) 75%, transparent);
+      border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    }
+
+    /* 主导航 */
+    .main-nav {
+      display: flex; align-items: center; gap: 4px; padding: 0 14px;
+      background: var(--card); border-bottom: 1px solid var(--border);
+      overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    }
+    .main-nav::-webkit-scrollbar { display: none; }
+    .nav-item {
+      position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px;
+      height: 40px; padding: 0 12px; border: 0; background: transparent;
+      color: var(--muted-fg); font-size: 13.5px; font-weight: 500; cursor: pointer;
+      white-space: nowrap; transition: color 160ms ease, background 160ms ease;
+    }
+    .nav-item:hover { color: var(--fg); background: var(--muted); }
+    .nav-item[aria-current="page"] { color: var(--primary); font-weight: 600; }
+    .nav-item[aria-current="page"]::after {
+      content: ""; position: absolute; left: 8px; right: 8px; bottom: 0;
+      height: 2px; background: var(--primary); border-radius: 2px 2px 0 0;
+    }
+
+    /* 主内容区 */
+    .main-content {
+      flex: 1; width: 100%; max-width: 1400px; margin: 0 auto;
+      padding: 14px 14px calc(24px + env(safe-area-inset-bottom, 0px));
+    }
+    .view-panel { animation: od-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+    @keyframes od-fade-up { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+    /* 通用卡片与表单 */
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); box-shadow: var(--shadow-sm);
+      padding: 14px; margin-bottom: 12px;
+    }
+    .card-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .card-title { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .card-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted-fg); }
+
+    .input, select.input, textarea.input {
+      width: 100%; padding: 7px 10px; border: 1px solid var(--input); border-radius: var(--radius);
+      background: var(--card); color: var(--fg); font: inherit; font-size: 13.5px;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .input:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 22%, transparent); }
+    .select-sm { padding: 5px 8px; font-size: 12.5px; height: 32px; }
+    textarea.input { resize: vertical; min-height: 76px; }
+
+    .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .field label { font-size: 12px; font-weight: 500; color: var(--muted-fg); }
+
+    /* 按钮 */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 7px 12px; border-radius: var(--radius); border: 1px solid var(--border);
+      background: var(--card); color: var(--fg); font: inherit; font-size: 13px; font-weight: 500;
+      cursor: pointer; white-space: nowrap; transition: background 150ms ease, border-color 150ms ease, opacity 150ms ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--muted); }
+    .btn:disabled { opacity: 0.52; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .btn-secondary { background: var(--secondary); border-color: color-mix(in srgb, var(--primary) 28%, var(--border)); color: var(--secondary-fg); }
+    .btn-secondary:hover:not(:disabled) { background: var(--accent); }
+    .btn-danger { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 40%, var(--border)); }
+    .btn-danger:hover:not(:disabled) { background: var(--status-error-bg); }
+    .btn-sm { padding: 4px 9px; font-size: 12.5px; height: 32px; }
+    .btn-xs { padding: 2px 7px; font-size: 12px; height: 26px; }
+    .btn-icon { width: 32px; height: 32px; padding: 0; }
+
+    /* 标签与徽章 */
+    .badge {
+      display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px;
+      border-radius: 999px; font-size: 11.5px; font-weight: 500;
+      background: var(--muted); color: var(--muted-fg); border: 1px solid var(--border);
+    }
+    .badge-info { background: var(--status-info-bg); color: var(--status-info); border-color: transparent; }
+    .badge-success { background: var(--status-success-bg); color: var(--status-success); border-color: transparent; }
+    .badge-warning { background: var(--status-warning-bg); color: var(--status-warning); border-color: transparent; }
+    .badge-error { background: var(--status-error-bg); color: var(--status-error); border-color: transparent; }
+
+    /* 芯片按钮 */
+    .chip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--muted); color: var(--fg); font-size: 12px; cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .chip:hover { border-color: var(--primary); }
+    .chip.active { background: var(--secondary); border-color: var(--primary); color: var(--secondary-fg); font-weight: 600; }
+
+    /* 搜索网格 */
+    .search-primary { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+    .search-adv { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+    .search-adv-span2 { grid-column: span 2; }
+    .mobile-filter-toggle { display: none; }
+
+    /* 批量操作条 */
+    .batch-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 8px 12px; margin-bottom: 10px; border-radius: var(--radius);
+      background: var(--secondary); border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+      color: var(--secondary-fg); font-size: 13px;
+    }
+
+    /* 日志列表（桌面表格 + 移动卡片自适应） */
+    .log-table-wrap { overflow-x: auto; }
+    table.log-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.log-table th, table.log-table td {
+      padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle;
+    }
+    table.log-table th { font-size: 12px; color: var(--muted-fg); font-weight: 600; background: var(--muted); white-space: nowrap; }
+    table.log-table tbody tr:hover { background: color-mix(in srgb, var(--muted) 55%, transparent); }
+    .log-name-cell { font-weight: 600; word-break: break-word; }
+    .uuid-btn {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
+      color: var(--muted-fg); background: transparent; border: 0; padding: 0; cursor: pointer; text-align: left;
+    }
+    .uuid-btn:hover { color: var(--primary); text-decoration: underline; }
+    .row-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+
+    .log-cards-mobile { display: none; flex-direction: column; gap: 10px; }
+    .log-mcard {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 12px; box-shadow: var(--shadow-sm);
+    }
+    .log-mcard-top { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; }
+    .log-mcard-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0; font-size: 12px; color: var(--muted-fg); }
+    .log-mcard-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+
+    /* 分页 */
+    .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--muted-fg); }
+
+    /* 工作台分栏 */
+    .wb-mobile-tabs { display: none; gap: 6px; margin-bottom: 10px; }
+    .wb-grid { display: grid; grid-template-columns: minmax(320px, 430px) minmax(0, 1fr); gap: 12px; align-items: start; }
+    .opt-section { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 10px; background: color-mix(in srgb, var(--muted) 35%, var(--card)); }
+    .opt-section h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--fg); }
+    .opt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .check-row { display: flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; user-select: none; min-height: 28px; }
+    .check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); flex: none; }
+
+    /* 角色配色列表 */
+    .speaker-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+    .speaker-row {
+      display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; gap: 6px; align-items: center;
+      padding: 5px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+    }
+    .speaker-row input[type="color"] { width: 28px; height: 28px; padding: 1px; border: 1px solid var(--input); border-radius: 4px; background: transparent; cursor: pointer; }
+
+    /* 预览框 */
+    .preview-box {
+      border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg);
+      padding: 12px; max-height: 68vh; overflow: auto; font-size: 13px; line-height: 1.65;
+    }
+    .preview-raw { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; margin: 0; }
+    .preview-rendered blockquote {
+      margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--primary);
+      background: color-mix(in srgb, var(--secondary) 55%, transparent); border-radius: 0 var(--radius) var(--radius) 0;
+    }
+    .preview-rendered h1, .preview-rendered h2, .preview-rendered h3 { margin: 12px 0 6px; }
+    .preview-rendered table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+    .preview-rendered th, .preview-rendered td { border: 1px solid var(--border); padding: 5px 8px; }
+    .preview-rendered hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+    .preview-rendered code { padding: 1px 5px; border-radius: 3px; background: var(--muted); font-size: 12px; }
+    .preview-rendered img { max-width: 100%; max-height: 260px; border-radius: 4px; }
+
+    /* 拖拽区 */
+    .drop-zone {
+      border: 2px dashed var(--input); border-radius: var(--radius); padding: 20px 14px;
+      text-align: center; background: color-mix(in srgb, var(--muted) 45%, var(--card));
+      cursor: pointer; transition: border-color 150ms ease, background 150ms ease;
+    }
+    .drop-zone.dragover { border-color: var(--primary); background: var(--secondary); }
+
+    /* 队列项 */
+    .file-queue { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .queue-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+    }
+
+    /* 上传目标与历史卡片 */
+    .target-card {
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 10px;
+      background: color-mix(in srgb, var(--muted) 25%, var(--card));
+    }
+    .link-pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .link-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius);
+      border: 1px solid var(--border); background: var(--card); font-size: 12px;
+    }
+    .link-pill a { color: var(--primary); text-decoration: none; font-weight: 500; }
+    .link-pill a:hover { text-decoration: underline; }
+
+    /* 弹窗 */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 60; background: rgb(15 23 42 / 0.48);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-dialog {
+      width: 100%; max-width: 640px; max-height: 90dvh; overflow-y: auto;
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      box-shadow: var(--shadow-md); padding: 16px;
+    }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+
+    /* Toast */
+    .toast-stack {
+      position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100vw - 28px));
+    }
+    .toast {
+      padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border);
+      background: var(--card); color: var(--fg); box-shadow: var(--shadow-md); font-size: 13px;
+      animation: od-fade-up 180ms ease;
+    }
+    .toast.success { border-left: 4px solid var(--status-success); }
+    .toast.error { border-left: 4px solid var(--status-error); }
+    .toast.warning { border-left: 4px solid var(--status-warning); }
+    .toast.info { border-left: 4px solid var(--primary); }
+
+    /* 吸底操作栏（移动端工作台） */
+    .sticky-actions {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px;
+    }
+
+    /* 帮助文档 */
+    .help-article { line-height: 1.7; font-size: 13.5px; }
+    .help-article h1, .help-article h2 { border-bottom: 1px solid var(--border); padding-bottom: 4px; margin-top: 16px; }
+    .help-article code { padding: 1px 5px; border-radius: 3px; background: var(--muted); font-size: 12.5px; }
+    .help-article ul, .help-article ol { padding-left: 20px; }
+
+    /* 响应式断点 */
+    @media (max-width: 1024px) {
+      .wb-grid { grid-template-columns: minmax(0, 1fr); }
+      .wb-mobile-tabs { display: flex; }
+      .wb-col-hidden-mobile { display: none; }
+      .search-adv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 680px) {
+      .top-bar { padding: 8px 10px; }
+      .status-strip { padding: 6px 10px; }
+      .main-nav { padding: 0 8px; }
+      .nav-item { height: 42px; padding: 0 10px; font-size: 13px; }
+      .main-content { padding: 10px 10px calc(76px + env(safe-area-inset-bottom, 0px)); }
+      .hide-xs { display: none !important; }
+      .source-picker { max-width: 132px; }
+      .input, select.input, textarea.input { font-size: 16px; }
+      .select-sm { font-size: 14px; height: 36px; }
+      .btn { min-height: 40px; }
+      .btn-sm { min-height: 36px; }
+      .search-primary { grid-template-columns: minmax(0, 1fr); }
+      .search-adv { grid-template-columns: minmax(0, 1fr); }
+      .search-adv-span2 { grid-column: span 1; }
+      .search-adv.collapsed-mobile { display: none; }
+      .mobile-filter-toggle { display: inline-flex; }
+      .log-table-wrap { display: none; }
+      .log-cards-mobile { display: flex; }
+      .opt-grid { grid-template-columns: minmax(0, 1fr); }
+      .modal-backdrop { padding: 0; align-items: flex-end; }
+      .modal-dialog { max-width: 100%; border-radius: 12px 12px 0 0; max-height: 92dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+      .sticky-actions.mobile-dock {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; margin: 0;
+        padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+        background: var(--card); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
+      }
+      .sticky-actions.mobile-dock .btn { flex: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .view-panel, .toast { animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand-group">
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <path d="M12 18v-6"></path>
+            <path d="M9 15l3 3 3-3"></path>
+          </svg>
+        </div>
+        <h1 class="brand-title">青果日志导出器<span class="brand-ver" id="app-version"></span></h1>
+      </div>
+
+      <div class="top-controls">
+        <label class="source-picker" for="source-select">
+          <span class="sr-only">日志数据源</span>
+          <select id="source-select" class="input select-sm" title="切换日志目录数据源"></select>
+        </label>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-logs" title="刷新当前日志目录索引">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          <span class="hide-xs">刷新</span>
+        </button>
+        <button type="button" class="btn btn-icon btn-sm" id="btn-theme-toggle" title="切换浅色/深色主题" aria-label="切换主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="status-strip">
+      <div class="status-metrics" id="status-metrics">
+        <span class="metric-pill">正在连接 OlivOS WebUI...</span>
+      </div>
+      <div class="mono" id="source-path-hint" style="font-size:11.5px; opacity:0.85;"></div>
+    </div>
+
+    <nav class="main-nav" aria-label="功能导航">
+      <button type="button" class="nav-item" data-view="logs" aria-current="page">日志检索</button>
+      <button type="button" class="nav-item" data-view="workbench">导出工作台</button>
+      <button type="button" class="nav-item" data-view="doc">历史 DOC 转换</button>
+      <button type="button" class="nav-item" data-view="upload">上传与链接</button>
+      <button type="button" class="nav-item" data-view="settings">设置与帮助</button>
+    </nav>
+
+    <main class="main-content">
+      <!-- 1. 日志检索 -->
+      <section class="view-panel" id="view-logs">
+        <div class="card">
+          <div class="search-primary">
+            <div class="field">
+              <label for="q-name">日志名 / 角色模糊搜索（支持空格多关键词）</label>
+              <input id="q-name" class="input" type="search" placeholder="输入团名、文件名或角色名..." autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="q-uuid">UUID 查找（完整或片段）</label>
+              <input id="q-uuid" class="input mono" type="search" placeholder="如 7a2940f4 或完整 UUID..." autocomplete="off">
+            </div>
+            <div class="chip-row">
+              <button type="button" class="btn btn-primary" id="btn-search">搜索</button>
+              <button type="button" class="btn mobile-filter-toggle" id="btn-toggle-adv">时间与筛选</button>
+              <button type="button" class="btn" id="btn-reset-search">重置</button>
+            </div>
+          </div>
+
+          <div class="search-adv collapsed-mobile" id="search-adv-box">
+            <div class="field search-adv-span2">
+              <label for="q-time-range">自由时间输入（支持年/月/日/时/分/秒或区间 ~）</label>
+              <input id="q-time-range" class="input mono" type="text" placeholder="如 2026 / 2026-01 / 2026-01-18 / 2026-01-18 14:30:00 ~ 2026-01-18 19:00:00">
+            </div>
+            <div class="field">
+              <label for="q-time-start">起始时间（可选，精确到秒）</label>
+              <input id="q-time-start" class="input mono" type="text" placeholder="2026-01-18 14:00:00">
+            </div>
+            <div class="field">
+              <label for="q-time-end">结束时间（可选，精确到秒）</label>
+              <input id="q-time-end" class="input mono" type="text" placeholder="2026-01-18 23:59:59">
+            </div>
+            <div class="field">
+              <label for="q-group">群号 / 频道 ID</label>
+              <input id="q-group" class="input mono" type="text" placeholder="筛选来源群号...">
+            </div>
+            <div class="field">
+              <label for="q-has-trpg">TRPGLOG 状态</label>
+              <select id="q-has-trpg" class="input">
+                <option value="all">全部</option>
+                <option value="yes">已生成 .trpglog</option>
+                <option value="no">未生成 .trpglog</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="q-has-status">检定统计</label>
+              <select id="q-has-status" class="input">
+                <option value="all">全部</option>
+                <option value="yes">含 status 统计</option>
+                <option value="no">无统计</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="q-sort">排序方式</label>
+              <select id="q-sort" class="input">
+                <option value="last_time:desc">最近记录优先</option>
+                <option value="first_time:asc">最早记录优先</option>
+                <option value="active_lines:desc">消息数最多</option>
+                <option value="duration_sec:desc">时长最长</option>
+                <option value="log_name:asc">日志名 A-Z</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="chip-row" style="margin-top:10px;">
+            <span style="font-size:12px;color:var(--muted-fg);">快捷跨度：</span>
+            <button type="button" class="chip active" data-span="all">全部</button>
+            <button type="button" class="chip" data-span="today">今天</button>
+            <button type="button" class="chip" data-span="7d">近 7 天</button>
+            <button type="button" class="chip" data-span="month">本月</button>
+            <button type="button" class="chip" data-span="3m">近 3 个月</button>
+            <button type="button" class="chip" data-span="year">今年</button>
+            <span id="parsed-range-hint" class="mono" style="font-size:11.5px;color:var(--muted-fg);margin-left:auto;"></span>
+          </div>
+        </div>
+
+        <div class="batch-bar hidden" id="batch-bar">
+          <div>已勾选 <strong id="selected-count">0</strong> 份日志</div>
+          <div class="chip-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-batch-merge">合并排序并导出</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-zip">批量导出 ZIP</button>
+            <button type="button" class="btn btn-sm" id="btn-batch-clear">取消勾选</button>
+          </div>
+        </div>
+
+        <div class="card" style="padding:0; overflow:hidden;">
+          <div class="log-table-wrap">
+            <table class="log-table">
+              <thead>
+                <tr>
+                  <th style="width:36px;"><input type="checkbox" id="chk-select-all" aria-label="全选当前页"></th>
+                  <th>日志名 / UUID</th>
+                  <th>记录时段</th>
+                  <th>规模 / 时长</th>
+                  <th>状态标记</th>
+                  <th style="width:245px;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="log-table-body">
+                <tr><td colspan="6" style="text-align:center;padding:28px;color:var(--muted-fg);">加载中...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="log-cards-mobile" id="log-cards-mobile"></div>
+
+        <div class="pager">
+          <div id="pager-info">共 0 条</div>
+          <div class="chip-row">
+            <button type="button" class="btn btn-sm" id="btn-prev-page">上一页</button>
+            <span id="pager-num">1 / 1</span>
+            <button type="button" class="btn btn-sm" id="btn-next-page">下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 导出工作台 -->
+      <section class="view-panel hidden" id="view-workbench">
+        <div class="card">
+          <div class="card-header" style="margin-bottom:6px;">
+            <div>
+              <h2 class="card-title" id="wb-title">未加载日志</h2>
+              <p class="card-sub" id="wb-subtitle">从「日志检索」点击某份日志的“导出/预览”，或直接拖入本地 .olivadicelog 文件（支持多选合并）</p>
+            </div>
+            <div class="chip-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-pick-local">导入本地 .olivadicelog</button>
+              <input type="file" id="wb-local-input" class="hidden" accept=".olivadicelog,.txt,.jsonl" multiple>
+            </div>
+          </div>
+          <div class="drop-zone" id="wb-drop-zone" style="padding:12px;">
+            拖拽 1 个或多个 <code>.olivadicelog</code> 文件到此处离线解析 / 合并导出
+          </div>
+          <div id="wb-merge-box" class="hidden" style="margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);">
+            <div class="opt-grid">
+              <div class="field">
+                <label for="wb-merged-name">合并后日志名</label>
+                <input id="wb-merged-name" class="input" type="text" placeholder="合集名称...">
+              </div>
+              <div class="field" style="justify-content:flex-end;">
+                <label class="check-row"><input type="checkbox" id="wb-merge-dedupe" checked>按 message_id 自动去重</label>
+              </div>
+            </div>
+          </div>
+          <div id="wb-warnings" class="hidden" style="margin-top:8px;"></div>
+        </div>
+
+        <div class="wb-mobile-tabs">
+          <button type="button" class="btn btn-primary" style="flex:1;" id="btn-wb-tab-cfg">导出配置</button>
+          <button type="button" class="btn" style="flex:1;" id="btn-wb-tab-preview">实时预览</button>
+        </div>
+
+        <div class="wb-grid">
+          <!-- 左栏：配置 -->
+          <div id="wb-col-config">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">格式与切片</h3>
+                <button type="button" class="btn btn-xs" id="btn-save-export-defaults">保存为默认</button>
+              </div>
+
+              <div class="opt-section">
+                <h4>输出格式</h4>
+                <div class="chip-row" id="wb-format-chips">
+                  <button type="button" class="chip active" data-fmt="md">Markdown (.md)</button>
+                  <button type="button" class="chip" data-fmt="txt">纯文本 (.txt)</button>
+                  <button type="button" class="chip" data-fmt="custom">自定义模板</button>
+                  <button type="button" class="chip" data-fmt="trpglog">标准 .trpglog</button>
+                </div>
+                <div class="opt-grid" style="margin-top:8px;">
+                  <div class="field">
+                    <label for="opt-slice-start">片段起始时间（可选，精确到秒）</label>
+                    <input id="opt-slice-start" class="input mono" type="text" placeholder="留空则从头开始">
+                  </div>
+                  <div class="field">
+                    <label for="opt-slice-end">片段结束时间（可选，精确到秒）</label>
+                    <input id="opt-slice-end" class="input mono" type="text" placeholder="留空则到末尾">
+                  </div>
+                </div>
+              </div>
+
+              <div class="opt-section" id="opt-sec-md">
+                <h4>Markdown 模板优化</h4>
+                <div class="opt-grid">
+                  <div class="field">
+                    <label for="opt-md-color">角色着色模式</label>
+                    <select id="opt-md-color" class="input">
+                      <option value="inline">内联 span 染色（Obsidian/Typora）</option>
+                      <option value="style_block">文首 style 块控色（瘦身长日志）</option>
+                      <option value="plain">纯 Markdown 无 HTML（GitHub 友好）</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="opt-md-dice">骰娘 / 系统消息样式</label>
+                    <select id="opt-md-dice" class="input">
+                      <option value="blockquote">引用块（&gt;）</option>
+                      <option value="callout">Callout（&gt; [!note]）</option>
+                      <option value="plain">普通正文</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="opt-md-gap">长间隔自动分割线（分钟，0关闭）</label>
+                    <input id="opt-md-gap" class="input" type="number" min="0" max="10080" value="180">
+                  </div>
+                </div>
+                <div class="opt-grid" style="margin-top:8px;">
+                  <label class="check-row"><input type="checkbox" id="opt-md-frontmatter" checked>YAML Frontmatter</label>
+                  <label class="check-row"><input type="checkbox" id="opt-md-summary" checked>标题与出场角色概览</label>
+                  <label class="check-row"><input type="checkbox" id="opt-md-date-sec" checked>跨天自动二级标题</label>
+                  <label class="check-row"><input type="checkbox" id="opt-md-hardbreak" checked>CommonMark 硬换行</label>
+                  <label class="check-row"><input type="checkbox" id="opt-md-escape" checked>精准转义列表/波浪号</label>
+                  <label class="check-row"><input type="checkbox" id="opt-md-stats" checked>文末附检定统计表</label>
+                </div>
+              </div>
+
+              <div class="opt-section hidden" id="opt-sec-txt">
+                <h4>纯文本格式</h4>
+                <div class="field">
+                  <label for="opt-txt-style">排版样式</label>
+                  <select id="opt-txt-style" class="input">
+                    <option value="qq">QQ 聊天记录格式</option>
+                    <option value="log">Log 记录格式（[时间] &lt;角色&gt; 正文）</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="opt-section hidden" id="opt-sec-custom">
+                <h4>自定义字段模板（支持点分路径与 \n 换行）</h4>
+                <textarea id="opt-custom-tpl" class="input mono"></textarea>
+                <div class="chip-row" style="margin-top:6px;" id="tpl-var-chips">
+                  <button type="button" class="chip" data-var="{sender.name}">{sender.name}</button>
+                  <button type="button" class="chip" data-var="{sender.id}">{sender.id}</button>
+                  <button type="button" class="chip" data-var="{formatted_time}">{formatted_time}</button>
+                  <button type="button" class="chip" data-var="{message}">{message}</button>
+                  <button type="button" class="chip" data-var="{type}">{type}</button>
+                  <button type="button" class="chip" data-var="{dect.group_id}">{dect.group_id}</button>
+                  <button type="button" class="chip" data-var="{dect.host_id}">{dect.host_id}</button>
+                  <button type="button" class="chip" data-var="{dect.user_id}">{dect.user_id}</button>
+                  <button type="button" class="chip" data-var="{message_ref_idx}">{message_ref_idx}</button>
+                  <button type="button" class="chip" data-var="{sender.source_id}">{sender.source_id}</button>
+                </div>
+              </div>
+
+              <div class="opt-section" id="opt-sec-common">
+                <h4>内容过滤与字段策略</h4>
+                <div class="opt-grid">
+                  <div class="field">
+                    <label for="opt-time-fmt">时间显示</label>
+                    <select id="opt-time-fmt" class="input">
+                      <option value="0">不带时间</option>
+                      <option value="1">仅时间 (HH:MM:SS)</option>
+                      <option value="2">完整日期时间</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="opt-cq-mode">CQ 码处理</label>
+                    <select id="opt-cq-mode" class="input">
+                      <option value="smart">智能渲染（图片/@昵称）</option>
+                      <option value="placeholder">简洁占位（[图片]/[表情]）</option>
+                      <option value="raw">保留原始 CQ 码</option>
+                      <option value="strip">清除全部 CQ 码</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="opt-ooc-mode">场外括号（OOC）</label>
+                    <select id="opt-ooc-mode" class="input">
+                      <option value="keep">原样保留</option>
+                      <option value="dim">引用斜体淡化</option>
+                      <option value="hide">直接过滤</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="opt-vid-mode">转发虚拟 ID</label>
+                    <select id="opt-vid-mode" class="input">
+                      <option value="hide">隐藏虚拟 ID</option>
+                      <option value="source">回显原始 source_id</option>
+                      <option value="virtual">显示完整 VIRTUALID</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="opt-grid" style="margin-top:8px;">
+                  <label class="check-row"><input type="checkbox" id="opt-merge-user" checked>合并同人连续消息</label>
+                  <label class="check-row"><input type="checkbox" id="opt-show-id">显示发言者 ID</label>
+                  <label class="check-row"><input type="checkbox" id="opt-strip-rp" checked>去行首 # / * 标记</label>
+                  <label class="check-row"><input type="checkbox" id="opt-skip-deleted" checked>跳过已撤回消息</label>
+                  <label class="check-row"><input type="checkbox" id="opt-inc-private" checked>包含暗骰 reply_private</label>
+                  <label class="check-row"><input type="checkbox" id="opt-hide-control">隐藏 .log 启停控制</label>
+                  <label class="check-row"><input type="checkbox" id="opt-reorder" checked>纠序同消息骰点回复</label>
+                  <label class="check-row"><input type="checkbox" id="opt-add-suffix">文件名加 _output</label>
+                </div>
+              </div>
+
+              <div class="opt-section" id="opt-sec-speakers">
+                <h4>出场角色微调（颜色 / 改名 / 隐藏）</h4>
+                <div class="speaker-list" id="wb-speaker-list">
+                  <div style="font-size:12px;color:var(--muted-fg);">加载日志后可逐角色调整颜色与昵称</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右栏：实时预览 -->
+          <div id="wb-col-preview" class="wb-col-hidden-mobile">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">实时预览 <span id="wb-preview-meta" class="badge"></span></h3>
+                  <p class="card-sub mono" id="wb-filename-preview"></p>
+                </div>
+                <div class="chip-row">
+                  <button type="button" class="chip active" id="btn-prev-mode-render">渲染视图</button>
+                  <button type="button" class="chip" id="btn-prev-mode-raw">源码视图</button>
+                  <button type="button" class="btn btn-sm" id="btn-wb-refresh-preview">刷新预览</button>
+                </div>
+              </div>
+              <div class="preview-box" id="wb-preview-box">
+                <div style="color:var(--muted-fg);text-align:center;padding:40px 10px;">请选择日志开始预览</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="sticky-actions mobile-dock" id="wb-action-bar">
+          <button type="button" class="btn btn-primary" id="btn-wb-download" disabled>下载导出文件</button>
+          <button type="button" class="btn btn-secondary" id="btn-wb-upload" disabled>生成并上传</button>
+          <button type="button" class="btn hidden" id="btn-wb-dl-merged">下载合并 .olivadicelog</button>
+        </div>
+      </section>
+
+      <!-- 3. 历史 DOC 转换 -->
+      <section class="view-panel hidden" id="view-doc">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">历史 .doc 日志转换（青果在线渲染器导出文件）</h2>
+              <p class="card-sub">保留原转 log 脚本能力并彻底修复白字隐身、虚拟 ID 丢色、丢图片与换行问题，支持单文件与批量 ZIP 下载</p>
+            </div>
+            <div class="chip-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-doc-pick">选择 .doc / .html 文件</button>
+              <button type="button" class="btn btn-sm" id="btn-doc-clear">清空列表</button>
+              <input type="file" id="doc-file-input" class="hidden" accept=".doc,.html,.htm,.mht" multiple>
+            </div>
+          </div>
+          <div class="drop-zone" id="doc-drop-zone">
+            将青果在线染色器导出的 <code>.doc</code> / <code>.html</code> 文件拖拽到这里（支持一次拖入多个）
+          </div>
+          <div class="file-queue" id="doc-queue"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">转换选项</h3>
+            <div class="chip-row">
+              <button type="button" class="btn btn-primary" id="btn-doc-convert" disabled>转换并下载</button>
+            </div>
+          </div>
+          <div class="opt-grid">
+            <div class="field">
+              <label for="doc-fmt">目标格式</label>
+              <select id="doc-fmt" class="input">
+                <option value="md">优化版 Markdown (.md)</option>
+                <option value="txt">纯文本 (.txt)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="doc-time-fmt">时间格式</label>
+              <select id="doc-time-fmt" class="input">
+                <option value="0">不带时间</option>
+                <option value="1">仅时间</option>
+                <option value="2">完整日期时间</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="doc-md-color">Markdown 着色</label>
+              <select id="doc-md-color" class="input">
+                <option value="inline">内联 span（过滤白字自动回退角色色）</option>
+                <option value="style_block">文首 style 块控色</option>
+                <option value="plain">纯 Markdown 无 HTML</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="doc-txt-style">TXT 样式</label>
+              <select id="doc-txt-style" class="input">
+                <option value="qq">QQ 聊天记录</option>
+                <option value="log">Log 记录</option>
+              </select>
+            </div>
+          </div>
+          <div class="opt-grid" style="margin-top:8px;">
+            <label class="check-row"><input type="checkbox" id="doc-merge" checked>合并同人连续消息</label>
+            <label class="check-row"><input type="checkbox" id="doc-strip-rp" checked>去行首 # / * 符号</label>
+            <label class="check-row"><input type="checkbox" id="doc-show-id">显示角色 ID</label>
+            <label class="check-row"><input type="checkbox" id="doc-frontmatter" checked>包含 Frontmatter 与概览头</label>
+            <label class="check-row"><input type="checkbox" id="doc-hardbreak" checked>CommonMark 硬换行</label>
+            <label class="check-row"><input type="checkbox" id="doc-escape" checked>精准转义列表/波浪号</label>
+            <label class="check-row"><input type="checkbox" id="doc-suffix">添加 _output 后缀</label>
+          </div>
+        </div>
+
+        <div class="card hidden" id="doc-preview-card">
+          <div class="card-header">
+            <h3 class="card-title">转换预览（<span id="doc-preview-name"></span>）</h3>
+          </div>
+          <div class="preview-box" id="doc-preview-box"></div>
+        </div>
+      </section>
+
+      <!-- 4. 上传与链接 -->
+      <section class="view-panel hidden" id="view-upload">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">多地址上传目标管理</h2>
+              <p class="card-sub">默认预置青果官方上传站，支持新增任意多个上传接口并为每个站点绑定多条跳转链接（内置青果渲染器与 Freecell Log Studio）</p>
+            </div>
+            <div class="chip-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-target">新增上传目标</button>
+              <button type="button" class="btn btn-sm" id="btn-reset-targets">恢复青果默认</button>
+            </div>
+          </div>
+          <div id="upload-targets-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">全局附加跳转链接（可选）</h3>
+              <p class="card-sub">对所有上传成功的目标均额外附带的跳转模板，支持 {encoded_name} / {raw_name} / {uuid} / {log_name} / {encoded_response_url}</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-global-link">添加全局链接</button>
+          </div>
+          <div id="global-links-list"></div>
+          <div style="margin-top:10px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-global-links">保存全局跳转链接</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">最近上传历史</h3>
+            <button type="button" class="btn btn-danger btn-sm" id="btn-clear-history">清空历史</button>
+          </div>
+          <div id="upload-history-list"></div>
+        </div>
+      </section>
+
+      <!-- 5. 设置与帮助 -->
+      <section class="view-panel hidden" id="view-settings">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">日志目录与外部归档源</h2>
+              <p class="card-sub">主目录自动跟随运行中 OlivaDiceLogger；可追加多个只读历史备份文件夹，在顶栏随时切换检索</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-ext-source">新增归档目录</button>
+          </div>
+          <div id="live-source-info" class="badge badge-info" style="margin-bottom:10px;"></div>
+          <div id="ext-sources-list"></div>
+          <div style="margin-top:10px;" class="chip-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-sources">保存数据源配置</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">界面主题偏好</h3>
+          </div>
+          <div class="chip-row" id="theme-pref-chips">
+            <button type="button" class="chip" data-theme-pref="auto">跟随系统</button>
+            <button type="button" class="chip" data-theme-pref="light">浅色模式</button>
+            <button type="button" class="chip" data-theme-pref="dark">深色模式</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">使用说明</h3>
+          </div>
+          <article class="help-article" id="help-article">加载帮助文档中...</article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 上传弹窗 -->
+  <div class="modal-backdrop hidden" id="upload-modal">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+      <div class="card-header">
+        <h3 class="card-title" id="upload-modal-title">上传 .trpglog</h3>
+        <button type="button" class="btn btn-xs" id="btn-close-upload-modal">关闭</button>
+      </div>
+      <div class="field" style="margin-bottom:10px;">
+        <label for="upload-custom-name">日志名称（留空则沿用原名并原子更新本地 .trpglog；合并日志将自动分配新 UUID）</label>
+        <input id="upload-custom-name" class="input" type="text" placeholder="留空按默认规则命名">
+      </div>
+      <div style="margin-bottom:10px;">
+        <div style="font-size:12px;color:var(--muted-fg);margin-bottom:6px;">选择本次要推送的上传目标（可多选）：</div>
+        <div id="upload-modal-targets" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+      <div id="upload-modal-result" class="hidden" style="margin-top:12px;"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="btn-cancel-upload-modal">取消</button>
+        <button type="button" class="btn btn-primary" id="btn-exec-upload">开始上传</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 编辑上传目标弹窗 -->
+  <div class="modal-backdrop hidden" id="target-modal">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="target-modal-title">
+      <div class="card-header">
+        <h3 class="card-title" id="target-modal-title">编辑上传目标</h3>
+        <button type="button" class="btn btn-xs" id="btn-close-target-modal">关闭</button>
+      </div>
+      <div class="opt-grid">
+        <div class="field">
+          <label for="tgt-name">目标名称</label>
+          <input id="tgt-name" class="input" type="text" placeholder="如 青果官方日志站">
+        </div>
+        <div class="field">
+          <label for="tgt-method">请求方法</label>
+          <select id="tgt-method" class="input"><option value="POST">POST</option><option value="PUT">PUT</option></select>
+        </div>
+        <div class="field" style="grid-column:1 / -1;">
+          <label for="tgt-url">上传接口地址（http:// 或 https://）</label>
+          <input id="tgt-url" class="input mono" type="url" placeholder="http://api.dice.center/dicelogger/">
+        </div>
+        <div class="field">
+          <label for="tgt-file-field">文件表单字段名</label>
+          <input id="tgt-file-field" class="input mono" type="text" value="file">
+        </div>
+        <div class="field">
+          <label for="tgt-name-field">日志名表单字段名（可空）</label>
+          <input id="tgt-name-field" class="input mono" type="text" value="name">
+        </div>
+        <div class="field">
+          <label for="tgt-timeout">超时（秒）</label>
+          <input id="tgt-timeout" class="input" type="number" min="3" max="600" value="60">
+        </div>
+        <div class="field">
+          <label for="tgt-retry">失败重试次数</label>
+          <input id="tgt-retry" class="input" type="number" min="1" max="10" value="3">
+        </div>
+        <div class="field" style="grid-column:1 / -1;">
+          <label for="tgt-resp-path">响应 JSON 提取 URL 路径（可选，如 data.url，供 {encoded_response_url} 使用）</label>
+          <input id="tgt-resp-path" class="input mono" type="text" placeholder="留空表示不从响应体提取">
+        </div>
+        <div class="field" style="grid-column:1 / -1;">
+          <label for="tgt-headers">自定义请求头 JSON（可选，例如 {"Authorization": "Bearer xxx"}）</label>
+          <textarea id="tgt-headers" class="input mono" style="min-height:54px;" placeholder="{}"></textarea>
+        </div>
+        <div class="field" style="grid-column:1 / -1;">
+          <label for="tgt-extra">额外表单字段 JSON（可选）</label>
+          <textarea id="tgt-extra" class="input mono" style="min-height:54px;" placeholder="{}"></textarea>
+        </div>
+      </div>
+      <div class="opt-grid" style="margin-top:8px;">
+        <label class="check-row"><input type="checkbox" id="tgt-enabled" checked>默认启用此目标</label>
+        <label class="check-row"><input type="checkbox" id="tgt-proxy" checked>跟随系统代理</label>
+      </div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);">
+        <div class="card-header" style="margin-bottom:6px;">
+          <strong style="font-size:13px;">绑定的跳转链接（可填写多个）</strong>
+          <div class="chip-row">
+            <button type="button" class="btn btn-xs" id="btn-preset-oliva">+ 青果渲染器</button>
+            <button type="button" class="btn btn-xs" id="btn-preset-freecell">+ Freecell（青果）</button>
+            <button type="button" class="btn btn-xs" id="btn-preset-freecell-url">+ Freecell（直链）</button>
+            <button type="button" class="btn btn-xs btn-secondary" id="btn-add-tgt-link">+ 空模板</button>
+          </div>
+        </div>
+        <div id="tgt-links-editor" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="btn-cancel-target-modal">取消</button>
+        <button type="button" class="btn btn-primary" id="btn-save-target-modal">保存目标</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const EVENTS = {
+        request: 'OlivaDiceLogExporter_Request',
+        uploadStart: 'OlivaDiceLogExporter_UploadStart',
+        uploadChunk: 'OlivaDiceLogExporter_UploadChunk',
+        uploadFinish: 'OlivaDiceLogExporter_UploadFinish',
+        downloadChunk: 'OlivaDiceLogExporter_DownloadChunk',
+        cancel: 'OlivaDiceLogExporter_TransferCancel',
+      };
+
+      const state = {
+        visible: true,
+        view: 'logs',
+        version: '',
+        sources: [],
+        sourceId: 'live',
+        config: null,
+        palette: [],
+        search: {
+          page: 1,
+          pageSize: 30,
+          total: 0,
+          totalPages: 1,
+          items: [],
+          selected: new Set(),
+        },
+        wb: {
+          sourceId: 'live',
+          relPaths: [],
+          uploadedIds: [],
+          summary: null,
+          previewMode: 'render',
+          previewText: '',
+          previewFilename: '',
+          speakerOverrides: {},
+          mobileTab: 'config',
+        },
+        docQueue: [],
+        editingTargetIndex: -1,
+        uploadContext: null,
+        helpLoaded: false,
+      };
+
+      /* ---------- OlivOS 沙箱消息桥 ---------- */
+      const pending = new Map();
+      let reqSeq = 0;
+
+      window.addEventListener('message', (event) => {
+        if (event.source !== window.parent) return;
+        const data = event.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'olivos:plugin_visibility') {
+          state.visible = Boolean(data.visible);
+          return;
+        }
+        if (data.type !== 'olivos:plugin_reply' || typeof data.request_id !== 'string') return;
+        const task = pending.get(data.request_id);
+        if (!task) return;
+        pending.delete(data.request_id);
+        window.clearTimeout(task.timer);
+        if (typeof data.error === 'string') {
+          task.reject(new Error(data.error));
+          return;
+        }
+        const env = data.payload;
+        if (!env || env.ok !== true) {
+          task.reject(new Error((env && typeof env.error === 'string') ? env.error : '插件返回了无效响应'));
+          return;
+        }
+        task.resolve(env.result);
+      });
+
+      function bridgeCall(eventName, payload, timeoutMs) {
+        if (window.parent === window) {
+          return Promise.reject(new Error('请通过 OlivOS WebUI 侧边栏「插件页面」打开日志导出管理。'));
+        }
+        const requestId = Date.now() + '-' + (++reqSeq);
+        const ms = timeoutMs || 60000;
+        return new Promise((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            pending.delete(requestId);
+            reject(new Error('请求超时，请检查日志体量或网络连接后重试'));
+          }, ms);
+          pending.set(requestId, { resolve, reject, timer });
+          window.parent.postMessage(
+            { type: 'olivos:plugin_event', event: eventName, request_id: requestId, payload: payload || {} },
+            '*'
+          );
+        });
+      }
+
+      function apiAction(action, payload, timeoutMs) {
+        return bridgeCall(EVENTS.request, Object.assign({ action: action }, payload || {}), timeoutMs);
+      }
+
+      function bytesToBase64(bytes) {
+        const parts = [];
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+        }
+        return btoa(parts.join(''));
+      }
+
+      function base64ToBytes(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      async function uploadLocalFile(file, kind) {
+        const st = await bridgeCall(EVENTS.uploadStart, { name: file.name, size: file.size, kind: kind || 'auto' });
+        let offset = 0;
+        try {
+          while (offset < file.size) {
+            const slice = file.slice(offset, offset + st.chunk_bytes);
+            const raw = new Uint8Array(await slice.arrayBuffer());
+            const chk = await bridgeCall(EVENTS.uploadChunk, {
+              transfer_id: st.transfer_id,
+              offset: offset,
+              data: bytesToBase64(raw),
+            });
+            offset += raw.length;
+            if (chk.received !== offset) throw new Error('文件分块顺序异常');
+          }
+          return await bridgeCall(EVENTS.uploadFinish, { transfer_id: st.transfer_id }, 120000);
+        } catch (err) {
+          bridgeCall(EVENTS.cancel, { transfer_id: st.transfer_id }, 5000).catch(() => {});
+          throw err;
+        }
+      }
+
+      async function triggerDownload(transfer) {
+        const total = transfer.size;
+        const buf = new Uint8Array(total);
+        let offset = 0;
+        try {
+          while (offset < total) {
+            const chk = await bridgeCall(EVENTS.downloadChunk, { transfer_id: transfer.transfer_id, offset: offset });
+            if (chk.offset !== offset) throw new Error('下载分块顺序异常');
+            const part = base64ToBytes(chk.data);
+            buf.set(part, offset);
+            offset += part.length;
+            if (chk.done && offset !== total) throw new Error('下载内容长度不匹配');
+          }
+        } catch (err) {
+          bridgeCall(EVENTS.cancel, { transfer_id: transfer.transfer_id }, 5000).catch(() => {});
+          throw err;
+        }
+        const blob = new Blob([buf], { type: transfer.mime || 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = transfer.filename || 'export.txt';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+
+      /* ---------- 工具函数 ---------- */
+      const $ = (id) => document.getElementById(id);
+
+      function escHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function toast(msg, kind) {
+        const stack = $('toast-stack');
+        const el = document.createElement('div');
+        el.className = 'toast ' + (kind || 'info');
+        el.textContent = msg;
+        stack.appendChild(el);
+        window.setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 180ms ease';
+          window.setTimeout(() => el.remove(), 200);
+        }, 3400);
+      }
+
+      async function copyText(text) {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            toast('已复制到剪贴板', 'success');
+            return;
+          }
+        } catch (e) {}
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.fontSize = '16px';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          toast('已复制到剪贴板', 'success');
+        } catch (e) {
+          toast('复制失败，请手动选中复制', 'warning');
+        } finally {
+          ta.remove();
+        }
+      }
+
+      function formatSize(bytes) {
+        if (!bytes) return '0 B';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+      }
+
+      function applyTheme(mode) {
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        if (mode === 'light' || mode === 'dark') {
+          document.documentElement.setAttribute('data-theme', mode);
+          if (meta) meta.content = mode;
+        } else {
+          document.documentElement.removeAttribute('data-theme');
+          if (meta) meta.content = 'light dark';
+        }
+        try {
+          if (mode === 'auto') localStorage.removeItem('olivadice-log-exporter-theme');
+          else localStorage.setItem('olivadice-log-exporter-theme', mode);
+        } catch (e) {}
+        document.querySelectorAll('#theme-pref-chips .chip').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.themePref === mode);
+        });
+      }
+
+      /* ---------- 安全轻量 Markdown 预览渲染（禁止任意脚本/事件属性） ---------- */
+      function renderSafeMarkdown(mdText) {
+        let src = String(mdText || '');
+        // 剥离 YAML frontmatter 并在顶部折叠展示
+        let fmHtml = '';
+        if (src.startsWith('---\n')) {
+          const endIdx = src.indexOf('\n---\n', 4);
+          if (endIdx !== -1) {
+            const fmBody = src.slice(4, endIdx);
+            fmHtml = '<details style="margin-bottom:10px;"><summary style="cursor:pointer;color:var(--muted-fg);font-size:12px;">YAML Frontmatter</summary><pre class="preview-raw" style="padding:8px;background:var(--card);border:1px solid var(--border);border-radius:4px;margin-top:4px;">' + escHtml(fmBody) + '</pre></details>';
+            src = src.slice(endIdx + 5);
+          }
+        }
+        // 剥离 <style> 块（只保留安全的 .od-spk-* 颜色声明）
+        const clsColors = {};
+        src = src.replace(/<style>([\s\S]*?)<\/style>/gi, (_, css) => {
+          const re = /\.(od-spk-[a-f0-9]+)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)\s*;?\s*\}/g;
+          let m;
+          while ((m = re.exec(css)) !== null) clsColors[m[1]] = m[2];
+          return '';
+        });
+
+        function sanitizeSpanInner(inner) {
+          return String(inner || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        function renderInline(line) {
+          // 保护本插件生成的安全 span 染色标签（避免对后端已转义的 &lt;/&gt;/&amp; 二次转义）
+          const tokens = [];
+          let safe = line.replace(
+            /<span\s+style="color:\s*(#[0-9a-fA-F]{3,8}|rgb\([0-9,\s]+\)|[a-zA-Z]+);?">([\s\S]*?)<\/span>/g,
+            (_, color, inner) => {
+              const id = tokens.length;
+              tokens.push('<span style="color:' + escHtml(color) + ';">' + sanitizeSpanInner(inner) + '</span>');
+              return '\x00TOK' + id + '\x00';
+            }
+          ).replace(
+            /<span\s+class="(od-spk-[a-f0-9]+)">([\s\S]*?)<\/span>/g,
+            (_, cls, inner) => {
+              const id = tokens.length;
+              const color = clsColors[cls] || 'inherit';
+              tokens.push('<span style="color:' + escHtml(color) + ';">' + sanitizeSpanInner(inner) + '</span>');
+              return '\x00TOK' + id + '\x00';
+            }
+          );
+
+          safe = escHtml(safe);
+          // 还原轻量 Markdown 行内语法
+          safe = safe.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">');
+          safe = safe.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
+          safe = safe.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+          safe = safe.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+          safe = safe.replace(/\\([~*_#\-\\>])/g, '$1');
+
+          for (let i = 0; i < tokens.length; i++) {
+            safe = safe.replace('\x00TOK' + i + '\x00', tokens[i]);
+          }
+          return safe;
+        }
+
+        const lines = src.split('\n');
+        const out = [fmHtml];
+        let i = 0;
+        while (i < lines.length) {
+          const line = lines[i];
+          if (!line.trim()) { i++; continue; }
+          if (/^---+$/.test(line.trim())) { out.push('<hr>'); i++; continue; }
+          const h = line.match(/^(#{1,3})\s+(.*)$/);
+          if (h) {
+            const lvl = h[1].length;
+            out.push('<h' + lvl + '>' + renderInline(h[2]) + '</h' + lvl + '>');
+            i++; continue;
+          }
+          if (line.startsWith('>')) {
+            const bq = [];
+            while (i < lines.length && lines[i].startsWith('>')) {
+              bq.push(renderInline(lines[i].replace(/^>\s?/, '').replace(/^\[!note\]\s*/i, '')));
+              i++;
+            }
+            out.push('<blockquote>' + bq.join('<br>') + '</blockquote>');
+            continue;
+          }
+          if (line.startsWith('|') && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+            const heads = line.slice(1, -1).split('|').map((c) => '<th>' + renderInline(c.trim()) + '</th>').join('');
+            i += 2;
+            const rows = [];
+            while (i < lines.length && lines[i].startsWith('|')) {
+              const cells = lines[i].slice(1, -1).split('|').map((c) => '<td>' + renderInline(c.trim()) + '</td>').join('');
+              rows.push('<tr>' + cells + '</tr>');
+              i++;
+            }
+            out.push('<table><thead><tr>' + heads + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>');
+            continue;
+          }
+          if (/^\s*[-*]\s+/.test(line)) {
+            const lis = [];
+            while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+              lis.push('<li>' + renderInline(lines[i].replace(/^\s*[-*]\s+/, '')) + '</li>');
+              i++;
+            }
+            out.push('<ul>' + lis.join('') + '</ul>');
+            continue;
+          }
+          const para = [];
+          while (i < lines.length && lines[i].trim() && !lines[i].startsWith('>') && !/^#{1,3}\s/.test(lines[i]) && !/^---+$/.test(lines[i].trim()) && !/^\s*[-*]\s+/.test(lines[i])) {
+            para.push(renderInline(lines[i].replace(/\s{2}$/, '')));
+            i++;
+          }
+          out.push('<p style="margin:6px 0;">' + para.join('<br>') + '</p>');
+        }
+        return out.join('');
+      }
+
+      /* ---------- 视图切换 ---------- */
+      function switchView(viewName) {
+        state.view = viewName;
+        document.querySelectorAll('.nav-item').forEach((btn) => {
+          btn.setAttribute('aria-current', btn.dataset.view === viewName ? 'page' : 'false');
+        });
+        ['logs', 'workbench', 'doc', 'upload', 'settings'].forEach((v) => {
+          $('view-' + v).classList.toggle('hidden', v !== viewName);
+        });
+        if (viewName === 'settings' && !state.helpLoaded) loadHelp();
+        if (viewName === 'upload') renderUploadPage();
+      }
+
+      /* ---------- 启动与数据源 ---------- */
+      async function bootstrap() {
+        try {
+          const data = await apiAction('bootstrap');
+          state.version = data.version || '';
+          state.sources = data.sources || [];
+          state.config = data.config;
+          state.palette = data.default_palette || [];
+          $('app-version').textContent = state.version ? 'v' + state.version : '';
+          applyTheme(state.config.theme || 'auto');
+          renderSourceSelect();
+          applyOptionsToWorkbench(state.config.export_defaults);
+          renderSettingsSources();
+          renderUploadPage();
+          await runSearch(1, false);
+        } catch (err) {
+          $('status-metrics').innerHTML = '<span class="metric-pill" style="color:var(--status-error);">' + escHtml(err.message) + '</span>';
+          toast(err.message, 'error');
+        }
+      }
+
+      function renderSourceSelect() {
+        const sel = $('source-select');
+        sel.innerHTML = '';
+        state.sources.forEach((s) => {
+          const opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = s.name + (s.exists ? '' : '（未找到）');
+          sel.appendChild(opt);
+        });
+        if (!state.sources.some((s) => s.id === state.sourceId)) state.sourceId = 'live';
+        sel.value = state.sourceId;
+        const active = state.sources.find((s) => s.id === state.sourceId);
+        $('source-path-hint').textContent = active ? active.path : '';
+      }
+
+      /* ---------- 日志检索 ---------- */
+      function getSearchParams(page, forceRefresh) {
+        const sortVal = ($('q-sort').value || 'last_time:desc').split(':');
+        return {
+          source_id: state.sourceId,
+          name_query: $('q-name').value.trim(),
+          uuid_query: $('q-uuid').value.trim(),
+          group_query: $('q-group').value.trim(),
+          time_range: $('q-time-range').value.trim(),
+          time_start: $('q-time-start').value.trim(),
+          time_end: $('q-time-end').value.trim(),
+          has_trpglog: $('q-has-trpg').value,
+          has_status: $('q-has-status').value,
+          sort_by: sortVal[0],
+          sort_order: sortVal[1] || 'desc',
+          page: page || 1,
+          page_size: state.search.pageSize,
+          force_refresh: Boolean(forceRefresh),
+        };
+      }
+
+      async function runSearch(page, forceRefresh) {
+        try {
+          const res = await apiAction('search_logs', getSearchParams(page, forceRefresh));
+          state.search.page = res.page;
+          state.search.total = res.total;
+          state.search.totalPages = res.total_pages;
+          state.search.items = res.items || [];
+          $('status-metrics').innerHTML =
+            '<span class="metric-pill">日志 <strong>' + res.all_count + '</strong> 份</span>' +
+            '<span class="metric-pill">有效消息 <strong>' + res.all_messages + '</strong> 条</span>' +
+            '<span class="metric-pill">已有 trpglog <strong>' + res.all_trpglog + '</strong></span>' +
+            '<span class="metric-pill">含统计 <strong>' + res.all_status + '</strong></span>';
+
+          const pr = res.parsed_time_range || {};
+          if (pr.start_text || pr.end_text) {
+            $('parsed-range-hint').textContent = '解析区间：' + (pr.start_text || '不限') + ' ~ ' + (pr.end_text || '不限');
+          } else {
+            $('parsed-range-hint').textContent = '';
+          }
+          renderLogList();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+
+      function renderLogList() {
+        const items = state.search.items;
+        const tbody = $('log-table-body');
+        const mcards = $('log-cards-mobile');
+        tbody.innerHTML = '';
+        mcards.innerHTML = '';
+
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--muted-fg);">没有匹配的日志文件</td></tr>';
+          mcards.innerHTML = '<div class="card" style="text-align:center;color:var(--muted-fg);">没有匹配的日志文件</div>';
+        } else {
+          items.forEach((item) => {
+            const checked = state.search.selected.has(item.rel_path);
+            const badges = [];
+            if (item.has_trpglog) badges.push('<span class="badge badge-success">TRPGLOG</span>');
+            if (item.has_status) badges.push('<span class="badge badge-info">统计</span>');
+            if (item.has_virtual_id) badges.push('<span class="badge badge-warning">转发虚拟ID</span>');
+            if (item.has_private_reply) badges.push('<span class="badge">暗骰</span>');
+            if (item.bad_lines > 0) badges.push('<span class="badge badge-error">异常行 ' + item.bad_lines + '</span>');
+
+            const tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td><input type="checkbox" class="row-chk" data-rel="' + escHtml(item.rel_path) + '"' + (checked ? ' checked' : '') + '></td>' +
+              '<td><div class="log-name-cell">' + escHtml(item.log_name) + '</div>' +
+              '<button type="button" class="uuid-btn" data-copy="' + escHtml(item.uuid || item.file_name) + '" title="点击复制 UUID">' + escHtml(item.uuid || item.file_name) + '</button>' +
+              (item.group_ids.length ? '<div style="font-size:11.5px;color:var(--muted-fg);">群: ' + escHtml(item.group_ids.join(', ')) + '</div>' : '') +
+              '</td>' +
+              '<td class="mono" style="font-size:12px;">' + escHtml(item.first_time_text || '—') + '<br><span style="color:var(--muted-fg);">' + escHtml(item.last_time_text || '') + '</span></td>' +
+              '<td><div><strong>' + item.active_lines + '</strong> 条' + (item.deleted_lines ? ' <span style="color:var(--muted-fg);font-size:11.5px;">(撤回 ' + item.deleted_lines + ')</span>' : '') + '</div>' +
+              '<div style="font-size:12px;color:var(--muted-fg);">' + escHtml(item.duration_text) + ' · ' + formatSize(item.file_size) + '</div></td>' +
+              '<td><div class="chip-row">' + (badges.join('') || '<span class="badge">普通</span>') + '</div></td>' +
+              '<td><div class="row-actions">' +
+              '<button type="button" class="btn btn-primary btn-xs act-open" data-rel="' + escHtml(item.rel_path) + '">导出/预览</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs act-trpg" data-rel="' + escHtml(item.rel_path) + '">生成trpglog</button>' +
+              '<button type="button" class="btn btn-xs act-upload" data-rel="' + escHtml(item.rel_path) + '">上传</button>' +
+              '</div></td>';
+            tbody.appendChild(tr);
+
+            const mc = document.createElement('div');
+            mc.className = 'log-mcard';
+            mc.innerHTML =
+              '<div class="log-mcard-top">' +
+              '<label style="display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1;">' +
+              '<input type="checkbox" class="row-chk" data-rel="' + escHtml(item.rel_path) + '"' + (checked ? ' checked' : '') + ' style="margin-top:3px;">' +
+              '<div style="min-width:0;"><div class="log-name-cell">' + escHtml(item.log_name) + '</div>' +
+              '<button type="button" class="uuid-btn" data-copy="' + escHtml(item.uuid || item.file_name) + '">' + escHtml(item.uuid || item.file_name) + '</button></div></label>' +
+              '</div>' +
+              '<div class="log-mcard-meta">' +
+              '<span>' + item.active_lines + ' 条</span><span>' + escHtml(item.duration_text) + '</span><span>' + formatSize(item.file_size) + '</span>' +
+              (item.last_time_text ? '<span class="mono">' + escHtml(item.last_time_text) + '</span>' : '') +
+              '</div>' +
+              '<div class="chip-row">' + badges.join('') + '</div>' +
+              '<div class="log-mcard-actions">' +
+              '<button type="button" class="btn btn-primary btn-sm act-open" data-rel="' + escHtml(item.rel_path) + '">导出</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm act-trpg" data-rel="' + escHtml(item.rel_path) + '">trpglog</button>' +
+              '<button type="button" class="btn btn-sm act-upload" data-rel="' + escHtml(item.rel_path) + '">上传</button>' +
+              '</div>';
+            mcards.appendChild(mc);
+          });
+        }
+
+        $('pager-info').textContent = '命中 ' + state.search.total + ' 份日志';
+        $('pager-num').textContent = state.search.page + ' / ' + state.search.totalPages;
+        $('btn-prev-page').disabled = state.search.page <= 1;
+        $('btn-next-page').disabled = state.search.page >= state.search.totalPages;
+        updateBatchBar();
+      }
+
+      function updateBatchBar() {
+        const cnt = state.search.selected.size;
+        $('selected-count').textContent = String(cnt);
+        $('batch-bar').classList.toggle('hidden', cnt === 0);
+        $('btn-batch-merge').disabled = cnt < 2;
+        const pageRels = state.search.items.map((x) => x.rel_path);
+        $('chk-select-all').checked = pageRels.length > 0 && pageRels.every((r) => state.search.selected.has(r));
+      }
+
+      function applyTimePreset(span) {
+        document.querySelectorAll('[data-span]').forEach((b) => b.classList.toggle('active', b.dataset.span === span));
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const ymd = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        $('q-time-start').value = '';
+        $('q-time-end').value = '';
+        if (span === 'all') {
+          $('q-time-range').value = '';
+        } else if (span === 'today') {
+          $('q-time-range').value = ymd(now);
+        } else if (span === '7d') {
+          const past = new Date(now.getTime() - 6 * 86400000);
+          $('q-time-range').value = ymd(past) + ' ~ ' + ymd(now);
+        } else if (span === 'month') {
+          $('q-time-range').value = now.getFullYear() + '-' + pad(now.getMonth() + 1);
+        } else if (span === '3m') {
+          const past = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+          $('q-time-range').value = past.getFullYear() + '-' + pad(past.getMonth() + 1) + ' ~ ' + now.getFullYear() + '-' + pad(now.getMonth() + 1);
+        } else if (span === 'year') {
+          $('q-time-range').value = String(now.getFullYear());
+        }
+        runSearch(1, false);
+      }
+
+      /* ---------- 导出工作台 ---------- */
+      function collectWorkbenchOptions() {
+        const activeChip = document.querySelector('#wb-format-chips .chip.active');
+        return {
+          format: activeChip ? activeChip.dataset.fmt : 'md',
+          md_color_mode: $('opt-md-color').value,
+          md_dice_style: $('opt-md-dice').value,
+          md_section_by_gap_minutes: Number($('opt-md-gap').value) || 0,
+          md_frontmatter: $('opt-md-frontmatter').checked,
+          md_header_summary: $('opt-md-summary').checked,
+          md_section_by_date: $('opt-md-date-sec').checked,
+          md_hard_breaks: $('opt-md-hardbreak').checked,
+          md_escape_syntax: $('opt-md-escape').checked,
+          md_include_stats: $('opt-md-stats').checked,
+          txt_style: $('opt-txt-style').value,
+          custom_template: $('opt-custom-tpl').value,
+          time_format: Number($('opt-time-fmt').value),
+          cq_mode: $('opt-cq-mode').value,
+          ooc_mode: $('opt-ooc-mode').value,
+          virtual_id_mode: $('opt-vid-mode').value,
+          merge_same_user: $('opt-merge-user').checked,
+          show_id: $('opt-show-id').checked,
+          strip_rp_prefix: $('opt-strip-rp').checked,
+          skip_deleted: $('opt-skip-deleted').checked,
+          include_private_reply: $('opt-inc-private').checked,
+          hide_log_control: $('opt-hide-control').checked,
+          reorder_reply_pair: $('opt-reorder').checked,
+          add_output_suffix: $('opt-add-suffix').checked,
+        };
+      }
+
+      function applyOptionsToWorkbench(opts) {
+        if (!opts) return;
+        setWorkbenchFormat(opts.format || 'md');
+        $('opt-md-color').value = opts.md_color_mode || 'inline';
+        $('opt-md-dice').value = opts.md_dice_style || 'blockquote';
+        $('opt-md-gap').value = String(opts.md_section_by_gap_minutes ?? 180);
+        $('opt-md-frontmatter').checked = Boolean(opts.md_frontmatter);
+        $('opt-md-summary').checked = Boolean(opts.md_header_summary);
+        $('opt-md-date-sec').checked = Boolean(opts.md_section_by_date);
+        $('opt-md-hardbreak').checked = Boolean(opts.md_hard_breaks);
+        $('opt-md-escape').checked = Boolean(opts.md_escape_syntax);
+        $('opt-md-stats').checked = Boolean(opts.md_include_stats);
+        $('opt-txt-style').value = opts.txt_style || 'qq';
+        $('opt-custom-tpl').value = opts.custom_template || '{sender.name}({sender.id}) {formatted_time}\\n{message}\\n';
+        $('opt-time-fmt').value = String(opts.time_format ?? 2);
+        $('opt-cq-mode').value = opts.cq_mode || 'smart';
+        $('opt-ooc-mode').value = opts.ooc_mode || 'keep';
+        $('opt-vid-mode').value = opts.virtual_id_mode || 'hide';
+        $('opt-merge-user').checked = Boolean(opts.merge_same_user);
+        $('opt-show-id').checked = Boolean(opts.show_id);
+        $('opt-strip-rp').checked = Boolean(opts.strip_rp_prefix);
+        $('opt-skip-deleted').checked = Boolean(opts.skip_deleted);
+        $('opt-inc-private').checked = Boolean(opts.include_private_reply);
+        $('opt-hide-control').checked = Boolean(opts.hide_log_control);
+        $('opt-reorder').checked = Boolean(opts.reorder_reply_pair);
+        $('opt-add-suffix').checked = Boolean(opts.add_output_suffix);
+      }
+
+      function setWorkbenchFormat(fmt) {
+        document.querySelectorAll('#wb-format-chips .chip').forEach((c) => c.classList.toggle('active', c.dataset.fmt === fmt));
+        $('opt-sec-md').classList.toggle('hidden', fmt !== 'md');
+        $('opt-sec-txt').classList.toggle('hidden', fmt !== 'txt');
+        $('opt-sec-custom').classList.toggle('hidden', fmt !== 'custom');
+        $('opt-sec-common').classList.toggle('hidden', fmt === 'trpglog');
+        $('opt-sec-speakers').classList.toggle('hidden', fmt === 'trpglog');
+      }
+
+      async function openInWorkbench(opts) {
+        state.wb.sourceId = opts.sourceId || state.sourceId;
+        state.wb.relPaths = opts.relPaths || [];
+        state.wb.uploadedIds = opts.uploadedIds || [];
+        state.wb.speakerOverrides = {};
+        if (opts.carryTimeSlice) {
+          $('opt-slice-start').value = $('q-time-start').value.trim() || ($('q-time-range').value.trim().split(/[~～]/)[0] || '').trim();
+          const parts = $('q-time-range').value.trim().split(/[~～]/);
+          $('opt-slice-end').value = $('q-time-end').value.trim() || (parts.length > 1 ? parts[1].trim() : '');
+        } else {
+          $('opt-slice-start').value = '';
+          $('opt-slice-end').value = '';
+        }
+        const isMerged = (state.wb.relPaths.length + state.wb.uploadedIds.length) > 1;
+        $('wb-merge-box').classList.toggle('hidden', !isMerged);
+        $('btn-wb-dl-merged').classList.toggle('hidden', !isMerged);
+        if (isMerged) $('wb-merged-name').value = '合并日志_' + new Date().toISOString().slice(0, 10);
+        switchView('workbench');
+        await refreshWorkbenchPreview();
+      }
+
+      function renderSpeakerOverrides(summary, colors) {
+        const box = $('wb-speaker-list');
+        box.innerHTML = '';
+        const list = (summary && summary.speakers) || [];
+        if (!list.length) {
+          box.innerHTML = '<div style="font-size:12px;color:var(--muted-fg);">暂无角色</div>';
+          return;
+        }
+        list.forEach((spk) => {
+          const ov = state.wb.speakerOverrides[spk.key] || {};
+          const curColor = ov.color || (colors && colors[spk.key]) || spk.color || '#0284C7';
+          const row = document.createElement('div');
+          row.className = 'speaker-row';
+          row.innerHTML =
+            '<input type="color" value="' + escHtml(curColor.startsWith('#') ? curColor : '#0284C7') + '" title="角色颜色">' +
+            '<input type="text" class="input" style="padding:4px 7px;font-size:12.5px;" value="' + escHtml(ov.name || spk.name) + '" title="导出显示名（共 ' + spk.count + ' 条）">' +
+            '<label class="check-row" style="font-size:11.5px;"><input type="checkbox"' + ((ov.is_bot !== undefined ? ov.is_bot : spk.is_bot) ? ' checked' : '') + '>骰</label>' +
+            '<label class="check-row" style="font-size:11.5px;"><input type="checkbox"' + (ov.hidden ? ' checked' : '') + '>隐</label>';
+          const inputs = row.querySelectorAll('input');
+          inputs[0].addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { color: inputs[0].value });
+            refreshWorkbenchPreview();
+          });
+          inputs[1].addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { name: inputs[1].value.trim() || spk.name });
+            refreshWorkbenchPreview();
+          });
+          inputs[2].addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { is_bot: inputs[2].checked });
+            refreshWorkbenchPreview();
+          });
+          inputs[3].addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { hidden: inputs[3].checked });
+            refreshWorkbenchPreview();
+          });
+          box.appendChild(row);
+        });
+      }
+
+      function renderWorkbenchPreviewBox() {
+        const box = $('wb-preview-box');
+        const fmt = collectWorkbenchOptions().format;
+        if (!state.wb.previewText) {
+          box.innerHTML = '<div style="color:var(--muted-fg);text-align:center;padding:36px 10px;">无匹配内容可预览</div>';
+          return;
+        }
+        if (state.wb.previewMode === 'render' && fmt === 'md') {
+          box.innerHTML = '<div class="preview-rendered">' + renderSafeMarkdown(state.wb.previewText) + '</div>';
+        } else {
+          const pre = document.createElement('pre');
+          pre.className = 'preview-raw';
+          pre.textContent = state.wb.previewText;
+          box.innerHTML = '';
+          box.appendChild(pre);
+        }
+      }
+
+      async function refreshWorkbenchPreview() {
+        if (!state.wb.relPaths.length && !state.wb.uploadedIds.length) return;
+        $('wb-preview-box').innerHTML = '<div style="color:var(--muted-fg);text-align:center;padding:36px;">生成预览中...</div>';
+        try {
+          const res = await apiAction('preview_export', {
+            source_id: state.wb.sourceId,
+            rel_paths: state.wb.relPaths,
+            uploaded_ids: state.wb.uploadedIds,
+            merge_dedupe: $('wb-merge-dedupe').checked,
+            merged_name: $('wb-merged-name').value.trim(),
+            options: collectWorkbenchOptions(),
+            slice_start: $('opt-slice-start').value.trim(),
+            slice_end: $('opt-slice-end').value.trim(),
+            speaker_overrides: state.wb.speakerOverrides,
+            preview_limit: 40,
+          });
+          state.wb.summary = res.summary;
+          state.wb.previewText = res.preview || '';
+          state.wb.previewFilename = res.filename || '';
+
+          $('wb-title').textContent = res.summary.log_name + (res.summary.merged_from.length ? '（合并 ' + res.summary.merged_from.length + ' 份）' : '');
+          $('wb-subtitle').textContent =
+            (res.summary.uuid ? 'UUID: ' + res.summary.uuid + ' · ' : '') +
+            '总条数 ' + res.summary.active_entries +
+            (res.summary.deleted_count ? '（撤回 ' + res.summary.deleted_count + '）' : '') +
+            ' · 时长 ' + res.summary.duration_text +
+            (res.summary.stats ? ' · 含检定统计 ' + res.summary.stats.total_checks + ' 次' : '');
+
+          const warnEl = $('wb-warnings');
+          if (res.summary.warning_count > 0) {
+            warnEl.classList.remove('hidden');
+            warnEl.innerHTML = '<span class="badge badge-warning">解析时跳过 ' + res.summary.warning_count + ' 条异常行（不影响其余内容导出）</span>';
+          } else {
+            warnEl.classList.add('hidden');
+          }
+
+          $('wb-filename-preview').textContent = '输出文件：' + res.filename;
+          $('wb-preview-meta').textContent = '共 ' + res.meta.exported_count + ' 条' + (res.meta.preview_truncated ? '（预览前 40 条）' : '');
+          $('btn-wb-download').disabled = false;
+          $('btn-wb-upload').disabled = false;
+          renderSpeakerOverrides(res.summary, res.meta.speaker_colors);
+          renderWorkbenchPreviewBox();
+        } catch (err) {
+          $('wb-preview-box').innerHTML = '<div style="color:var(--status-error);padding:20px;">' + escHtml(err.message) + '</div>';
+          toast(err.message, 'error');
+        }
+      }
+
+      /* ---------- 历史 DOC 转换 ---------- */
+      function collectDocOptions() {
+        return {
+          format: $('doc-fmt').value,
+          time_format: Number($('doc-time-fmt').value),
+          md_color_mode: $('doc-md-color').value,
+          txt_style: $('doc-txt-style').value,
+          merge_same_user: $('doc-merge').checked,
+          strip_rp_prefix: $('doc-strip-rp').checked,
+          show_id: $('doc-show-id').checked,
+          md_frontmatter: $('doc-frontmatter').checked,
+          md_header_summary: $('doc-frontmatter').checked,
+          md_hard_breaks: $('doc-hardbreak').checked,
+          md_escape_syntax: $('doc-escape').checked,
+          add_output_suffix: $('doc-suffix').checked,
+          md_section_by_date: true,
+          md_dice_style: 'blockquote',
+          cq_mode: 'smart',
+        };
+      }
+
+      function renderDocQueue() {
+        const box = $('doc-queue');
+        box.innerHTML = '';
+        $('btn-doc-convert').disabled = state.docQueue.length === 0;
+        if (!state.docQueue.length) {
+          $('doc-preview-card').classList.add('hidden');
+          return;
+        }
+        state.docQueue.forEach((item, idx) => {
+          const row = document.createElement('div');
+          row.className = 'queue-item';
+          row.innerHTML =
+            '<div><strong>' + escHtml(item.name) + '</strong> <span class="badge">' + item.summary.active_entries + ' 条</span> ' +
+            '<span class="badge badge-info">' + item.summary.speakers.length + ' 角色</span>' +
+            (item.summary.has_virtual_id ? ' <span class="badge badge-warning">含虚拟ID</span>' : '') +
+            '</div><div class="chip-row">' +
+            '<button type="button" class="btn btn-xs btn-secondary doc-act-prev" data-idx="' + idx + '">预览</button>' +
+            '<button type="button" class="btn btn-xs btn-danger doc-act-del" data-idx="' + idx + '">移除</button>' +
+            '</div>';
+          box.appendChild(row);
+        });
+      }
+
+      async function handleDocFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        for (const f of files) {
+          try {
+            const res = await uploadLocalFile(f, 'doc');
+            state.docQueue.push({ file_id: res.file_id, name: f.name, summary: res.summary });
+            toast('已解析 ' + f.name + '（' + res.summary.active_entries + ' 条）', 'success');
+          } catch (err) {
+            toast(f.name + ': ' + err.message, 'error');
+          }
+        }
+        renderDocQueue();
+        if (state.docQueue.length) previewDocItem(state.docQueue.length - 1);
+      }
+
+      async function previewDocItem(idx) {
+        const item = state.docQueue[idx];
+        if (!item) return;
+        try {
+          const res = await apiAction('preview_export', {
+            uploaded_ids: [item.file_id],
+            options: collectDocOptions(),
+            preview_limit: 30,
+          });
+          $('doc-preview-card').classList.remove('hidden');
+          $('doc-preview-name').textContent = res.filename;
+          if ($('doc-fmt').value === 'md') {
+            $('doc-preview-box').innerHTML = '<div class="preview-rendered">' + renderSafeMarkdown(res.preview) + '</div>';
+          } else {
+            const pre = document.createElement('pre');
+            pre.className = 'preview-raw';
+            pre.textContent = res.preview;
+            $('doc-preview-box').innerHTML = '';
+            $('doc-preview-box').appendChild(pre);
+          }
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+
+      /* ---------- 上传目标、跳转链接与历史 ---------- */
+      function renderUploadPage() {
+        if (!state.config) return;
+        const targets = state.config.upload_targets || [];
+        const box = $('upload-targets-list');
+        box.innerHTML = '';
+        if (!targets.length) {
+          box.innerHTML = '<div style="color:var(--muted-fg);padding:12px 0;">暂无上传目标，点击右上角新增或恢复青果默认</div>';
+        } else {
+          targets.forEach((t, idx) => {
+            const card = document.createElement('div');
+            card.className = 'target-card';
+            const linksHtml = (t.viewer_links || []).map((l) =>
+              '<span class="badge badge-info">' + escHtml(l.label) + '：<span class="mono">' + escHtml(l.template) + '</span></span>'
+            ).join(' ');
+            card.innerHTML =
+              '<div class="card-header" style="margin-bottom:6px;">' +
+              '<div><strong>' + escHtml(t.name) + '</strong> ' +
+              (t.enabled ? '<span class="badge badge-success">已启用</span>' : '<span class="badge">已停用</span>') +
+              ' <span class="badge">' + escHtml(t.method) + ' · 超时 ' + t.timeout_sec + 's · 重试 ' + t.retry_count + '次</span></div>' +
+              '<div class="chip-row">' +
+              '<button type="button" class="btn btn-xs tgt-act-toggle" data-idx="' + idx + '">' + (t.enabled ? '停用' : '启用') + '</button>' +
+              '<button type="button" class="btn btn-xs btn-secondary tgt-act-edit" data-idx="' + idx + '">编辑</button>' +
+              '<button type="button" class="btn btn-xs btn-danger tgt-act-del" data-idx="' + idx + '">删除</button>' +
+              '</div></div>' +
+              '<div class="mono" style="font-size:12px;color:var(--muted-fg);margin-bottom:6px;">' + escHtml(t.upload_url) + '（file=' + escHtml(t.file_field) + ', name=' + escHtml(t.name_field || '无') + '）</div>' +
+              '<div class="chip-row">' + (linksHtml || '<span style="font-size:12px;color:var(--muted-fg);">未绑定跳转链接</span>') + '</div>';
+            box.appendChild(card);
+          });
+        }
+
+        // 全局链接
+        const gBox = $('global-links-list');
+        gBox.innerHTML = '';
+        (state.config.global_viewer_links || []).forEach((lnk) => addLinkRow(gBox, lnk.label, lnk.template));
+
+        // 上传历史
+        const hBox = $('upload-history-list');
+        hBox.innerHTML = '';
+        const history = state.config.upload_history || [];
+        if (!history.length) {
+          hBox.innerHTML = '<div style="color:var(--muted-fg);font-size:13px;">暂无上传记录</div>';
+        } else {
+          history.forEach((h) => {
+            const div = document.createElement('div');
+            div.className = 'target-card';
+            const resultsHtml = (h.results || []).map((r) => {
+              const pills = (r.viewer_links || []).map((vl) =>
+                '<span class="link-pill"><a href="' + escHtml(vl.url) + '" target="_blank" rel="noopener noreferrer">' + escHtml(vl.label) + ' ↗</a>' +
+                '<button type="button" class="btn btn-xs copy-url-btn" data-url="' + escHtml(vl.url) + '">复制</button></span>'
+              ).join('');
+              return '<div style="margin-top:6px;">' +
+                (r.ok ? '<span class="badge badge-success">成功</span>' : '<span class="badge badge-error">失败</span>') +
+                ' <strong>' + escHtml(r.target_name) + '</strong> <span style="font-size:11.5px;color:var(--muted-fg);">' + r.elapsed_ms + 'ms</span>' +
+                (r.error ? ' <span style="color:var(--status-error);font-size:12px;">' + escHtml(r.error) + '</span>' : '') +
+                (pills ? '<div class="link-pill-row">' + pills + '</div>' : '') +
+                '</div>';
+            }).join('');
+            div.innerHTML =
+              '<div class="card-header" style="margin-bottom:4px;"><div><strong>' + escHtml(h.log_name) + '</strong> <span class="mono" style="font-size:11.5px;color:var(--muted-fg);">' + escHtml(h.upload_name) + '</span></div>' +
+              '<span style="font-size:12px;color:var(--muted-fg);">' + escHtml(h.time_text) + '</span></div>' + resultsHtml;
+            hBox.appendChild(div);
+          });
+        }
+      }
+
+      function addLinkRow(container, label, template) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:minmax(100px,0.5fr) minmax(0,1.5fr) auto;gap:6px;align-items:center;';
+        row.innerHTML =
+          '<input type="text" class="input link-label" placeholder="名称" value="' + escHtml(label || '') + '">' +
+          '<input type="text" class="input mono link-tpl" placeholder="https://.../{encoded_name}" value="' + escHtml(template || '') + '">' +
+          '<button type="button" class="btn btn-xs btn-danger">删</button>';
+        row.querySelector('button').addEventListener('click', () => row.remove());
+        container.appendChild(row);
+      }
+
+      function readLinkRows(container) {
+        const list = [];
+        container.querySelectorAll('.link-tpl').forEach((tplEl) => {
+          const tpl = tplEl.value.trim();
+          const lbl = tplEl.parentElement.querySelector('.link-label').value.trim() || '跳转查看';
+          if (tpl) list.push({ label: lbl, template: tpl });
+        });
+        return list;
+      }
+
+      function openTargetModal(idx) {
+        state.editingTargetIndex = idx;
+        const t = idx >= 0 ? state.config.upload_targets[idx] : {
+          name: '', method: 'POST', upload_url: '', file_field: 'file', name_field: 'name',
+          timeout_sec: 60, retry_count: 3, response_url_path: '', headers: {}, extra_fields: {},
+          enabled: true, use_system_proxy: true, viewer_links: [],
+        };
+        $('target-modal-title').textContent = idx >= 0 ? '编辑上传目标' : '新增上传目标';
+        $('tgt-name').value = t.name || '';
+        $('tgt-method').value = t.method || 'POST';
+        $('tgt-url').value = t.upload_url || '';
+        $('tgt-file-field').value = t.file_field || 'file';
+        $('tgt-name-field').value = t.name_field || '';
+        $('tgt-timeout').value = String(t.timeout_sec || 60);
+        $('tgt-retry').value = String(t.retry_count || 3);
+        $('tgt-resp-path').value = t.response_url_path || '';
+        $('tgt-headers').value = JSON.stringify(t.headers || {}, null, 2);
+        $('tgt-extra').value = JSON.stringify(t.extra_fields || {}, null, 2);
+        $('tgt-enabled').checked = Boolean(t.enabled);
+        $('tgt-proxy').checked = Boolean(t.use_system_proxy);
+        const editor = $('tgt-links-editor');
+        editor.innerHTML = '';
+        (t.viewer_links || []).forEach((l) => addLinkRow(editor, l.label, l.template));
+        $('target-modal').classList.remove('hidden');
+      }
+
+      /* ---------- 上传执行弹窗 ---------- */
+      function openUploadModal(ctx) {
+        state.uploadContext = ctx;
+        $('upload-modal-title').textContent = '上传 .trpglog：' + (ctx.displayTitle || '');
+        $('upload-custom-name').value = ctx.defaultCustomName || '';
+        $('upload-modal-result').classList.add('hidden');
+        $('upload-modal-result').innerHTML = '';
+        const list = $('upload-modal-targets');
+        list.innerHTML = '';
+        const targets = (state.config && state.config.upload_targets) || [];
+        if (!targets.length) {
+          list.innerHTML = '<div style="color:var(--status-error);font-size:13px;">请先在「上传与链接」页添加上传目标</div>';
+        } else {
+          targets.forEach((t) => {
+            const lbl = document.createElement('label');
+            lbl.className = 'check-row';
+            lbl.innerHTML = '<input type="checkbox" class="up-tgt-chk" value="' + escHtml(t.id) + '"' + (t.enabled ? ' checked' : '') + '>' +
+              '<span><strong>' + escHtml(t.name) + '</strong> <span class="mono" style="font-size:11.5px;color:var(--muted-fg);">' + escHtml(t.upload_url) + '</span></span>';
+            list.appendChild(lbl);
+          });
+        }
+        $('upload-modal').classList.remove('hidden');
+      }
+
+      async function executeUpload() {
+        if (!state.uploadContext) return;
+        const chosenIds = Array.from(document.querySelectorAll('.up-tgt-chk:checked')).map((el) => el.value);
+        if (!chosenIds.length) {
+          toast('请至少勾选一个上传目标', 'warning');
+          return;
+        }
+        const btn = $('btn-exec-upload');
+        btn.disabled = true;
+        btn.textContent = '上传中...';
+        try {
+          const payload = Object.assign({}, state.uploadContext.payload, {
+            target_ids: chosenIds,
+            upload_log_name: $('upload-custom-name').value.trim(),
+          });
+          const res = await apiAction('upload_log', payload, 180000);
+          state.config.upload_history = res.history || state.config.upload_history;
+          const up = res.upload;
+          const resBox = $('upload-modal-result');
+          resBox.classList.remove('hidden');
+          const allUrls = [];
+          const html = (up.results || []).map((r) => {
+            const pills = (r.viewer_links || []).map((vl) => {
+              allUrls.push(vl.label + ': ' + vl.url);
+              return '<span class="link-pill"><a href="' + escHtml(vl.url) + '" target="_blank" rel="noopener noreferrer">' + escHtml(vl.label) + ' ↗</a>' +
+                '<button type="button" class="btn btn-xs copy-url-btn" data-url="' + escHtml(vl.url) + '">复制</button></span>';
+            }).join('');
+            return '<div class="target-card" style="margin-bottom:8px;">' +
+              (r.ok ? '<span class="badge badge-success">成功</span>' : '<span class="badge badge-error">失败</span>') +
+              ' <strong>' + escHtml(r.target_name) + '</strong> <span style="font-size:11.5px;color:var(--muted-fg);">' + r.elapsed_ms + 'ms</span>' +
+              (r.error ? '<div style="color:var(--status-error);font-size:12px;margin-top:4px;">' + escHtml(r.error) + '</div>' : '') +
+              (pills ? '<div class="link-pill-row">' + pills + '</div>' : '') +
+              '</div>';
+          }).join('');
+          const noticeHtml = res.notice ? '<div class="badge badge-warning" style="margin-bottom:8px;">' + escHtml(res.notice) + '</div>' : '';
+          const copyAllBtn = allUrls.length > 1 ? '<button type="button" class="btn btn-secondary btn-sm" id="btn-copy-all-urls">复制全部链接</button>' : '';
+          resBox.innerHTML = noticeHtml + html + copyAllBtn;
+          if ($('btn-copy-all-urls')) {
+            $('btn-copy-all-urls').addEventListener('click', () => copyText(allUrls.join('\n')));
+          }
+          toast('上传完成：成功 ' + up.success_count + ' 个，失败 ' + up.fail_count + ' 个', up.fail_count ? 'warning' : 'success');
+          if (state.view === 'logs') runSearch(state.search.page, false);
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '开始上传';
+        }
+      }
+
+      /* ---------- 设置与帮助 ---------- */
+      function renderSettingsSources() {
+        const live = state.sources.find((s) => s.is_live);
+        $('live-source-info').textContent = live
+          ? '实时主目录：' + live.path + (live.exists ? '（正常）' : '（目录尚未创建）')
+          : '实时主目录未探测';
+        const box = $('ext-sources-list');
+        box.innerHTML = '';
+        ((state.config && state.config.extra_sources) || []).forEach((s) => addExtSourceRow(s.id, s.name, s.path));
+      }
+
+      function addExtSourceRow(id, name, path) {
+        const row = document.createElement('div');
+        row.className = 'ext-source-row';
+        row.style.cssText = 'display:grid;grid-template-columns:minmax(110px,0.5fr) minmax(0,1.5fr) auto;gap:6px;margin-bottom:6px;align-items:center;';
+        row.dataset.sid = id || '';
+        row.innerHTML =
+          '<input type="text" class="input ext-name" placeholder="归档别名" value="' + escHtml(name || '') + '">' +
+          '<input type="text" class="input mono ext-path" placeholder="服务器本地文件夹路径" value="' + escHtml(path || '') + '">' +
+          '<button type="button" class="btn btn-xs btn-danger">删除</button>';
+        row.querySelector('button').addEventListener('click', () => row.remove());
+        $('ext-sources-list').appendChild(row);
+      }
+
+      async function loadHelp() {
+        try {
+          const res = await apiAction('get_help');
+          $('help-article').innerHTML = renderSafeMarkdown(res.markdown || '');
+          state.helpLoaded = true;
+        } catch (err) {
+          $('help-article').textContent = '加载帮助失败：' + err.message;
+        }
+      }
+
+      /* ---------- 事件绑定 ---------- */
+      document.querySelectorAll('.nav-item').forEach((btn) => {
+        btn.addEventListener('click', () => switchView(btn.dataset.view));
+      });
+
+      $('source-select').addEventListener('change', () => {
+        state.sourceId = $('source-select').value;
+        state.search.selected.clear();
+        const active = state.sources.find((s) => s.id === state.sourceId);
+        $('source-path-hint').textContent = active ? active.path : '';
+        runSearch(1, false);
+      });
+
+      $('btn-refresh-logs').addEventListener('click', () => runSearch(state.search.page, true));
+
+      $('btn-theme-toggle').addEventListener('click', async () => {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark' ||
+          (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        const next = isDark ? 'light' : 'dark';
+        applyTheme(next);
+        try {
+          const res = await apiAction('save_config', { patch: { theme: next } });
+          state.config = res.config;
+        } catch (e) {}
+      });
+
+      document.querySelectorAll('#theme-pref-chips .chip').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const mode = btn.dataset.themePref;
+          applyTheme(mode);
+          try {
+            const res = await apiAction('save_config', { patch: { theme: mode } });
+            state.config = res.config;
+            toast('主题偏好已保存', 'success');
+          } catch (err) { toast(err.message, 'error'); }
+        });
+      });
+
+      $('btn-search').addEventListener('click', () => runSearch(1, false));
+      ['q-name', 'q-uuid', 'q-time-range', 'q-time-start', 'q-time-end', 'q-group'].forEach((id) => {
+        $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(1, false); });
+      });
+      ['q-has-trpg', 'q-has-status', 'q-sort'].forEach((id) => {
+        $(id).addEventListener('change', () => runSearch(1, false));
+      });
+      $('btn-toggle-adv').addEventListener('click', () => $('search-adv-box').classList.toggle('collapsed-mobile'));
+      $('btn-reset-search').addEventListener('click', () => {
+        ['q-name', 'q-uuid', 'q-time-range', 'q-time-start', 'q-time-end', 'q-group'].forEach((id) => { $(id).value = ''; });
+        $('q-has-trpg').value = 'all';
+        $('q-has-status').value = 'all';
+        $('q-sort').value = 'last_time:desc';
+        applyTimePreset('all');
+      });
+      document.querySelectorAll('[data-span]').forEach((btn) => {
+        btn.addEventListener('click', () => applyTimePreset(btn.dataset.span));
+      });
+      $('btn-prev-page').addEventListener('click', () => runSearch(state.search.page - 1, false));
+      $('btn-next-page').addEventListener('click', () => runSearch(state.search.page + 1, false));
+      $('chk-select-all').addEventListener('change', (e) => {
+        state.search.items.forEach((it) => {
+          if (e.target.checked) state.search.selected.add(it.rel_path);
+          else state.search.selected.delete(it.rel_path);
+        });
+        renderLogList();
+      });
+
+      // 日志列表事件委托
+      $('view-logs').addEventListener('click', async (e) => {
+        const target = e.target.closest('button, input.row-chk');
+        if (!target) return;
+        if (target.classList.contains('row-chk')) {
+          const rel = target.dataset.rel;
+          if (target.checked) state.search.selected.add(rel);
+          else state.search.selected.delete(rel);
+          updateBatchBar();
+          return;
+        }
+        if (target.classList.contains('uuid-btn')) {
+          copyText(target.dataset.copy);
+          return;
+        }
+        const rel = target.dataset.rel;
+        const item = state.search.items.find((x) => x.rel_path === rel);
+        if (!item) return;
+
+        if (target.classList.contains('act-open')) {
+          openInWorkbench({ sourceId: state.sourceId, relPaths: [rel], carryTimeSlice: false });
+        } else if (target.classList.contains('act-trpg')) {
+          target.disabled = true;
+          try {
+            const res = await apiAction('generate_trpglog', { source_id: state.sourceId, rel_path: rel });
+            toast(res.notice || ('已生成并落盘 .trpglog（' + res.exported_count + ' 条，' + formatSize(res.size) + '）'), res.written ? 'success' : 'warning');
+            runSearch(state.search.page, false);
+          } catch (err) {
+            toast(err.message, 'error');
+          } finally {
+            target.disabled = false;
+          }
+        } else if (target.classList.contains('act-upload')) {
+          openUploadModal({
+            displayTitle: item.log_name,
+            defaultCustomName: '',
+            payload: { source_id: state.sourceId, rel_paths: [rel] },
+          });
+        }
+      });
+
+      $('btn-batch-clear').addEventListener('click', () => { state.search.selected.clear(); renderLogList(); });
+      $('btn-batch-merge').addEventListener('click', () => {
+        const rels = Array.from(state.search.selected);
+        if (rels.length < 2) return;
+        openInWorkbench({ sourceId: state.sourceId, relPaths: rels, carryTimeSlice: false });
+      });
+      $('btn-batch-zip').addEventListener('click', async () => {
+        const rels = Array.from(state.search.selected);
+        if (!rels.length) return;
+        try {
+          toast('正在批量打包导出...', 'info');
+          const res = await apiAction('batch_export_zip', {
+            source_id: state.sourceId,
+            rel_paths: rels,
+            options: state.config.export_defaults,
+          }, 180000);
+          await triggerDownload(res.download);
+          if (res.notices && res.notices.length) {
+            toast('批量导出完成（含提示）：' + res.notices.join('；'), 'warning');
+          } else {
+            toast('已完成批量导出（' + res.count + ' 份）', 'success');
+          }
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      // 工作台事件
+      document.querySelectorAll('#wb-format-chips .chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setWorkbenchFormat(btn.dataset.fmt);
+          refreshWorkbenchPreview();
+        });
+      });
+      [
+        'opt-md-color', 'opt-md-dice', 'opt-md-gap', 'opt-md-frontmatter', 'opt-md-summary',
+        'opt-md-date-sec', 'opt-md-hardbreak', 'opt-md-escape', 'opt-md-stats', 'opt-txt-style',
+        'opt-time-fmt', 'opt-cq-mode', 'opt-ooc-mode', 'opt-vid-mode', 'opt-merge-user',
+        'opt-show-id', 'opt-strip-rp', 'opt-skip-deleted', 'opt-inc-private', 'opt-hide-control',
+        'opt-reorder', 'opt-add-suffix', 'wb-merge-dedupe',
+      ].forEach((id) => { $(id).addEventListener('change', () => refreshWorkbenchPreview()); });
+      ['opt-slice-start', 'opt-slice-end', 'opt-custom-tpl', 'wb-merged-name'].forEach((id) => {
+        $(id).addEventListener('change', () => refreshWorkbenchPreview());
+      });
+
+      document.querySelectorAll('#tpl-var-chips .chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ta = $('opt-custom-tpl');
+          const start = ta.selectionStart ?? ta.value.length;
+          const end = ta.selectionEnd ?? ta.value.length;
+          ta.value = ta.value.slice(0, start) + btn.dataset.var + ta.value.slice(end);
+          ta.focus();
+          refreshWorkbenchPreview();
+        });
+      });
+
+      $('btn-prev-mode-render').addEventListener('click', () => {
+        state.wb.previewMode = 'render';
+        $('btn-prev-mode-render').classList.add('active');
+        $('btn-prev-mode-raw').classList.remove('active');
+        renderWorkbenchPreviewBox();
+      });
+      $('btn-prev-mode-raw').addEventListener('click', () => {
+        state.wb.previewMode = 'raw';
+        $('btn-prev-mode-raw').classList.add('active');
+        $('btn-prev-mode-render').classList.remove('active');
+        renderWorkbenchPreviewBox();
+      });
+      $('btn-wb-refresh-preview').addEventListener('click', () => refreshWorkbenchPreview());
+
+      $('btn-wb-tab-cfg').addEventListener('click', () => {
+        $('wb-col-config').classList.remove('wb-col-hidden-mobile');
+        $('wb-col-preview').classList.add('wb-col-hidden-mobile');
+        $('btn-wb-tab-cfg').className = 'btn btn-primary';
+        $('btn-wb-tab-preview').className = 'btn';
+      });
+      $('btn-wb-tab-preview').addEventListener('click', () => {
+        $('wb-col-preview').classList.remove('wb-col-hidden-mobile');
+        $('wb-col-config').classList.add('wb-col-hidden-mobile');
+        $('btn-wb-tab-preview').className = 'btn btn-primary';
+        $('btn-wb-tab-cfg').className = 'btn';
+      });
+
+      $('btn-save-export-defaults').addEventListener('click', async () => {
+        try {
+          const res = await apiAction('save_config', { patch: { export_defaults: collectWorkbenchOptions() } });
+          state.config = res.config;
+          toast('已保存为默认导出配置', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      $('btn-wb-download').addEventListener('click', async () => {
+        const btn = $('btn-wb-download');
+        btn.disabled = true;
+        try {
+          const res = await apiAction('download_export', {
+            source_id: state.wb.sourceId,
+            rel_paths: state.wb.relPaths,
+            uploaded_ids: state.wb.uploadedIds,
+            merge_dedupe: $('wb-merge-dedupe').checked,
+            merged_name: $('wb-merged-name').value.trim(),
+            options: collectWorkbenchOptions(),
+            slice_start: $('opt-slice-start').value.trim(),
+            slice_end: $('opt-slice-end').value.trim(),
+            speaker_overrides: state.wb.speakerOverrides,
+          }, 180000);
+          await triggerDownload(res.download);
+          toast(res.notice || ('已开始下载 ' + res.download.filename), res.notice ? 'warning' : 'success');
+        } catch (err) { toast(err.message, 'error'); }
+        finally { btn.disabled = false; }
+      });
+
+      $('btn-wb-dl-merged').addEventListener('click', async () => {
+        try {
+          const res = await apiAction('download_merged_olivadicelog', {
+            source_id: state.wb.sourceId,
+            rel_paths: state.wb.relPaths,
+            uploaded_ids: state.wb.uploadedIds,
+            merge_dedupe: $('wb-merge-dedupe').checked,
+            merged_name: $('wb-merged-name').value.trim(),
+          }, 180000);
+          await triggerDownload(res.download);
+          toast('已下载合并后的 ' + res.download.filename, 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      $('btn-wb-upload').addEventListener('click', () => {
+        const isMerged = (state.wb.relPaths.length + state.wb.uploadedIds.length) > 1;
+        openUploadModal({
+          displayTitle: (state.wb.summary && state.wb.summary.log_name) || '导出日志',
+          defaultCustomName: isMerged ? $('wb-merged-name').value.trim() : '',
+          payload: {
+            source_id: state.wb.sourceId,
+            rel_paths: state.wb.relPaths,
+            uploaded_ids: state.wb.uploadedIds,
+            merge_dedupe: $('wb-merge-dedupe').checked,
+            merged_name: $('wb-merged-name').value.trim(),
+          },
+        });
+      });
+
+      // 工作台本地拖放 .olivadicelog
+      async function handleLocalOlivaFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        const ids = [];
+        for (const f of files) {
+          try {
+            const res = await uploadLocalFile(f, 'olivadicelog');
+            ids.push(res.file_id);
+          } catch (err) {
+            toast(f.name + ': ' + err.message, 'error');
+          }
+        }
+        if (ids.length) openInWorkbench({ relPaths: [], uploadedIds: ids, carryTimeSlice: false });
+      }
+      $('btn-wb-pick-local').addEventListener('click', () => $('wb-local-input').click());
+      $('wb-local-input').addEventListener('change', (e) => { handleLocalOlivaFiles(e.target.files); e.target.value = ''; });
+      bindDropZone($('wb-drop-zone'), handleLocalOlivaFiles);
+
+      // DOC 转换页事件
+      function bindDropZone(el, handler) {
+        el.addEventListener('click', () => {
+          if (el.id === 'doc-drop-zone') $('doc-file-input').click();
+          else if (el.id === 'wb-drop-zone') $('wb-local-input').click();
+        });
+        el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('dragover'); });
+        el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+        el.addEventListener('drop', (e) => {
+          e.preventDefault();
+          el.classList.remove('dragover');
+          handler(e.dataTransfer.files);
+        });
+      }
+      $('btn-doc-pick').addEventListener('click', () => $('doc-file-input').click());
+      $('doc-file-input').addEventListener('change', (e) => { handleDocFiles(e.target.files); e.target.value = ''; });
+      bindDropZone($('doc-drop-zone'), handleDocFiles);
+      $('btn-doc-clear').addEventListener('click', () => { state.docQueue = []; renderDocQueue(); });
+      $('doc-queue').addEventListener('click', (e) => {
+        const prevBtn = e.target.closest('.doc-act-prev');
+        if (prevBtn) { previewDocItem(Number(prevBtn.dataset.idx)); return; }
+        const delBtn = e.target.closest('.doc-act-del');
+        if (delBtn) { state.docQueue.splice(Number(delBtn.dataset.idx), 1); renderDocQueue(); }
+      });
+      ['doc-fmt', 'doc-time-fmt', 'doc-md-color', 'doc-txt-style', 'doc-merge', 'doc-strip-rp', 'doc-show-id', 'doc-frontmatter', 'doc-hardbreak', 'doc-escape', 'doc-suffix'].forEach((id) => {
+        $(id).addEventListener('change', () => { if (state.docQueue.length) previewDocItem(0); });
+      });
+      $('btn-doc-convert').addEventListener('click', async () => {
+        if (!state.docQueue.length) return;
+        const btn = $('btn-doc-convert');
+        btn.disabled = true;
+        try {
+          const res = await apiAction('batch_export_zip', {
+            uploaded_ids: state.docQueue.map((x) => x.file_id),
+            options: collectDocOptions(),
+          }, 180000);
+          await triggerDownload(res.download);
+          toast('转换完成，已开始下载 ' + res.download.filename, 'success');
+        } catch (err) { toast(err.message, 'error'); }
+        finally { btn.disabled = false; }
+      });
+
+      // 上传与链接页事件
+      $('btn-add-target').addEventListener('click', () => openTargetModal(-1));
+      $('btn-reset-targets').addEventListener('click', async () => {
+        if (!window.confirm('确认恢复上传目标为青果官方默认配置（含青果渲染器 + Freecell Log Studio）？')) return;
+        try {
+          const res = await apiAction('reset_upload_defaults');
+          state.config = res.config;
+          renderUploadPage();
+          toast('已恢复青果默认上传目标', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      $('upload-targets-list').addEventListener('click', async (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const idx = Number(btn.dataset.idx);
+        const list = state.config.upload_targets.slice();
+        if (btn.classList.contains('tgt-act-edit')) {
+          openTargetModal(idx);
+        } else if (btn.classList.contains('tgt-act-toggle')) {
+          try {
+            list[idx] = Object.assign({}, list[idx], { enabled: !list[idx].enabled });
+            const res = await apiAction('save_config', { patch: { upload_targets: list } });
+            state.config = res.config;
+            renderUploadPage();
+          } catch (err) { toast(err.message, 'error'); }
+        } else if (btn.classList.contains('tgt-act-del')) {
+          if (!window.confirm('确认删除上传目标「' + list[idx].name + '」？')) return;
+          try {
+            list.splice(idx, 1);
+            const res = await apiAction('save_config', { patch: { upload_targets: list } });
+            state.config = res.config;
+            renderUploadPage();
+            toast('已删除上传目标', 'success');
+          } catch (err) { toast(err.message, 'error'); }
+        }
+      });
+
+      $('btn-add-global-link').addEventListener('click', () => addLinkRow($('global-links-list'), '', ''));
+      $('btn-save-global-links').addEventListener('click', async () => {
+        try {
+          const links = readLinkRows($('global-links-list'));
+          const res = await apiAction('save_config', { patch: { global_viewer_links: links } });
+          state.config = res.config;
+          renderUploadPage();
+          toast('已保存全局跳转链接', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+      $('btn-clear-history').addEventListener('click', async () => {
+        if (!window.confirm('确认清空全部上传历史记录？')) return;
+        try {
+          await apiAction('clear_upload_history');
+          state.config.upload_history = [];
+          renderUploadPage();
+          toast('上传历史已清空', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      // 目标编辑弹窗
+      $('btn-preset-oliva').addEventListener('click', () => addLinkRow($('tgt-links-editor'), '青果在线日志渲染器', 'https://logrender.dice.center/#2-{encoded_name}'));
+      $('btn-preset-freecell').addEventListener('click', () => addLinkRow($('tgt-links-editor'), 'Freecell Log Studio', 'https://freecellraid.github.io/Freecell-log-studio/#source=oliva&id={encoded_name}'));
+      $('btn-preset-freecell-url').addEventListener('click', () => addLinkRow($('tgt-links-editor'), 'Freecell（直链导入）', 'https://freecellraid.github.io/Freecell-log-studio/#source=url&url={encoded_response_url}&format=standard-adapter'));
+      $('btn-add-tgt-link').addEventListener('click', () => addLinkRow($('tgt-links-editor'), '', ''));
+      const closeTargetModal = () => $('target-modal').classList.add('hidden');
+      $('btn-close-target-modal').addEventListener('click', closeTargetModal);
+      $('btn-cancel-target-modal').addEventListener('click', closeTargetModal);
+      $('btn-save-target-modal').addEventListener('click', async () => {
+        let headersObj = {};
+        let extraObj = {};
+        try {
+          headersObj = JSON.parse($('tgt-headers').value.trim() || '{}');
+          extraObj = JSON.parse($('tgt-extra').value.trim() || '{}');
+          if (!headersObj || Array.isArray(headersObj) || typeof headersObj !== 'object' ||
+              !extraObj || Array.isArray(extraObj) || typeof extraObj !== 'object') {
+            throw new Error('not object');
+          }
+        } catch (e) {
+          toast('请求头与额外字段必须是合法的 JSON 对象（如 {"Key": "Value"}）', 'error');
+          return;
+        }
+        const url = $('tgt-url').value.trim();
+        if (!url.startsWith('http://') && !url.startsWith('https://')) {
+          toast('上传地址必须以 http:// 或 https:// 开头', 'error');
+          return;
+        }
+        const idx = state.editingTargetIndex;
+        const list = (state.config.upload_targets || []).slice();
+        const existingId = idx >= 0 ? list[idx].id : '';
+        const item = {
+          id: existingId,
+          name: $('tgt-name').value.trim() || '自定义目标',
+          method: $('tgt-method').value,
+          upload_url: url,
+          file_field: $('tgt-file-field').value.trim() || 'file',
+          name_field: $('tgt-name-field').value.trim(),
+          timeout_sec: Number($('tgt-timeout').value) || 60,
+          retry_count: Number($('tgt-retry').value) || 3,
+          response_url_path: $('tgt-resp-path').value.trim(),
+          headers: headersObj,
+          extra_fields: extraObj,
+          enabled: $('tgt-enabled').checked,
+          use_system_proxy: $('tgt-proxy').checked,
+          viewer_links: readLinkRows($('tgt-links-editor')),
+        };
+        if (idx >= 0) list[idx] = item;
+        else list.push(item);
+        try {
+          const res = await apiAction('save_config', { patch: { upload_targets: list } });
+          state.config = res.config;
+          renderUploadPage();
+          closeTargetModal();
+          toast('上传目标已保存', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      // 上传执行弹窗
+      const closeUploadModal = () => $('upload-modal').classList.add('hidden');
+      $('btn-close-upload-modal').addEventListener('click', closeUploadModal);
+      $('btn-cancel-upload-modal').addEventListener('click', closeUploadModal);
+      $('btn-exec-upload').addEventListener('click', executeUpload);
+
+      // 复制链接按钮委托（弹窗 + 历史页）
+      document.body.addEventListener('click', (e) => {
+        const btn = e.target.closest('.copy-url-btn');
+        if (btn && btn.dataset.url) copyText(btn.dataset.url);
+      });
+
+      // 设置页数据源
+      $('btn-add-ext-source').addEventListener('click', () => addExtSourceRow('', '', ''));
+      $('btn-save-sources').addEventListener('click', async () => {
+        const rows = [];
+        $('ext-sources-list').querySelectorAll('.ext-source-row').forEach((row) => {
+          const path = row.querySelector('.ext-path').value.trim();
+          const name = row.querySelector('.ext-name').value.trim();
+          if (path) rows.push({ id: row.dataset.sid || '', name: name || path, path: path });
+        });
+        try {
+          const res = await apiAction('save_config', { patch: { extra_sources: rows } });
+          state.config = res.config;
+          state.sources = res.sources || state.sources;
+          renderSourceSelect();
+          renderSettingsSources();
+          toast('数据源配置已保存', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+      });
+
+      bootstrap();
+    })();
+  </script>
+</body>
+</html>

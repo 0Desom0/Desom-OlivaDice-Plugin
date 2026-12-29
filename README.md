@@ -55,6 +55,7 @@
   * `QQBotMenuPanel` -- QQ 官方机器人自定义菜单与指令面板管理，支持 WebUI 编辑预览及四个场景的独立或统一配置。论坛发布地址：https://forum.olivos.run/d/933-qq-qqbotmenupanel
   * `QQOfficialConsole` -- QQ 官方机器人控制台 — 像 QQ 一样收发消息。论坛发布地址：https://forum.olivos.run/d/944-qq-qq
   * `QQOfficialLookup` -- QQ 官方机器人纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像比对及只读生成引继码。论坛发布地址：暂未发布
+  * `OlivaDiceLogExporter` -- 面向骰主的纯 WebUI 青果日志检索、合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换工具。论坛发布地址：暂未发布
 
 ### 📚示例
   * `OlivaDice插件模板` -- 一个自用的，用于规则类插件的插件模板，论坛发布地址：https://forum.olivos.run/d/833-olivadicecoregui
