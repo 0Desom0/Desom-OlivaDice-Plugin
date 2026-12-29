@@ -176,8 +176,8 @@ class ExporterBridge:
                     source_path=str(file_path),
                 )
             else:
-                parsed = log_parser.parse_olivadicelog_text(
-                    raw.decode('utf-8', errors='replace'),
+                parsed = log_parser.parse_olivadicelog_bytes(
+                    raw,
                     filename=file_path.name,
                     source_path=str(file_path),
                 )
@@ -476,12 +476,22 @@ class ExporterBridge:
 
         if action == 'bootstrap':
             cfg = self.store.load()
-            return {
+            sources = self.list_sources()
+            resp: dict[str, Any] = {
                 'version': APP_VERSION,
-                'sources': self.list_sources(),
+                'sources': sources,
                 'config': cfg,
                 'default_palette': list(config_store.DEFAULT_PALETTE),
             }
+            if data.get('include_initial_search'):
+                live_src = sources[0]
+                resp['initial_search'] = self.index_mgr.search(
+                    Path(live_src['path']),
+                    page=1,
+                    page_size=int(data.get('page_size') or 30),
+                    force_refresh=False,
+                )
+            return resp
 
         if action == 'get_help':
             return {'version': APP_VERSION, 'markdown': HELP_MARKDOWN}
@@ -703,6 +713,8 @@ class ExporterBridge:
             file_path = self.index_mgr.resolve_log_file(Path(src['path']), rel_path)
             uid = log_parser.parse_log_filename(file_path.name)[0]
             res = exporter.generate_and_write_trpglog_safe(file_path, log_uuid=uid)
+            if res['written']:
+                self.index_mgr.invalidate_dir_snapshot(file_path.parent)
             return {
                 'trpglog_path': res['trpglog_path'],
                 'written': res['written'],
@@ -735,6 +747,8 @@ class ExporterBridge:
                 trpg_res = exporter.generate_and_write_trpglog_safe(src_path, log_uuid=uid)
                 trpg_bytes = trpg_res['bytes']
                 written = trpg_res['written']
+                if written:
+                    self.index_mgr.invalidate_dir_snapshot(src_path.parent)
                 write_notice = trpg_res['notice']
                 upload_name = src_path.stem
                 log_name = parsed.get('log_name') or 'default'

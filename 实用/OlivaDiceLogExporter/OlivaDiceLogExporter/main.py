@@ -64,7 +64,7 @@ def _get_runtime() -> tuple[config_store.ConfigStore, log_index.LogIndexManager,
     with _guard:
         if _runtime is None:
             store = config_store.ConfigStore()
-            idx_mgr = log_index.LogIndexManager()
+            idx_mgr = log_index.LogIndexManager(cache_db_path=log_index.DEFAULT_INDEX_CACHE_DB)
             br = bridge.ExporterBridge(store, idx_mgr)
             _runtime = (store, idx_mgr, br)
         return _runtime
@@ -103,6 +103,10 @@ class Event:
 
     def init_after(plugin_event, Proc):
         _restore_opk_webui(Proc)
+        try:
+            _get_runtime()[1].warm_directory_async(log_index.resolve_live_log_dir())
+        except Exception:
+            _log.exception('后台预热日志索引失败')
         if Proc is not None:
             Proc.log(2, f'{NAMESPACE}: 已接入 OlivOS WebUI 日志导出管理页面')
 
@@ -137,3 +141,4 @@ class Event:
         with _guard:
             if _runtime is not None:
                 _runtime[2].clear_transfers()
+                _runtime[1].close()

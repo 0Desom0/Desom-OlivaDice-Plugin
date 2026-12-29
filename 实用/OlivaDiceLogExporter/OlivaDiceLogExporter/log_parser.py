@@ -255,15 +255,15 @@ def _coerce_timestamp(raw: Any) -> float | None:
     return None
 
 
-def parse_olivadicelog_text(
-    text: str,
+def _parse_olivadicelog_lines(
+    raw_lines: list[Any],
     *,
     filename: str = '',
     uuid_hint: str = '',
     log_name_hint: str = '',
     source_path: str = '',
 ) -> dict[str, Any]:
-    """解析 JSONL 格式 .olivadicelog 文本为统一结构化模型，兼容 3.0.54 全部字段与历史格式。"""
+    """统一核心解析循环：同时支持 bytes 行与 str 行，减少大日志解码与临时字符串分配开销。"""
     parsed_uuid, parsed_name, _ = parse_log_filename(filename) if filename else ('', '', '')
     log_uuid = uuid_hint or parsed_uuid
     log_name = log_name_hint or parsed_name or 'untitled'
@@ -281,21 +281,23 @@ def parse_olivadicelog_text(
     speakers: dict[str, dict[str, Any]] = {}
     has_virtual_id = False
     has_private_reply = False
+    loads = json.loads
 
-    for line_num, raw_line in enumerate(text.splitlines(), start=1):
+    for line_num, raw_line in enumerate(raw_lines, start=1):
         line = raw_line.strip()
         if not line:
             continue
         try:
-            obj = json.loads(line)
+            obj = loads(line)
         except ValueError as exc:
-            warnings.append({'line': line_num, 'reason': f'JSON 解析失败: {exc}', 'preview': line[:80]})
+            preview = line[:80].decode('utf-8', errors='replace') if isinstance(line, bytes) else line[:80]
+            warnings.append({'line': line_num, 'reason': f'JSON 解析失败: {exc}', 'preview': preview})
             continue
         if not isinstance(obj, dict):
-            warnings.append({'line': line_num, 'reason': '记录不是 JSON 对象', 'preview': line[:80]})
+            preview = line[:80].decode('utf-8', errors='replace') if isinstance(line, bytes) else line[:80]
+            warnings.append({'line': line_num, 'reason': '记录不是 JSON 对象', 'preview': preview})
             continue
         if not obj:
-            # .log stop 在坏文件兜底时会写入 {}
             continue
 
         rec_type = obj.get('type')
@@ -308,33 +310,66 @@ def parse_olivadicelog_text(
                 pass
             continue
 
-        dect = obj.get('dect') if isinstance(obj.get('dect'), dict) else {}
-        sender = obj.get('sender') if isinstance(obj.get('sender'), dict) else {}
-        ts = _coerce_timestamp(obj.get('time'))
-        deleted = bool(obj.get('deleted', False))
+        raw_t = obj.get('time')
+        if type(raw_t) is int or type(raw_t) is float:
+            ts: float | None = float(raw_t) if raw_t > 0 else None
+        else:
+            ts = _coerce_timestamp(raw_t)
+
+        deleted = obj.get('deleted') is True
         if deleted:
             deleted_count += 1
 
+        dect = obj.get('dect')
+        if not isinstance(dect, dict):
+            dect = {}
+        sender = obj.get('sender')
+        if not isinstance(sender, dict):
+            sender = {}
+
         sender_id_raw = sender.get('id')
-        sender_id = '' if sender_id_raw is None else str(sender_id_raw)
-        sender_name = str(sender.get('name', 'N/A'))
-        id_type = str(sender.get('id_type') or '')
+        if sender_id_raw is None:
+            sender_id = ''
+        elif type(sender_id_raw) is str:
+            sender_id = sender_id_raw
+        else:
+            sender_id = str(sender_id_raw)
+
+        sname_raw = sender.get('name', 'N/A')
+        sender_name = sname_raw if type(sname_raw) is str else str(sname_raw)
+        id_type_raw = sender.get('id_type')
+        id_type = id_type_raw if type(id_type_raw) is str else (str(id_type_raw) if id_type_raw else '')
         source_id_raw = sender.get('source_id')
-        source_id = '' if source_id_raw is None else str(source_id_raw)
+        source_id = (
+            '' if source_id_raw is None else (source_id_raw if type(source_id_raw) is str else str(source_id_raw))
+        )
         is_virtual = id_type == 'forward_virtual' or sender_id.endswith('VIRTUALID')
         if is_virtual:
             has_virtual_id = True
 
-        entry_type = str(rec_type or 'recv')
+        entry_type = rec_type if type(rec_type) is str and rec_type else (str(rec_type) if rec_type else 'recv')
         if entry_type == 'reply_private':
             has_private_reply = True
 
-        dect_host = '' if dect.get('host_id') is None else str(dect.get('host_id'))
-        dect_group = '' if dect.get('group_id') is None else str(dect.get('group_id'))
-        dect_user = '' if dect.get('user_id') is None else str(dect.get('user_id'))
-        msg_id = '' if obj.get('message_id') is None else str(obj.get('message_id'))
-        msg_ref_idx = '' if obj.get('message_ref_idx') is None else str(obj.get('message_ref_idx'))
-        message = '' if obj.get('message') is None else str(obj.get('message'))
+        dect_host_raw = dect.get('host_id')
+        dect_host = (
+            '' if dect_host_raw is None else (dect_host_raw if type(dect_host_raw) is str else str(dect_host_raw))
+        )
+        dect_group_raw = dect.get('group_id')
+        dect_group = (
+            '' if dect_group_raw is None else (dect_group_raw if type(dect_group_raw) is str else str(dect_group_raw))
+        )
+        dect_user_raw = dect.get('user_id')
+        dect_user = (
+            '' if dect_user_raw is None else (dect_user_raw if type(dect_user_raw) is str else str(dect_user_raw))
+        )
+
+        msg_id_raw = obj.get('message_id')
+        msg_id = '' if msg_id_raw is None else (msg_id_raw if type(msg_id_raw) is str else str(msg_id_raw))
+        msg_ref_raw = obj.get('message_ref_idx')
+        msg_ref_idx = '' if msg_ref_raw is None else (msg_ref_raw if type(msg_ref_raw) is str else str(msg_ref_raw))
+        msg_raw = obj.get('message')
+        message = '' if msg_raw is None else (msg_raw if type(msg_raw) is str else str(msg_raw))
 
         if dect_group and dect_group not in group_set:
             group_set.add(dect_group)
@@ -351,8 +386,9 @@ def parse_olivadicelog_text(
 
         is_bot = entry_type in ('reply', 'reply_private', 'send_group')
         spk_key = sender_id or f'name:{sender_name}'
-        if spk_key not in speakers:
-            speakers[spk_key] = {
+        spk = speakers.get(spk_key)
+        if spk is None:
+            spk = {
                 'key': spk_key,
                 'id': sender_id,
                 'name': sender_name,
@@ -363,7 +399,7 @@ def parse_olivadicelog_text(
                 'count': 0,
                 'color': '',
             }
-        spk = speakers[spk_key]
+            speakers[spk_key] = spk
         if not deleted:
             spk['count'] += 1
         if sender_name and sender_name not in spk['names']:
@@ -424,6 +460,42 @@ def parse_olivadicelog_text(
         'warnings': warnings,
         'stats': None,
     }
+
+
+def parse_olivadicelog_bytes(
+    raw_bytes: bytes,
+    *,
+    filename: str = '',
+    uuid_hint: str = '',
+    log_name_hint: str = '',
+    source_path: str = '',
+) -> dict[str, Any]:
+    """直接按字节行解析 .olivadicelog，免去整文件 UTF-8 拷贝以加速大文件打开。"""
+    return _parse_olivadicelog_lines(
+        raw_bytes.splitlines(),
+        filename=filename,
+        uuid_hint=uuid_hint,
+        log_name_hint=log_name_hint,
+        source_path=source_path,
+    )
+
+
+def parse_olivadicelog_text(
+    text: str,
+    *,
+    filename: str = '',
+    uuid_hint: str = '',
+    log_name_hint: str = '',
+    source_path: str = '',
+) -> dict[str, Any]:
+    """解析 JSONL 格式 .olivadicelog 文本为统一结构化模型，兼容 3.0.54 全部字段与历史格式。"""
+    return _parse_olivadicelog_lines(
+        text.splitlines(),
+        filename=filename,
+        uuid_hint=uuid_hint,
+        log_name_hint=log_name_hint,
+        source_path=source_path,
+    )
 
 
 def _parse_trpglog_datetime(raw: str) -> float | None:

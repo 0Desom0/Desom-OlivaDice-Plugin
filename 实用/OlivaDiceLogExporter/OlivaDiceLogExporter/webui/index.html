@@ -1662,9 +1662,30 @@
       }
 
       /* ---------- 启动与数据源 ---------- */
+      let indexPollTimer = null;
+
+      function scheduleIndexPoll(indexing) {
+        if (indexPollTimer) {
+          window.clearTimeout(indexPollTimer);
+          indexPollTimer = null;
+        }
+        if (!indexing || !indexing.active) return;
+        indexPollTimer = window.setTimeout(() => {
+          indexPollTimer = null;
+          if (!state.visible) {
+            scheduleIndexPoll(indexing);
+            return;
+          }
+          runSearch(state.search.page, false);
+        }, 1600);
+      }
+
       async function bootstrap() {
         try {
-          const data = await apiAction('bootstrap');
+          const data = await apiAction('bootstrap', {
+            include_initial_search: true,
+            page_size: state.search.pageSize,
+          });
           state.version = data.version || '';
           state.sources = data.sources || [];
           state.config = data.config;
@@ -1675,7 +1696,11 @@
           applyOptionsToWorkbench(state.config.export_defaults);
           renderSettingsSources();
           renderUploadPage();
-          await runSearch(1, false);
+          if (data.initial_search) {
+            applySearchResult(data.initial_search);
+          } else {
+            await runSearch(1, false);
+          }
         } catch (err) {
           $('status-metrics').innerHTML = '<span class="metric-pill" style="color:var(--status-error);">' + escHtml(err.message) + '</span>';
           toast(err.message, 'error');
@@ -1725,27 +1750,37 @@
         };
       }
 
+      function applySearchResult(res) {
+        state.search.page = res.page;
+        state.search.total = res.total;
+        state.search.totalPages = res.total_pages;
+        state.search.items = res.items || [];
+        state.search.items.forEach((it) => state.search.itemCache.set(state.sourceId + ':' + it.rel_path, it));
+        const idxInfo = res.indexing || {};
+        const idxPill = idxInfo.active
+          ? '<span class="metric-pill" style="color:var(--status-warning);">后台索引中 <strong>' + (idxInfo.done || 0) + ' / ' + (idxInfo.total || 0) + '</strong>…</span>'
+          : '';
+        $('status-metrics').innerHTML =
+          '<span class="metric-pill">日志 <strong>' + res.all_count + '</strong> 份</span>' +
+          '<span class="metric-pill">有效消息 <strong>' + res.all_messages + '</strong> 条</span>' +
+          '<span class="metric-pill">已有 trpglog <strong>' + res.all_trpglog + '</strong></span>' +
+          '<span class="metric-pill">含统计 <strong>' + res.all_status + '</strong></span>' +
+          idxPill;
+
+        const pr = res.parsed_time_range || {};
+        if (pr.start_text || pr.end_text) {
+          $('parsed-range-hint').textContent = '解析区间：' + (pr.start_text || '不限') + ' ~ ' + (pr.end_text || '不限');
+        } else {
+          $('parsed-range-hint').textContent = '';
+        }
+        renderLogList();
+        scheduleIndexPoll(idxInfo);
+      }
+
       async function runSearch(page, forceRefresh) {
         try {
           const res = await apiAction('search_logs', getSearchParams(page, forceRefresh));
-          state.search.page = res.page;
-          state.search.total = res.total;
-          state.search.totalPages = res.total_pages;
-          state.search.items = res.items || [];
-          state.search.items.forEach((it) => state.search.itemCache.set(state.sourceId + ':' + it.rel_path, it));
-          $('status-metrics').innerHTML =
-            '<span class="metric-pill">日志 <strong>' + res.all_count + '</strong> 份</span>' +
-            '<span class="metric-pill">有效消息 <strong>' + res.all_messages + '</strong> 条</span>' +
-            '<span class="metric-pill">已有 trpglog <strong>' + res.all_trpglog + '</strong></span>' +
-            '<span class="metric-pill">含统计 <strong>' + res.all_status + '</strong></span>';
-
-          const pr = res.parsed_time_range || {};
-          if (pr.start_text || pr.end_text) {
-            $('parsed-range-hint').textContent = '解析区间：' + (pr.start_text || '不限') + ' ~ ' + (pr.end_text || '不限');
-          } else {
-            $('parsed-range-hint').textContent = '';
-          }
-          renderLogList();
+          applySearchResult(res);
           return true;
         } catch (err) {
           toast(err.message, 'error');
@@ -1774,6 +1809,9 @@
             if (item.has_private_reply) badges.push('<span class="badge">暗骰</span>');
             if (item.bad_lines > 0) badges.push('<span class="badge badge-error">异常行 ' + item.bad_lines + '</span>');
 
+            const linesHtml = item.provisional
+              ? '<span style="color:var(--muted-fg);">索引中…</span>'
+              : ('<strong>' + item.active_lines + '</strong> 条' + (item.deleted_lines ? ' <span style="color:var(--muted-fg);font-size:11.5px;">(撤回 ' + item.deleted_lines + ')</span>' : ''));
             const tr = document.createElement('tr');
             tr.innerHTML =
               '<td><input type="checkbox" class="row-chk" data-rel="' + escHtml(item.rel_path) + '"' + (checked ? ' checked' : '') + '></td>' +
@@ -1782,7 +1820,7 @@
               (item.group_ids.length ? '<div style="font-size:11.5px;color:var(--muted-fg);">群: ' + escHtml(item.group_ids.join(', ')) + '</div>' : '') +
               '</td>' +
               '<td class="mono" style="font-size:12px;">' + escHtml(item.first_time_text || '—') + '<br><span style="color:var(--muted-fg);">' + escHtml(item.last_time_text || '') + '</span></td>' +
-              '<td><div><strong>' + item.active_lines + '</strong> 条' + (item.deleted_lines ? ' <span style="color:var(--muted-fg);font-size:11.5px;">(撤回 ' + item.deleted_lines + ')</span>' : '') + '</div>' +
+              '<td><div>' + linesHtml + '</div>' +
               '<div style="font-size:12px;color:var(--muted-fg);">' + escHtml(item.duration_text) + ' · ' + formatSize(item.file_size) + '</div></td>' +
               '<td><div class="chip-row">' + (badges.join('') || '<span class="badge">普通</span>') + '</div></td>' +
               '<td><div class="row-actions">' +
@@ -2760,19 +2798,21 @@
         btn.disabled = true;
         if (icon) icon.classList.add('is-spinning');
         try {
-          const boot = await apiAction('bootstrap');
-          state.sources = boot.sources || state.sources;
-          state.config = boot.config || state.config;
-          renderSourceSelect();
-          renderSettingsSources();
-          if (state.view === 'upload') renderUploadPage();
+          if (state.view === 'upload' || state.view === 'settings') {
+            const boot = await apiAction('bootstrap');
+            state.sources = boot.sources || state.sources;
+            state.config = boot.config || state.config;
+            renderSourceSelect();
+            renderSettingsSources();
+            if (state.view === 'upload') renderUploadPage();
+          }
           const ok = await runSearch(state.search.page, true);
           if (!ok) return;
           if (state.view === 'workbench' && state.wb.queue.length) {
             await refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: true, forceRefresh: true });
             toast('已刷新当前工作台日志与目录索引', 'success');
           } else {
-            toast('已刷新日志索引（命中 ' + state.search.total + ' 份）', 'success');
+            toast('已增量刷新日志索引（命中 ' + state.search.total + ' 份）', 'success');
           }
         } catch (err) {
           toast('刷新失败：' + err.message, 'error');

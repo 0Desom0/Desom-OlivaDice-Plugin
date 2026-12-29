@@ -941,3 +941,90 @@ def test_500k_entries_paged_preview_and_merge_performance(tmp_path: Path):
     assert t_mid < 0.05
     assert t_last < 0.05
     assert t_bridge_jump < 0.05
+
+
+def test_persistent_sqlite_index_and_single_rtt_bootstrap(tmp_path: Path):
+    """验证 SQLite 持久化索引在插件重载后免重扫、force_refresh 仅增量重扫改动文件、bootstrap 单 RTT 直出首屏。"""
+    log_dir = tmp_path / 'logs'
+    log_dir.mkdir()
+    uid1 = '88888888-8888-4888-8888-888888888888'
+    f1 = log_dir / f'log_{uid1}_缓存测试.olivadicelog'
+    f1.write_text(_sample_jsonl(), encoding='utf-8')
+    db_path = tmp_path / 'data' / 'index_cache.sqlite3'
+
+    # 1. 首次扫描并落盘 SQLite（顺带覆盖空字符串 sender.id / group_id / host_id 与含花括号昵称边界）
+    uid_edge = '88888888-8888-4888-8888-888888888889'
+    f_edge = log_dir / f'log_{uid_edge}_空ID边界.olivadicelog'
+    f_edge.write_text(
+        '\n'.join(
+            [
+                json.dumps(
+                    {
+                        'time': 1768716510,
+                        'type': 'recv',
+                        'message_id': 'm-empty-id',
+                        'deleted': False,
+                        'dect': {'host_id': '', 'group_id': '', 'user_id': ''},
+                        'sender': {'id': '', 'name': '空ID{花括号}角色'},
+                        'message': '空ID测试正文',
+                    },
+                    ensure_ascii=False,
+                ),
+                json.dumps(
+                    {
+                        'time': 1768716520,
+                        'type': 'recv',
+                        'message_id': 'm-del-after',
+                        'dect': {'host_id': None, 'group_id': '12345', 'user_id': '9'},
+                        'sender': {'id': '9', 'name': '撤回角色'},
+                        'message': '被撤回在末尾标记',
+                        'deleted': True,
+                    },
+                    ensure_ascii=False,
+                ),
+            ]
+        )
+        + '\n',
+        encoding='utf-8',
+    )
+
+    mgr1 = log_index.LogIndexManager(cache_db_path=db_path)
+    res1 = mgr1.search(log_dir, page=1, page_size=30)
+    assert res1['total'] == 2
+    by_uid = {it['uuid']: it for it in res1['items']}
+    assert by_uid[uid1]['active_lines'] == 7
+    assert by_uid[uid_edge]['active_lines'] == 1
+    assert by_uid[uid_edge]['deleted_lines'] == 1
+    assert by_uid[uid_edge]['group_ids'] == ['12345']
+    assert by_uid[uid_edge]['host_ids'] == []
+    assert '空ID{花括号}角色' in by_uid[uid_edge]['speaker_names']
+    mgr1.close()
+    assert db_path.is_file()
+
+    # 2. 模拟插件重载：新建 LogIndexManager，未改动文件绝不触发 _scan_single_olivadicelog（即使 force_refresh=True）
+    mgr2 = log_index.LogIndexManager(cache_db_path=db_path)
+    with mock.patch.object(
+        log_index,
+        '_scan_single_olivadicelog',
+        side_effect=AssertionError('未变更文件不应重新扫描磁盘'),
+    ):
+        res2 = mgr2.search(log_dir, page=1, page_size=30, force_refresh=True)
+        assert res2['total'] == 2
+        by_uid2 = {it['uuid']: it for it in res2['items']}
+        assert by_uid2[uid1]['active_lines'] == 7
+        assert by_uid2[uid1]['log_name'] == '缓存测试'
+        assert by_uid2[uid_edge]['active_lines'] == 1
+
+    # 3. bootstrap 单 RTT 直出 initial_search
+    store = config_store.ConfigStore(tmp_path / 'data')
+    br = bridge.ExporterBridge(store, mgr2, live_dir_resolver=lambda: log_dir)
+    boot = br.dispatch(
+        None,
+        bridge.EVENT_REQUEST,
+        {'action': 'bootstrap', 'include_initial_search': True, 'page_size': 30},
+        {'session': 's-boot', 'request_id': 'rb1'},
+    )
+    assert 'initial_search' in boot
+    assert boot['initial_search']['total'] == 2
+    assert {it['uuid'] for it in boot['initial_search']['items']} == {uid1, uid_edge}
+    mgr2.close()
