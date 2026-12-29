@@ -778,3 +778,68 @@ def test_sourcery_audit_bug_regressions(tmp_path):
     second = verifier.fetch_avatar(url)
     assert second['ok'] is True
     assert calls['n'] == 2
+
+
+def test_perf_stats_meta_cache_batch_union_and_search_paging(tmp_path):
+    """验证 meta.stats_json 缓存、批量 openid 查询、覆盖索引、分页缓存命中及 close() 干净收口。"""
+    env = _make_sample_oliva_dir(tmp_path)
+    u_store = union_store.UnionStore(
+        db_path=tmp_path / 'data' / 'union_map.sqlite3',
+        lock_probe=lambda: False,
+        config_probe=lambda: None,
+    )
+    u_store.record_union(env['old_bot'], env['oid_alice'], 'UNION_ALICE_001', nickname='小爱', seen_at=1760000200)
+    u_store.record_union(env['old_bot'], env['oid_bob'], 'UNION_BOB_001', nickname='鲍勃', seen_at=1760000300)
+    u_store.flush()
+
+    # 1. 验证 idx_union_by_openid 索引存在且 query_by_openids 一次查出多条
+    conn_u = sqlite3.connect(str(tmp_path / 'data' / 'union_map.sqlite3'))
+    idx_names = {r[0] for r in conn_u.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    conn_u.close()
+    assert 'idx_union_by_openid' in idx_names
+    batch_rows = u_store.query_by_openids([env['oid_alice'], env['oid_bob']])
+    assert {r['openid'] for r in batch_rows} == {env['oid_alice'], env['oid_bob']}
+
+    # 2. 刷新索引应写入 meta.stats_json 并建立覆盖索引
+    src = lookup_index.DataSource(
+        source_id='live',
+        name='当前实例',
+        oliva_dir=env['oliva_dir'],
+        qq_sqlite_path=env['qq_sqlite'],
+        bot_self_path=env['bot_self'],
+        is_live=True,
+    )
+    mgr = lookup_index.LookupIndexManager(cache_dir=tmp_path / 'cache', union_db=u_store)
+    mgr.refresh(src)
+    conn_i = sqlite3.connect(str(mgr.index_path(src)))
+    i_indexes = {r[0] for r in conn_i.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    stats_row = conn_i.execute("SELECT value FROM meta WHERE key='stats_json'").fetchone()
+    plan_card = [
+        r[3]
+        for r in conn_i.execute(
+            'EXPLAIN QUERY PLAN SELECT pc_hash, card_name FROM pc_cards WHERE card_name_lower LIKE ?',
+            ('%艾%',),
+        )
+    ]
+    conn_i.close()
+    assert 'idx_pc_cards_name_cover' in i_indexes
+    assert 'idx_pc_cards_tpl_cover' in i_indexes
+    assert 'idx_pc_cards_brief_cover' in i_indexes
+    assert stats_row is not None
+    assert any('COVERING INDEX' in p for p in plan_card)
+
+    # 3. 新建实例（模拟重载）后 get_stats 应直接命中 stats_json，翻页命中 _search_cache
+    mgr2 = lookup_index.LookupIndexManager(cache_dir=tmp_path / 'cache', union_db=u_store)
+    st = mgr2.get_stats(src, ensure_built=False)
+    assert st['pc_user_count'] == 4
+    assert st['card_count'] == 5
+
+    r1 = mgr2.search_cards(src, {'platform': 'all', 'page': 1, 'page_size': 5})
+    assert r1['total'] == 4
+    assert len(mgr2._search_cache) == 1
+    r2 = mgr2.search_cards(src, {'platform': 'all', 'page': 1, 'page_size': 5})
+    assert r2['total'] == 4
+    assert [it['pc_hash'] for it in r2['items']] == [it['pc_hash'] for it in r1['items']]
+    mgr2.close(wait_sec=1.0)
+    assert mgr2._closed is True
+    assert len(mgr2._search_cache) == 0

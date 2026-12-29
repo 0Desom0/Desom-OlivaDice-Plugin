@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import threading
 import time
+from collections import OrderedDict
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,6 +75,9 @@ CREATE TABLE IF NOT EXISTS pc_cards (
 );
 CREATE INDEX IF NOT EXISTS idx_pc_cards_name ON pc_cards (card_name_lower);
 CREATE INDEX IF NOT EXISTS idx_pc_cards_tpl ON pc_cards (template_lower);
+CREATE INDEX IF NOT EXISTS idx_pc_cards_name_cover ON pc_cards (card_name_lower, pc_hash, card_name);
+CREATE INDEX IF NOT EXISTS idx_pc_cards_tpl_cover ON pc_cards (template_lower, pc_hash, card_name, template);
+CREATE INDEX IF NOT EXISTS idx_pc_cards_brief_cover ON pc_cards (pc_hash, card_name, template, skill_count);
 CREATE TABLE IF NOT EXISTS pc_skills (
     pc_hash TEXT NOT NULL,
     card_name TEXT NOT NULL,
@@ -261,17 +265,32 @@ def _open_ro_sqlite(path):
     return None
 
 
+_BOT_SELF_CACHE_LOCK = threading.Lock()
+_BOT_SELF_CACHE: dict[str, tuple[int, int, dict[str, str]]] = {}
+
+
 def read_bot_self_appids(bot_self_path):
-    """从 OlivOS data/qqGuildv2/bot_self.json 读取 bot_hash -> appid。"""
-    if bot_self_path is None or not Path(bot_self_path).is_file():
+    """从 OlivOS data/qqGuildv2/bot_self.json 读取 bot_hash -> appid（按 mtime/size 缓存免重复读盘）。"""
+    if bot_self_path is None:
         return {}
-    raw = _safe_json_load(bot_self_path)
+    path = Path(bot_self_path)
+    stamp = _file_stamp(path)
+    if stamp is None:
+        return {}
+    cache_key = os.path.normcase(str(path))
+    with _BOT_SELF_CACHE_LOCK:
+        cached = _BOT_SELF_CACHE.get(cache_key)
+        if cached is not None and cached[0] == stamp[0] and cached[1] == stamp[1]:
+            return dict(cached[2])
+    raw = _safe_json_load(path)
     if not isinstance(raw, dict):
         return {}
     result = {}
     for bh, info in raw.items():
         if isinstance(info, dict) and info.get('appid'):
             result[str(bh)] = str(info['appid']).strip()
+    with _BOT_SELF_CACHE_LOCK:
+        _BOT_SELF_CACHE[cache_key] = (stamp[0], stamp[1], dict(result))
     return result
 
 
@@ -519,6 +538,43 @@ class LookupIndexManager:
         self._locks_guard = threading.Lock()
         self._refresh_guard = threading.Lock()
         self._refresh_states = {}
+        self._bg_threads: list[threading.Thread] = []
+        self._closed = False
+        self._cache_guard = threading.Lock()
+        self._stats_cache: dict[str, tuple[tuple[int, int, int, int], dict]] = {}
+        self._search_cache: OrderedDict[tuple, tuple[list[str], dict[str, list[str]], dict[str, float]]] = OrderedDict()
+
+    def _index_file_stamp(self, path: Path) -> tuple[int, int, int, int] | None:
+        st = _file_stamp(path)
+        if st is None:
+            return None
+        wal = Path(str(path) + '-wal')
+        wst = _file_stamp(wal) or (0, 0)
+        return (st[0], st[1], wst[0], wst[1])
+
+    def _invalidate_query_caches(self, source_id: str | None = None) -> None:
+        with self._cache_guard:
+            if source_id is None:
+                self._stats_cache.clear()
+                self._search_cache.clear()
+                return
+            self._stats_cache.pop(str(source_id), None)
+            for k in [key for key in self._search_cache if key[0] == str(source_id)]:
+                self._search_cache.pop(k, None)
+
+    def close(self, wait_sec: float = 2.0) -> None:
+        """插件保存/重载时中止后台刷新线程并等待短收口，防止旧线程滞留锁库。"""
+        self._closed = True
+        with self._refresh_guard:
+            threads = [t for t in self._bg_threads if t.is_alive()]
+        if threads and wait_sec > 0:
+            deadline = time.monotonic() + wait_sec
+            for t in threads:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                t.join(timeout=rem)
+        self._invalidate_query_caches()
 
     def get_refresh_status(self, source_id='live'):
         with self._refresh_guard:
@@ -578,6 +634,9 @@ class LookupIndexManager:
                 _update(running=False, phase='error', error=str(exc))
 
         thread = threading.Thread(target=_worker, name=f'QQOfficialLookup-idx-{sid[:12]}', daemon=True)
+        with self._refresh_guard:
+            self._bg_threads = [t for t in self._bg_threads if t.is_alive()]
+            self._bg_threads.append(thread)
         thread.start()
         return self.get_refresh_status(sid)
 
@@ -678,9 +737,9 @@ class LookupIndexManager:
                             if entry.name.endswith('.tmp'):
                                 continue
                             try:
-                                if not entry.is_file():
+                                if not entry.is_file(follow_symlinks=False):
                                     continue
-                                st = entry.stat()
+                                st = entry.stat(follow_symlinks=False)
                             except OSError:
                                 continue
                             rel = f'pc/{kind}/{entry.name}'
@@ -693,12 +752,14 @@ class LookupIndexManager:
                                 )
                             scan_count += 1
                             if scan_count % 500 == 0:
+                                if self._closed:
+                                    return self._read_stats_from_conn(conn, source)
                                 time.sleep(0)
 
                 # 2. 扫描所有 <bot_hash>/user/*（包含已下线旧官 Bot 目录）。
                 with os.scandir(oliva_dir) as top_entries:
                     for top in top_entries:
-                        if not top.is_dir() or top.name in ('unity', 'backup', 'cache'):
+                        if not top.is_dir(follow_symlinks=False) or top.name in ('unity', 'backup', 'cache'):
                             continue
                         user_dir = Path(top.path) / 'user'
                         if not user_dir.is_dir():
@@ -708,9 +769,9 @@ class LookupIndexManager:
                                 if entry.name.endswith('.tmp'):
                                     continue
                                 try:
-                                    if not entry.is_file():
+                                    if not entry.is_file(follow_symlinks=False):
                                         continue
-                                    st = entry.stat()
+                                    st = entry.stat(follow_symlinks=False)
                                 except OSError:
                                     continue
                                 rel = f'user/{top.name}/{entry.name}'
@@ -720,6 +781,8 @@ class LookupIndexManager:
                                     changed_user_files.append((rel, top.name, entry.path, st.st_mtime_ns, st.st_size))
                                 scan_count += 1
                                 if scan_count % 500 == 0:
+                                    if self._closed:
+                                        return self._read_stats_from_conn(conn, source)
                                     time.sleep(0)
 
                 # 3. 清理已删除的文件记录。
@@ -758,6 +821,16 @@ class LookupIndexManager:
                     )
                 pc_scan_batch = []
                 for idx, pc_hash in enumerate(pc_list, 1):
+                    if self._closed:
+                        if pc_scan_batch:
+                            conn.executemany(
+                                'INSERT OR REPLACE INTO scanned_files (rel_path, kind, mtime_ns, size) '
+                                'VALUES (?, ?, ?, ?)',
+                                pc_scan_batch,
+                            )
+                            pc_scan_batch.clear()
+                        conn.commit()
+                        return self._read_stats_from_conn(conn, source, force_compute=True)
                     self._reindex_pc_hash(conn, pc_root, pc_hash)
                     pc_scan_batch.extend(pc_scanned_by_hash.get(pc_hash, ()))
                     if idx % 200 == 0:
@@ -788,7 +861,7 @@ class LookupIndexManager:
                     rescan_count = 0
                     with os.scandir(oliva_dir) as top_entries:
                         for top in top_entries:
-                            if not top.is_dir() or top.name in ('unity', 'backup', 'cache'):
+                            if not top.is_dir(follow_symlinks=False) or top.name in ('unity', 'backup', 'cache'):
                                 continue
                             user_dir = Path(top.path) / 'user'
                             if not user_dir.is_dir():
@@ -798,15 +871,18 @@ class LookupIndexManager:
                                     if entry.name.endswith('.tmp'):
                                         continue
                                     try:
-                                        if not entry.is_file():
+                                        if not entry.is_file(follow_symlinks=False):
                                             continue
-                                        st = entry.stat()
+                                        st = entry.stat(follow_symlinks=False)
                                     except OSError:
                                         continue
                                     rel = f'user/{top.name}/{entry.name}'
                                     changed_user_files.append((rel, top.name, entry.path, st.st_mtime_ns, st.st_size))
                                     rescan_count += 1
                                     if rescan_count % 500 == 0:
+                                        if self._closed:
+                                            conn.commit()
+                                            return self._read_stats_from_conn(conn, source, force_compute=True)
                                         time.sleep(0)
 
                 total_u = len(changed_user_files)
@@ -821,6 +897,13 @@ class LookupIndexManager:
                 user_scan_batch = []
                 user_map_batch = []
                 for idx, (rel, folder_bot, path, mtime_ns, size) in enumerate(changed_user_files, 1):
+                    if self._closed:
+                        if user_scan_batch:
+                            self._flush_user_batches(conn, user_scan_batch, user_map_batch)
+                            user_scan_batch.clear()
+                            user_map_batch.clear()
+                        conn.commit()
+                        return self._read_stats_from_conn(conn, source, force_compute=True)
                     user_scan_batch.append((rel, 'user', mtime_ns, size))
                     user_map_batch.extend(self._extract_user_rows(folder_bot, path))
                     if len(user_scan_batch) >= 500 or idx == total_u:
@@ -839,15 +922,30 @@ class LookupIndexManager:
                 now_ts = int(time.time())
                 conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_refresh_at', ?)", (str(now_ts),))
                 conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('oliva_dir', ?)", (str(oliva_dir),))
+                stats = self._read_stats_from_conn(conn, source, force_compute=True)
+                cached_counts = {
+                    'pc_user_count': stats['pc_user_count'],
+                    'card_count': stats['card_count'],
+                    'mapped_pc_count': stats['mapped_pc_count'],
+                    'user_mapping_count': stats['user_mapping_count'],
+                    'qqguild_mapping_count': stats['qqguild_mapping_count'],
+                    'last_refresh_at': now_ts,
+                }
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('stats_json', ?)",
+                    (json.dumps(cached_counts, separators=(',', ':')),),
+                )
                 conn.commit()
 
-                stats = self._read_stats_from_conn(conn, source)
+                idx_file = self.index_path(source)
+                stats['index_size_bytes'] = os.path.getsize(idx_file) if idx_file.is_file() else 0
                 stats['elapsed_ms'] = round((time.monotonic() - started) * 1000, 1)
                 stats['changed_cards'] = total_pc
                 stats['changed_users'] = total_u
                 return stats
             finally:
                 conn.close()
+                self._invalidate_query_caches(source.source_id)
 
     def _reindex_pc_hash(self, conn, pc_root, pc_hash):
         conn.execute('DELETE FROM pc_users WHERE pc_hash = ?', (pc_hash,))
@@ -977,8 +1075,36 @@ class LookupIndexManager:
                 map_batch,
             )
 
-    def _read_stats_from_conn(self, conn, source: DataSource):
+    def _read_stats_from_conn(self, conn, source: DataSource, *, force_compute: bool = False):
         path = self.index_path(source)
+        size_bytes = os.path.getsize(path) if path.is_file() else 0
+        if not force_compute:
+            row_stats = conn.execute("SELECT value FROM meta WHERE key = 'stats_json'").fetchone()
+            if row_stats is not None:
+                try:
+                    cached = json.loads(row_stats['value'])
+                    if isinstance(cached, dict) and 'pc_user_count' in cached:
+                        pc_user_count = int(cached.get('pc_user_count', 0))
+                        mapped_pc_count = int(cached.get('mapped_pc_count', 0))
+                        return {
+                            'source_id': source.source_id,
+                            'source_name': source.name,
+                            'is_live': source.is_live,
+                            'oliva_dir': str(source.oliva_dir),
+                            'qq_sqlite_exists': bool(source.qq_sqlite_path and source.qq_sqlite_path.is_file()),
+                            'index_path': str(path),
+                            'index_size_bytes': size_bytes,
+                            'pc_user_count': pc_user_count,
+                            'card_count': int(cached.get('card_count', 0)),
+                            'mapped_pc_count': mapped_pc_count,
+                            'unmapped_pc_count': max(0, pc_user_count - mapped_pc_count),
+                            'user_mapping_count': int(cached.get('user_mapping_count', 0)),
+                            'qqguild_mapping_count': int(cached.get('qqguild_mapping_count', 0)),
+                            'last_refresh_at': int(cached.get('last_refresh_at', 0)),
+                        }
+                except (ValueError, TypeError):
+                    pass
+
         pc_user_count = conn.execute('SELECT COUNT(*) FROM pc_users').fetchone()[0]
         card_count = conn.execute('SELECT COUNT(*) FROM pc_cards').fetchone()[0]
         mapped_pc_count = conn.execute(
@@ -993,7 +1119,6 @@ class LookupIndexManager:
         ).fetchone()[0]
         row = conn.execute("SELECT value FROM meta WHERE key = 'last_refresh_at'").fetchone()
         last_refresh = int(row['value']) if row and row['value'].isdigit() else 0
-        size_bytes = os.path.getsize(path) if path.is_file() else 0
         return {
             'source_id': source.source_id,
             'source_name': source.name,
@@ -1029,17 +1154,25 @@ class LookupIndexManager:
             'qqguild_mapping_count': 0,
             'last_refresh_at': 0,
         }
-        if not path.is_file():
+        stamp = self._index_file_stamp(path)
+        if stamp is None:
             if ensure_built and source.oliva_dir.is_dir():
                 return self.refresh(source)
             return empty
+        with self._cache_guard:
+            cached = self._stats_cache.get(source.source_id)
+            if cached is not None and cached[0] == stamp:
+                return dict(cached[1])
         # 不争抢后台 refresh 的写锁：只读打开 WAL 快照，后台全量刷新期间也能毫秒级返回统计。
         conn = self._open_index_ro(source)
         if conn is None:
             return empty
         with closing(conn):
             try:
-                return self._read_stats_from_conn(conn, source)
+                stats = self._read_stats_from_conn(conn, source)
+                with self._cache_guard:
+                    self._stats_cache[source.source_id] = (stamp, dict(stats))
+                return stats
             except sqlite3.Error:
                 return empty
 
@@ -1070,10 +1203,67 @@ class LookupIndexManager:
         page = max(1, int(params.get('page') or 1))
         page_size = min(50, max(5, int(params.get('page_size') or 20)))
 
+        idx_path = self.index_path(source)
+        stamp = self._index_file_stamp(idx_path)
+        can_cache_query = stamp is not None and not (source.is_live and (id_q or nick_q))
+        cache_key = (
+            (
+                source.source_id,
+                stamp,
+                platform.lower(),
+                tuple(card_tokens),
+                card_name_mode,
+                card_name_exact,
+                template_q,
+                note_q,
+                group_q,
+                nick_q,
+                id_q,
+                only_mapped,
+                tuple((c['name'], c['op'], c['value_num'], c['value_text']) for c in skill_filters),
+            )
+            if can_cache_query
+            else None
+        )
+
+        cached_hit = None
+        if cache_key is not None:
+            with self._cache_guard:
+                cached_hit = self._search_cache.get(cache_key)
+                if cached_hit is not None:
+                    self._search_cache.move_to_end(cache_key)
+
         conn = self._open_index_ro(source)
         if conn is None:
             return {'total': 0, 'page': page, 'page_size': page_size, 'items': []}
         with closing(conn):
+            if cached_hit is not None:
+                ordered, evidence_map, score_map = cached_hit
+                total = len(ordered)
+                if not total:
+                    return {'total': 0, 'page': page, 'page_size': page_size, 'items': []}
+                start = (page - 1) * page_size
+                page_hashes = ordered[start:start + page_size]
+                if not page_hashes:
+                    return {'total': total, 'page': page, 'page_size': page_size, 'items': []}
+                user_meta = self._fetch_pc_users(conn, page_hashes, include_lock=False)
+                mappings = self._fetch_mappings(conn, page_hashes)
+                items = self._hydrate_summaries(
+                    conn,
+                    source,
+                    page_hashes,
+                    user_meta,
+                    mappings,
+                    evidence_map,
+                    score_map,
+                )
+                return {
+                    'total': total,
+                    'page': page,
+                    'page_size': page_size,
+                    'items': items,
+                }
+
             candidate_sets = []
             evidence_map = {}  # pc_hash -> list[str]
             score_map = {}  # pc_hash -> float
@@ -1102,13 +1292,15 @@ class LookupIndexManager:
                     id_hits.add(row['pc_hash'])
                     exact_bonus = 12.0 if row['user_id'].lower() == low else 6.0
                     _add_evidence(row['pc_hash'], f'ID 命中: {row["user_id"]}', exact_bonus)
-                # 同时兼容直接把 union_openid 输进 ID 栏。
+                # 同时兼容直接把 union_openid 输进 ID 栏（批量检查存在性，避免逐条 N+1 查询）。
                 union_hits = self._collect_union_records(source, union_openid=id_q)
-                for rec in union_hits:
-                    ph = compute_pc_hash(rec['openid'], 'qqGuild')
-                    if conn.execute('SELECT 1 FROM pc_users WHERE pc_hash = ?', (ph,)).fetchone():
-                        id_hits.add(ph)
-                        _add_evidence(ph, f'union_openid 关联: {rec["openid"]}', 11.0)
+                if union_hits:
+                    cand_pairs = [(compute_pc_hash(rec['openid'], 'qqGuild'), rec['openid']) for rec in union_hits]
+                    existing_phs = self._existing_pc_hashes(conn, [p[0] for p in cand_pairs])
+                    for ph, oid in cand_pairs:
+                        if ph in existing_phs:
+                            id_hits.add(ph)
+                            _add_evidence(ph, f'union_openid 关联: {oid}', 11.0)
                 candidate_sets.append(id_hits)
 
             # 2. 卡名条件（支持多卡 AND / OR）
@@ -1203,18 +1395,21 @@ class LookupIndexManager:
                     hits.add(row['pc_hash'])
                     _add_evidence(row['pc_hash'], f'历史昵称: {row["user_name"]}', 3.5)
                 qq_members = _query_qq_store_members(source.qq_sqlite_path, nickname=nick_q)
+                ext_cands = []
                 for m in qq_members:
                     ph = compute_pc_hash(m['openid'], 'qqGuild')
-                    if conn.execute('SELECT 1 FROM pc_users WHERE pc_hash = ?', (ph,)).fetchone():
-                        hits.add(ph)
-                        label = m['member_nickname'] or m['nickname']
-                        _add_evidence(ph, f'群成员昵称/名片: {label}', 3.5)
+                    label = m['member_nickname'] or m['nickname']
+                    ext_cands.append((ph, f'群成员昵称/名片: {label}'))
                 if source.is_live and self.union_db is not None:
                     for u in self.union_db.search_by_nickname(nick_q):
                         ph = compute_pc_hash(u['openid'], 'qqGuild')
-                        if conn.execute('SELECT 1 FROM pc_users WHERE pc_hash = ?', (ph,)).fetchone():
+                        ext_cands.append((ph, f'留档昵称: {u["nickname"]}'))
+                if ext_cands:
+                    existing_phs = self._existing_pc_hashes(conn, [p[0] for p in ext_cands])
+                    for ph, ev_text in ext_cands:
+                        if ph in existing_phs:
                             hits.add(ph)
-                            _add_evidence(ph, f'留档昵称: {u["nickname"]}', 3.5)
+                            _add_evidence(ph, ev_text, 3.5)
                 candidate_sets.append(hits)
 
             # 合并所有条件交集；未填任何检索词时列出当前源全部人物卡用户。
@@ -1223,39 +1418,47 @@ class LookupIndexManager:
             else:
                 final_hashes = {row['pc_hash'] for row in conn.execute('SELECT pc_hash FROM pc_users')}
 
-            # 平台筛选与仅已映射筛选
-            if final_hashes and (platform or only_mapped):
-                filtered = set()
+            # 平台筛选、仅已映射筛选与排序共用同一批 mappings（避免重复拉全表两次）
+            mappings = {}
+            if final_hashes:
                 hash_list = list(final_hashes)
-                mapped_by_hash = self._fetch_mappings(conn, hash_list)
-                for ph in hash_list:
-                    maps = mapped_by_hash.get(ph, [])
-                    if only_mapped and not maps:
-                        continue
-                    if platform:
-                        if maps:
-                            if not any(m['platform'].lower() == platform.lower() for m in maps):
-                                continue
-                        elif only_mapped:
+                mappings = self._fetch_mappings(conn, hash_list)
+                if platform or only_mapped:
+                    plat_lower = platform.lower()
+                    filtered = set()
+                    for ph in hash_list:
+                        maps = mappings.get(ph, [])
+                        if only_mapped and not maps:
                             continue
-                        # 孤立未映射卡在 only_mapped=False 时仍保留以便兜底找卡，但降低排序权重。
-                    filtered.add(ph)
-                final_hashes = filtered
+                        if plat_lower:
+                            if maps:
+                                if not any(m['platform'].lower() == plat_lower for m in maps):
+                                    continue
+                            elif only_mapped:
+                                continue
+                            # 孤立未映射卡在 only_mapped=False 时仍保留以便兜底找卡，但降低排序权重。
+                        filtered.add(ph)
+                    final_hashes = filtered
 
             if not final_hashes:
+                if cache_key is not None:
+                    with self._cache_guard:
+                        self._search_cache[cache_key] = ([], {}, {})
+                        while len(self._search_cache) > 16:
+                            self._search_cache.popitem(last=False)
                 return {'total': 0, 'page': page, 'page_size': page_size, 'items': []}
 
-            # 批量取元信息与排序
+            # 批量取元信息与排序（不读取无用的 lock_json）
             hash_list = list(final_hashes)
-            user_meta = self._fetch_pc_users(conn, hash_list)
-            mappings = self._fetch_mappings(conn, hash_list)
+            user_meta = self._fetch_pc_users(conn, hash_list, include_lock=False)
+            plat_lower = platform.lower()
 
             def _sort_key(ph):
                 maps = mappings.get(ph, [])
-                matched_plat = not platform or any(m['platform'].lower() == platform.lower() for m in maps)
+                matched_plat = not plat_lower or any(m['platform'].lower() == plat_lower for m in maps)
                 has_plat = 1 if matched_plat else 0
                 has_openid = 1 if maps else 0
-                last_hit = max((m['last_hit'] for m in maps), default=0)
+                last_hit = maps[0]['last_hit'] if maps else 0
                 return (
                     round(score_map.get(ph, 0.0), 3),
                     has_plat,
@@ -1265,6 +1468,12 @@ class LookupIndexManager:
                 )
 
             ordered = sorted(hash_list, key=_sort_key, reverse=True)
+            if cache_key is not None:
+                with self._cache_guard:
+                    self._search_cache[cache_key] = (ordered, evidence_map, score_map)
+                    while len(self._search_cache) > 16:
+                        self._search_cache.popitem(last=False)
+
             total = len(ordered)
             start = (page - 1) * page_size
             page_hashes = ordered[start:start + page_size]
@@ -1340,20 +1549,50 @@ class LookupIndexManager:
             hits_by_card.add((row['pc_hash'], row['card_name']))
         return hits_by_hash, hits_by_card
 
-    def _fetch_pc_users(self, conn, hashes):
+    def _existing_pc_hashes(self, conn, hashes):
+        """批量判断一组 pc_hash 是否存在于 pc_users，替代逐条 SELECT 1。"""
+        uniq = list(dict.fromkeys(h for h in hashes if h))
+        found = set()
+        for idx in range(0, len(uniq), 400):
+            chunk = uniq[idx:idx + 400]
+            ph = ','.join('?' for _ in chunk)
+            for row in conn.execute(f'SELECT pc_hash FROM pc_users WHERE pc_hash IN ({ph})', chunk):
+                found.add(row['pc_hash'])
+        return found
+
+    def _fetch_pc_users(self, conn, hashes, *, include_lock=True):
+        cols = 'pc_hash, selection, card_count, lock_json, updated_at' if include_lock else (
+            'pc_hash, selection, card_count, updated_at'
+        )
         out = {}
+        if len(hashes) > 800:
+            wanted = set(hashes)
+            for row in conn.execute(f'SELECT {cols} FROM pc_users'):
+                ph = row['pc_hash']
+                if ph in wanted:
+                    out[ph] = dict(row)
+            return out
         for idx in range(0, len(hashes), 400):
             chunk = hashes[idx:idx + 400]
             ph = ','.join('?' for _ in chunk)
-            for row in conn.execute(
-                f'SELECT pc_hash, selection, card_count, lock_json, updated_at FROM pc_users WHERE pc_hash IN ({ph})',
-                chunk,
-            ):
+            for row in conn.execute(f'SELECT {cols} FROM pc_users WHERE pc_hash IN ({ph})', chunk):
                 out[row['pc_hash']] = dict(row)
         return out
 
     def _fetch_mappings(self, conn, hashes):
         out = {}
+        if len(hashes) > 800:
+            wanted = set(hashes)
+            for row in conn.execute(
+                'SELECT pc_hash, platform, user_id, bot_hash, user_name, last_hit FROM user_mappings'
+            ):
+                ph = row['pc_hash']
+                if ph in wanted:
+                    out.setdefault(ph, []).append(dict(row))
+            for lst in out.values():
+                if len(lst) > 1:
+                    lst.sort(key=lambda m: m['last_hit'], reverse=True)
+            return out
         for idx in range(0, len(hashes), 400):
             chunk = hashes[idx:idx + 400]
             ph = ','.join('?' for _ in chunk)
@@ -1413,18 +1652,18 @@ class LookupIndexManager:
                 'sources': sorted(sources),
             }
 
+        openid_set = set(openids) if openids else None
         if source.is_live and self.union_db is not None:
             if union_openid:
                 for row in self.union_db.query_by_union(union_openid):
                     _merge(row)
             elif openids:
-                for oid in openids:
-                    for row in self.union_db.query_by_openid(oid):
-                        _merge(row)
+                for row in self.union_db.query_by_openids(openids):
+                    _merge(row)
             for row in read_runtime_sdk_users():
                 if union_openid and row['union_openid'] == union_openid:
                     _merge(row)
-                elif openids and row['openid'] in openids:
+                elif openid_set and row['openid'] in openid_set:
                     _merge(row)
         elif source.union_db_path is not None:
             if union_openid:
@@ -1432,10 +1671,9 @@ class LookupIndexManager:
                 for row in ext_rows:
                     _merge(row)
             elif openids:
-                for oid in openids:
-                    ext_rows, _ = union_store.read_external_union_db(source.union_db_path, openid=oid)
-                    for row in ext_rows:
-                        _merge(row)
+                ext_rows, _ = union_store.read_external_union_db(source.union_db_path, openids=openids)
+                for row in ext_rows:
+                    _merge(row)
 
         if union_openid:
             for row in _query_qq_store_members(source.qq_sqlite_path, union_openids=[union_openid]):

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS openid_union_map (
     PRIMARY KEY (bot_hash, openid)
 );
 CREATE INDEX IF NOT EXISTS idx_union_openid ON openid_union_map (union_openid);
+CREATE INDEX IF NOT EXISTS idx_union_by_openid ON openid_union_map (openid);
 CREATE INDEX IF NOT EXISTS idx_union_last_seen ON openid_union_map (last_seen);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -509,26 +510,42 @@ class UnionStore:
         oid = _clean_text(openid)
         if not oid:
             return []
+        return self.query_by_openids([oid])
+
+    def query_by_openids(self, openids):
+        """批量按 openid 查询 union_openid 映射，单次短连接替代 N+1 开关句柄。"""
+        cleaned = []
+        seen_oids = set()
+        for raw in openids or ():
+            oid = _clean_text(raw)
+            if oid and oid not in seen_oids:
+                seen_oids.add(oid)
+                cleaned.append(oid)
+        if not cleaned:
+            return []
         merged = {}
         with self._lock:
             if self.db_path.is_file():
                 try:
                     with self._connect(write=False) as conn:
-                        rows = conn.execute(
-                            """
-                            SELECT bot_hash, openid, union_openid, nickname, last_seen, source
-                            FROM openid_union_map
-                            WHERE openid = ?
-                            ORDER BY last_seen DESC
-                            """,
-                            (oid,),
-                        ).fetchall()
-                    for row in rows:
-                        merged[(row['bot_hash'], row['openid'])] = dict(row)
+                        for idx in range(0, len(cleaned), 400):
+                            chunk = cleaned[idx:idx + 400]
+                            ph = ','.join('?' for _ in chunk)
+                            rows = conn.execute(
+                                f"""
+                                SELECT bot_hash, openid, union_openid, nickname, last_seen, source
+                                FROM openid_union_map
+                                WHERE openid IN ({ph})
+                                ORDER BY last_seen DESC
+                                """,
+                                chunk,
+                            ).fetchall()
+                            for row in rows:
+                                merged[(row['bot_hash'], row['openid'])] = dict(row)
                 except sqlite3.Error:
                     pass
             for (bh, cur_oid), item in self._pending_unions.items():
-                if cur_oid == oid:
+                if cur_oid in seen_oids:
                     prev = merged.get((bh, cur_oid), {})
                     merged[(bh, cur_oid)] = {
                         'bot_hash': bh,
@@ -601,7 +618,7 @@ class UnionStore:
             }
 
 
-def read_external_union_db(db_path, *, union_openid=None, openid=None):
+def read_external_union_db(db_path, *, union_openid=None, openid=None, openids=None):
     """只读读取外部旧备份里的 union_map.sqlite3，绝不在外部目录建库或写 WAL。"""
     path = Path(db_path) if db_path else None
     if path is None or not path.is_file():
@@ -625,6 +642,17 @@ def read_external_union_db(db_path, *, union_openid=None, openid=None):
                     (union_openid,),
                 )
                 rows = [dict(r) for r in cur.fetchall()]
+            elif openids:
+                cleaned = [str(o).strip() for o in openids if str(o).strip()]
+                for idx in range(0, len(cleaned), 400):
+                    chunk = cleaned[idx:idx + 400]
+                    ph = ','.join('?' for _ in chunk)
+                    cur = conn.execute(
+                        f'SELECT bot_hash, openid, union_openid, nickname, last_seen, source '
+                        f'FROM openid_union_map WHERE openid IN ({ph})',
+                        chunk,
+                    )
+                    rows.extend(dict(r) for r in cur.fetchall())
             elif openid:
                 cur = conn.execute(
                     'SELECT bot_hash, openid, union_openid, nickname, last_seen, source '

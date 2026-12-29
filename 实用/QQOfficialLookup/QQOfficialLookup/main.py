@@ -259,6 +259,14 @@ class Event:
 
     def save(plugin_event, Proc):
         _shutdown_webui_pool()
+        with _guard:
+            rt = _runtime
+        if rt is not None:
+            try:
+                rt[1].close(wait_sec=2.0)
+            except Exception as exc:
+                if Proc is not None:
+                    Proc.log(3, f'{NAMESPACE}: 停止后台索引线程失败: {exc}')
         try:
             _get_runtime()[0].flush(force=True)
         except Exception as exc:
