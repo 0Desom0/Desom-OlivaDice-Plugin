@@ -81,7 +81,8 @@
       :root:not([data-theme="light"]) .icon-moon { display: none; }
     }
 
-    :root[data-theme="dark"] {
+    :root[data-theme="dark"],
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
       color-scheme: dark;
       --bg: hsl(220 11% 11%);
       --fg: hsl(210 15% 93%);
@@ -111,13 +112,47 @@
       --shadow-md: 0 10px 28px rgb(0 0 0 / 0.45);
     }
 
-    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="light"],
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+      --bg: hsl(214 24% 96%);
+      --fg: hsl(213 15% 15%);
+      --card: hsl(0 0% 100%);
+      --bar: hsl(206 40% 93%);
+      --bar-fg: hsl(198 90% 27%);
+      --primary: hsl(199 100% 46%);
+      --primary-hover: hsl(199 100% 40%);
+      --primary-fg: hsl(0 0% 100%);
+      --secondary: hsl(200 85% 96%);
+      --secondary-fg: hsl(197 100% 26%);
+      --muted: hsl(210 24% 94%);
+      --muted-fg: hsl(212 9% 42%);
+      --accent: hsl(198 94% 87%);
+      --accent-fg: hsl(197 100% 26%);
+      --border: hsl(208 22% 86%);
+      --input: hsl(206 26% 80%);
+      --status-info: hsl(197 100% 30%);
+      --status-info-bg: hsl(198 85% 94%);
+      --status-success: hsl(146 41% 30%);
+      --status-success-bg: hsl(146 50% 94%);
+      --status-warning: hsl(35 85% 37%);
+      --status-warning-bg: hsl(38 92% 94%);
+      --status-error: hsl(356 62% 45%);
+      --status-error-bg: hsl(356 75% 95%);
+      --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.05);
+      --shadow-md: 0 8px 24px rgb(15 23 42 / 0.12);
+    }
+
     .icon-sun { display: none; }
     .icon-moon { display: block; }
-    :root[data-theme="dark"] .icon-sun { display: block; }
-    :root[data-theme="dark"] .icon-moon { display: none; }
-    :root[data-theme="light"] .icon-sun { display: none; }
-    :root[data-theme="light"] .icon-moon { display: block; }
+    :root[data-theme="dark"] .icon-sun,
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .icon-sun { display: block; }
+    :root[data-theme="dark"] .icon-moon,
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .icon-moon { display: none; }
+    :root[data-theme="light"] .icon-sun,
+    :root:has(> head > meta[name="color-scheme"][content="light"]) .icon-sun { display: none; }
+    :root[data-theme="light"] .icon-moon,
+    :root:has(> head > meta[name="color-scheme"][content="light"]) .icon-moon { display: block; }
 
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
@@ -138,11 +173,11 @@
 
     /* 顶栏 */
     .top-bar {
-      position: sticky; top: 0; z-index: 30;
+      position: sticky; top: 0; z-index: 50;
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 8px 14px; background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border);
     }
-    .brand-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-group { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
     .brand-badge {
       width: 32px; height: 32px; flex: none; border-radius: var(--radius);
       background: var(--secondary); color: var(--primary); border: 1px solid var(--border);
@@ -150,8 +185,17 @@
     }
     .brand-title { margin: 0; font-size: clamp(0.95rem, 0.9rem + 0.25vw, 1.08rem); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .brand-ver { font-size: 11px; color: var(--muted-fg); margin-left: 6px; font-weight: 400; }
-    .top-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-    .source-picker { max-width: 210px; }
+    .top-controls { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; position: relative; z-index: 2; }
+    .source-picker { min-width: 176px; max-width: 248px; }
+    .source-picker select { cursor: pointer; }
+    .source-path-btn {
+      background: transparent; border: 0; padding: 2px 4px; border-radius: 4px;
+      color: inherit; font-size: 11.5px; opacity: 0.88; cursor: pointer; text-align: right;
+      transition: opacity 140ms ease, background 140ms ease;
+    }
+    .source-path-btn:hover { opacity: 1; background: color-mix(in srgb, var(--card) 55%, transparent); text-decoration: underline; }
+    @keyframes od-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .is-spinning { animation: od-spin 0.75s linear infinite; }
 
     /* 状态条 */
     .status-strip {
@@ -226,6 +270,7 @@
       background: var(--card); color: var(--fg); font: inherit; font-size: 13px; font-weight: 500;
       cursor: pointer; white-space: nowrap; transition: background 150ms ease, border-color 150ms ease, opacity 150ms ease;
     }
+    .btn svg { pointer-events: none; flex: none; }
     .btn:hover:not(:disabled) { background: var(--muted); }
     .btn:disabled { opacity: 0.52; cursor: not-allowed; }
     .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
@@ -298,30 +343,81 @@
     .log-mcard-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0; font-size: 12px; color: var(--muted-fg); }
     .log-mcard-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 
-    /* 分页 */
-    .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--muted-fg); }
+    /* 分页（对齐 OlivOS WebUI 插件市场三栏分页写法：首页/上一页 | 页码输入 / 总页数 | 下一页/末页） */
+    .pager-wrap { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .pager-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      font-size: 12.5px; color: var(--muted-fg);
+    }
+    .market-pagination {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      padding-inline: 24px;
+    }
+    .market-pagination:empty { display: none; }
+    .market-pagination-side {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
+    }
+    .market-pagination-side:last-child { justify-content: flex-end; }
+    .market-pagination-center {
+      display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0;
+    }
+    .market-pagination-side > button {
+      min-height: 32px; padding: 5px 11px; font-size: 13px;
+    }
+    .market-page-input {
+      width: 3.6em; min-height: 32px; height: 32px; padding: 4px 6px;
+      text-align: center; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .market-page-total {
+      display: inline-flex; align-items: center; min-height: 32px; margin: 0;
+      line-height: 1; white-space: nowrap; color: var(--muted-fg); font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
 
-    /* 工作台分栏 */
+    /* 工作台分栏（桌面端左右等高齐底，消除右栏底部大块空白） */
     .wb-mobile-tabs { display: none; gap: 6px; margin-bottom: 10px; }
-    .wb-grid { display: grid; grid-template-columns: minmax(320px, 430px) minmax(0, 1fr); gap: 12px; align-items: start; }
+    .wb-grid { display: grid; grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); gap: 12px; align-items: stretch; }
+    #wb-col-config, #wb-col-preview { display: flex; flex-direction: column; min-width: 0; }
+    #wb-col-config > .card, #wb-col-preview > .card {
+      flex: 1 1 auto; display: flex; flex-direction: column; margin-bottom: 0; min-height: 0;
+    }
+    #wb-col-preview .card-header { flex: 0 0 auto; }
     .opt-section { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 10px; background: color-mix(in srgb, var(--muted) 35%, var(--card)); }
+    .opt-section:last-child { margin-bottom: 0; }
     .opt-section h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--fg); }
     .opt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .opt-grid-span2 { grid-column: 1 / -1; }
     .check-row { display: flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; user-select: none; min-height: 28px; }
     .check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); flex: none; }
 
     /* 角色配色列表 */
-    .speaker-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
-    .speaker-row {
-      display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; gap: 6px; align-items: center;
-      padding: 5px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+    .speaker-list {
+      display: flex; flex-direction: column; gap: 6px; max-height: 256px; overflow-y: auto;
+      padding-right: 6px; scrollbar-gutter: stable;
     }
+    .speaker-row {
+      display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
+      padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+    }
+    .speaker-row .check-row { gap: 4px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
     .speaker-row input[type="color"] { width: 28px; height: 28px; padding: 1px; border: 1px solid var(--input); border-radius: 4px; background: transparent; cursor: pointer; }
 
     /* 预览框 */
     .preview-box {
       border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg);
       padding: 12px; max-height: 68vh; overflow: auto; font-size: 13px; line-height: 1.65;
+    }
+    .wb-preview-stage {
+      position: relative; flex: 1 1 0; min-height: 440px;
+    }
+    .wb-preview-stage > .preview-box {
+      position: absolute; inset: 0; max-height: none;
     }
     .preview-raw { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; margin: 0; }
     .preview-rendered blockquote {
@@ -379,21 +475,27 @@
     .toast-stack {
       position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px));
       z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100vw - 28px));
+      pointer-events: none;
     }
     .toast {
       padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border);
       background: var(--card); color: var(--fg); box-shadow: var(--shadow-md); font-size: 13px;
-      animation: od-fade-up 180ms ease;
+      animation: od-fade-up 180ms ease; pointer-events: auto;
     }
     .toast.success { border-left: 4px solid var(--status-success); }
     .toast.error { border-left: 4px solid var(--status-error); }
     .toast.warning { border-left: 4px solid var(--status-warning); }
     .toast.info { border-left: 4px solid var(--primary); }
 
-    /* 吸底操作栏（移动端工作台） */
+    /* 工作台底部操作条（桌面全宽对齐左右两栏，移动端吸底） */
     .sticky-actions {
-      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-top: 12px; padding: 12px 14px;
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
     }
+    .wb-action-summary { font-size: 12.5px; color: var(--muted-fg); min-width: 0; overflow-wrap: anywhere; }
+    .wb-action-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 
     /* 帮助文档 */
     .help-article { line-height: 1.7; font-size: 13.5px; }
@@ -403,7 +505,9 @@
 
     /* 响应式断点 */
     @media (max-width: 1024px) {
-      .wb-grid { grid-template-columns: minmax(0, 1fr); }
+      .wb-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
+      .wb-preview-stage { position: static; flex: none; min-height: 0; }
+      .wb-preview-stage > .preview-box { position: static; min-height: 280px; max-height: 68vh; }
       .wb-mobile-tabs { display: flex; }
       .wb-col-hidden-mobile { display: none; }
       .search-adv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -416,7 +520,7 @@
       .nav-item { height: 42px; padding: 0 10px; font-size: 13px; }
       .main-content { padding: 10px 10px calc(76px + env(safe-area-inset-bottom, 0px)); }
       .hide-xs { display: none !important; }
-      .source-picker { max-width: 132px; }
+      .source-picker { min-width: 0; max-width: 146px; }
       .input, select.input, textarea.input { font-size: 16px; }
       .select-sm { font-size: 14px; height: 36px; }
       .btn { min-height: 40px; }
@@ -429,18 +533,24 @@
       .log-table-wrap { display: none; }
       .log-cards-mobile { display: flex; }
       .opt-grid { grid-template-columns: minmax(0, 1fr); }
+      .market-pagination { gap: 6px; padding-inline: 0; }
+      .market-pagination-side { gap: 6px; }
+      .market-pagination-side > button { padding: 4px 8px; font-size: 12px; min-height: 34px; }
+      .market-page-input { width: 3.1em; padding: 4px; font-size: 13px; height: 34px; min-height: 34px; }
       .modal-backdrop { padding: 0; align-items: flex-end; }
       .modal-dialog { max-width: 100%; border-radius: 12px 12px 0 0; max-height: 92dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
       .sticky-actions.mobile-dock {
-        position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; margin: 0;
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; margin: 0; border-radius: 0; border-inline: 0; border-bottom: 0;
         padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
         background: var(--card); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
       }
+      .sticky-actions.mobile-dock .wb-action-summary { display: none; }
+      .sticky-actions.mobile-dock .wb-action-btns { width: 100%; margin-left: 0; }
       .sticky-actions.mobile-dock .btn { flex: 1; }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .view-panel, .toast { animation: none !important; }
+      .view-panel, .toast, .is-spinning { animation: none !important; }
     }
   </style>
 </head>
@@ -460,17 +570,16 @@
       </div>
 
       <div class="top-controls">
-        <label class="source-picker" for="source-select">
-          <span class="sr-only">日志数据源</span>
-          <select id="source-select" class="input select-sm" title="切换日志目录数据源"></select>
-        </label>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-logs" title="刷新当前日志目录索引">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+        <div class="source-picker">
+          <select id="source-select" class="input select-sm" aria-label="切换日志目录数据源" title="切换日志目录数据源"></select>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-logs" title="刷新当前日志目录索引与视图">
+          <svg id="refresh-icon-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
           <span class="hide-xs">刷新</span>
         </button>
-        <button type="button" class="btn btn-icon btn-sm" id="btn-theme-toggle" title="切换浅色/深色主题" aria-label="切换主题">
-          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        <button type="button" class="btn btn-icon btn-sm" id="btn-theme-toggle" title="切换浅色/深色主题" aria-label="切换浅色/深色主题" aria-pressed="false">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
         </button>
       </div>
     </header>
@@ -479,7 +588,7 @@
       <div class="status-metrics" id="status-metrics">
         <span class="metric-pill">正在连接 OlivOS WebUI...</span>
       </div>
-      <div class="mono" id="source-path-hint" style="font-size:11.5px; opacity:0.85;"></div>
+      <button type="button" class="mono source-path-btn" id="source-path-hint" title="点击复制当前日志目录路径"></button>
     </div>
 
     <nav class="main-nav" aria-label="功能导航">
@@ -598,13 +707,12 @@
 
         <div class="log-cards-mobile" id="log-cards-mobile"></div>
 
-        <div class="pager">
-          <div id="pager-info">共 0 条</div>
-          <div class="chip-row">
-            <button type="button" class="btn btn-sm" id="btn-prev-page">上一页</button>
-            <span id="pager-num">1 / 1</span>
-            <button type="button" class="btn btn-sm" id="btn-next-page">下一页</button>
+        <div class="pager-wrap">
+          <div class="pager-meta">
+            <span id="pager-info">命中 0 份日志</span>
+            <span id="pager-page-summary" class="mono"></span>
           </div>
+          <nav id="log-pagination" class="market-pagination" aria-label="日志分页"></nav>
         </div>
       </section>
 
@@ -691,7 +799,7 @@
                       <option value="plain">普通正文</option>
                     </select>
                   </div>
-                  <div class="field">
+                  <div class="field opt-grid-span2">
                     <label for="opt-md-gap">长间隔自动分割线（分钟，0关闭）</label>
                     <input id="opt-md-gap" class="input" type="number" min="0" max="10080" value="180">
                   </div>
@@ -806,16 +914,21 @@
                   <button type="button" class="btn btn-sm" id="btn-wb-refresh-preview">刷新预览</button>
                 </div>
               </div>
-              <div class="preview-box" id="wb-preview-box">
-                <div style="color:var(--muted-fg);text-align:center;padding:40px 10px;">请选择日志开始预览</div>
+              <div class="wb-preview-stage">
+                <div class="preview-box" id="wb-preview-box">
+                  <div style="color:var(--muted-fg);text-align:center;padding:40px 10px;">请选择日志开始预览</div>
+                </div>
               </div>
             </div>
           </div>
         </div>
         <div class="sticky-actions mobile-dock" id="wb-action-bar">
-          <button type="button" class="btn btn-primary" id="btn-wb-download" disabled>下载导出文件</button>
-          <button type="button" class="btn btn-secondary" id="btn-wb-upload" disabled>生成并上传</button>
-          <button type="button" class="btn hidden" id="btn-wb-dl-merged">下载合并 .olivadicelog</button>
+          <div class="wb-action-summary mono" id="wb-action-summary">选择日志后可在此直接下载或推送上传</div>
+          <div class="wb-action-btns">
+            <button type="button" class="btn hidden" id="btn-wb-dl-merged">下载合并 .olivadicelog</button>
+            <button type="button" class="btn btn-secondary" id="btn-wb-upload" disabled>生成并上传</button>
+            <button type="button" class="btn btn-primary" id="btn-wb-download" disabled>下载导出文件</button>
+          </div>
         </div>
       </section>
 
@@ -938,7 +1051,7 @@
 
       <!-- 5. 设置与帮助 -->
       <section class="view-panel hidden" id="view-settings">
-        <div class="card">
+        <div class="card" id="settings-sources-card">
           <div class="card-header">
             <div>
               <h2 class="card-title">日志目录与外部归档源</h2>
@@ -1291,6 +1404,23 @@
         return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
       }
 
+      function isEffectiveDark() {
+        const attr = document.documentElement.getAttribute('data-theme');
+        if (attr === 'dark') return true;
+        if (attr === 'light') return false;
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      }
+
+      function syncThemeToggleUi() {
+        const btn = $('btn-theme-toggle');
+        if (!btn) return;
+        const dark = isEffectiveDark();
+        const label = dark ? '当前深色主题，点击切换浅色' : '当前浅色主题，点击切换深色';
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+        btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      }
+
       function applyTheme(mode) {
         const meta = document.querySelector('meta[name="color-scheme"]');
         if (mode === 'light' || mode === 'dark') {
@@ -1307,6 +1437,7 @@
         document.querySelectorAll('#theme-pref-chips .chip').forEach((btn) => {
           btn.classList.toggle('active', btn.dataset.themePref === mode);
         });
+        syncThemeToggleUi();
       }
 
       /* ---------- 安全轻量 Markdown 预览渲染（禁止任意脚本/事件属性） ---------- */
@@ -1465,10 +1596,17 @@
           opt.textContent = s.name + (s.exists ? '' : '（未找到）');
           sel.appendChild(opt);
         });
+        const manageOpt = document.createElement('option');
+        manageOpt.value = '__manage_sources__';
+        manageOpt.textContent = '＋ 添加 / 管理归档目录…';
+        sel.appendChild(manageOpt);
         if (!state.sources.some((s) => s.id === state.sourceId)) state.sourceId = 'live';
         sel.value = state.sourceId;
         const active = state.sources.find((s) => s.id === state.sourceId);
-        $('source-path-hint').textContent = active ? active.path : '';
+        const pathText = active ? active.path : '';
+        $('source-path-hint').textContent = pathText;
+        $('source-path-hint').dataset.copy = pathText;
+        sel.title = active ? (active.name + '\n' + pathText) : '切换日志目录数据源';
       }
 
       /* ---------- 日志检索 ---------- */
@@ -1512,8 +1650,10 @@
             $('parsed-range-hint').textContent = '';
           }
           renderLogList();
+          return true;
         } catch (err) {
           toast(err.message, 'error');
+          return false;
         }
       }
 
@@ -1578,11 +1718,90 @@
           });
         }
 
-        $('pager-info').textContent = '命中 ' + state.search.total + ' 份日志';
-        $('pager-num').textContent = state.search.page + ' / ' + state.search.totalPages;
-        $('btn-prev-page').disabled = state.search.page <= 1;
-        $('btn-next-page').disabled = state.search.page >= state.search.totalPages;
+        renderPagination();
         updateBatchBar();
+      }
+
+      function renderPagination() {
+        const page = state.search.page || 1;
+        const totalPages = Math.max(1, state.search.totalPages || 1);
+        $('pager-info').textContent = '命中 ' + state.search.total + ' 份日志';
+        $('pager-page-summary').textContent = totalPages > 1 ? ('第 ' + page + ' / ' + totalPages + ' 页') : '';
+
+        const pagEl = $('log-pagination');
+        pagEl.innerHTML = '';
+        if (totalPages <= 1) return;
+
+        const goPage = (targetPage) => {
+          const clamped = Math.min(totalPages, Math.max(1, targetPage));
+          if (clamped === page) return;
+          runSearch(clamped, false).then((ok) => {
+            if (!ok) return;
+            const viewEl = $('view-logs');
+            if (viewEl && viewEl.scrollIntoView) viewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        };
+
+        const makeBtn = (label, disabled, onClick) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn btn-sm';
+          b.textContent = label;
+          b.disabled = disabled;
+          b.addEventListener('click', onClick);
+          return b;
+        };
+
+        const left = document.createElement('div');
+        left.className = 'market-pagination-side';
+        left.append(
+          makeBtn('首页', page <= 1, () => goPage(1)),
+          makeBtn('上一页', page <= 1, () => goPage(page - 1))
+        );
+
+        const center = document.createElement('div');
+        center.className = 'market-pagination-center';
+        const pageInput = document.createElement('input');
+        pageInput.type = 'text';
+        pageInput.inputMode = 'numeric';
+        pageInput.pattern = '[0-9]*';
+        pageInput.maxLength = 6;
+        pageInput.value = String(page);
+        pageInput.className = 'input market-page-input';
+        pageInput.setAttribute('aria-label', '第 ' + page + ' / ' + totalPages + ' 页');
+
+        const commitPage = () => {
+          const parsed = Number.parseInt(pageInput.value, 10);
+          if (!Number.isFinite(parsed)) {
+            pageInput.value = String(page);
+            return;
+          }
+          const clamped = Math.min(totalPages, Math.max(1, parsed));
+          if (clamped === page) pageInput.value = String(page);
+          else goPage(clamped);
+        };
+        pageInput.addEventListener('focus', () => pageInput.select());
+        pageInput.addEventListener('change', commitPage);
+        pageInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitPage();
+          }
+        });
+
+        const totalSpan = document.createElement('span');
+        totalSpan.className = 'market-page-total';
+        totalSpan.textContent = '/ ' + totalPages;
+        center.append(pageInput, totalSpan);
+
+        const right = document.createElement('div');
+        right.className = 'market-pagination-side';
+        right.append(
+          makeBtn('下一页', page >= totalPages, () => goPage(page + 1)),
+          makeBtn('末页', page >= totalPages, () => goPage(totalPages))
+        );
+
+        pagEl.append(left, center, right);
       }
 
       function updateBatchBar() {
@@ -1705,6 +1924,7 @@
         $('btn-wb-dl-merged').classList.toggle('hidden', !isMerged);
         if (isMerged) $('wb-merged-name').value = '合并日志_' + new Date().toISOString().slice(0, 10);
         switchView('workbench');
+        $('wb-action-summary').textContent = '正在生成预览…';
         await refreshWorkbenchPreview();
       }
 
@@ -1723,9 +1943,9 @@
           row.className = 'speaker-row';
           row.innerHTML =
             '<input type="color" value="' + escHtml(curColor.startsWith('#') ? curColor : '#0284C7') + '" title="角色颜色">' +
-            '<input type="text" class="input" style="padding:4px 7px;font-size:12.5px;" value="' + escHtml(ov.name || spk.name) + '" title="导出显示名（共 ' + spk.count + ' 条）">' +
-            '<label class="check-row" style="font-size:11.5px;"><input type="checkbox"' + ((ov.is_bot !== undefined ? ov.is_bot : spk.is_bot) ? ' checked' : '') + '>骰</label>' +
-            '<label class="check-row" style="font-size:11.5px;"><input type="checkbox"' + (ov.hidden ? ' checked' : '') + '>隐</label>';
+            '<input type="text" class="input" style="padding:4px 7px;font-size:12.5px;" value="' + escHtml(ov.name || spk.name) + '" title="ID: ' + escHtml(spk.id || spk.key) + ' · 共 ' + spk.count + ' 条">' +
+            '<label class="check-row" title="标记为骰娘/系统消息"><input type="checkbox"' + ((ov.is_bot !== undefined ? ov.is_bot : spk.is_bot) ? ' checked' : '') + '>骰</label>' +
+            '<label class="check-row" title="导出时隐藏该角色"><input type="checkbox"' + (ov.hidden ? ' checked' : '') + '>隐</label>';
           const inputs = row.querySelectorAll('input');
           inputs[0].addEventListener('change', () => {
             state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { color: inputs[0].value });
@@ -1803,6 +2023,7 @@
 
           $('wb-filename-preview').textContent = '输出文件：' + res.filename;
           $('wb-preview-meta').textContent = '共 ' + res.meta.exported_count + ' 条' + (res.meta.preview_truncated ? '（预览前 40 条）' : '');
+          $('wb-action-summary').textContent = '输出：' + res.filename + ' · 共 ' + res.meta.exported_count + ' 条';
           $('btn-wb-download').disabled = false;
           $('btn-wb-upload').disabled = false;
           renderSpeakerOverrides(res.summary, res.meta.speaker_colors);
@@ -2125,25 +2346,81 @@
       });
 
       $('source-select').addEventListener('change', () => {
-        state.sourceId = $('source-select').value;
+        const picked = $('source-select').value;
+        if (picked === '__manage_sources__') {
+          $('source-select').value = state.sourceId;
+          switchView('settings');
+          const card = $('settings-sources-card');
+          if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          toast('可在「日志目录与外部归档源」中新增只读历史目录', 'info');
+          return;
+        }
+        state.sourceId = picked;
         state.search.selected.clear();
         const active = state.sources.find((s) => s.id === state.sourceId);
-        $('source-path-hint').textContent = active ? active.path : '';
-        runSearch(1, false);
+        const pathText = active ? active.path : '';
+        $('source-path-hint').textContent = pathText;
+        $('source-path-hint').dataset.copy = pathText;
+        $('source-select').title = active ? (active.name + '\n' + pathText) : '切换日志目录数据源';
+        runSearch(1, false).then(() => {
+          if (active) toast('已切换数据源：' + active.name, 'info');
+        });
       });
 
-      $('btn-refresh-logs').addEventListener('click', () => runSearch(state.search.page, true));
+      $('source-path-hint').addEventListener('click', () => {
+        const p = $('source-path-hint').dataset.copy || $('source-path-hint').textContent.trim();
+        if (p) copyText(p);
+      });
+
+      async function handleGlobalRefresh() {
+        const btn = $('btn-refresh-logs');
+        const icon = $('refresh-icon-svg');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        if (icon) icon.classList.add('is-spinning');
+        try {
+          const boot = await apiAction('bootstrap');
+          state.sources = boot.sources || state.sources;
+          state.config = boot.config || state.config;
+          renderSourceSelect();
+          renderSettingsSources();
+          if (state.view === 'upload') renderUploadPage();
+          const ok = await runSearch(state.search.page, true);
+          if (!ok) return;
+          if (state.view === 'workbench' && (state.wb.relPaths.length || state.wb.uploadedIds.length)) {
+            await refreshWorkbenchPreview();
+            toast('已刷新当前工作台日志与目录索引', 'success');
+          } else {
+            toast('已刷新日志索引（命中 ' + state.search.total + ' 份）', 'success');
+          }
+        } catch (err) {
+          toast('刷新失败：' + err.message, 'error');
+        } finally {
+          btn.disabled = false;
+          if (icon) icon.classList.remove('is-spinning');
+        }
+      }
+      $('btn-refresh-logs').addEventListener('click', handleGlobalRefresh);
 
       $('btn-theme-toggle').addEventListener('click', async () => {
-        const isDark = document.documentElement.getAttribute('data-theme') === 'dark' ||
-          (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        const next = isDark ? 'light' : 'dark';
+        const next = isEffectiveDark() ? 'light' : 'dark';
         applyTheme(next);
+        toast(next === 'dark' ? '已切换为深色模式' : '已切换为浅色模式', 'info');
         try {
           const res = await apiAction('save_config', { patch: { theme: next } });
           state.config = res.config;
-        } catch (e) {}
+        } catch (err) {
+          toast('主题已切换，但持久化保存失败：' + err.message, 'warning');
+        }
       });
+
+      if (window.matchMedia) {
+        const mql = window.matchMedia('(prefers-color-scheme: dark)');
+        const onSchemeChange = () => {
+          if (!document.documentElement.getAttribute('data-theme')) syncThemeToggleUi();
+        };
+        if (mql.addEventListener) mql.addEventListener('change', onSchemeChange);
+      }
 
       document.querySelectorAll('#theme-pref-chips .chip').forEach((btn) => {
         btn.addEventListener('click', async () => {
@@ -2175,8 +2452,6 @@
       document.querySelectorAll('[data-span]').forEach((btn) => {
         btn.addEventListener('click', () => applyTimePreset(btn.dataset.span));
       });
-      $('btn-prev-page').addEventListener('click', () => runSearch(state.search.page - 1, false));
-      $('btn-next-page').addEventListener('click', () => runSearch(state.search.page + 1, false));
       $('chk-select-all').addEventListener('change', (e) => {
         state.search.items.forEach((it) => {
           if (e.target.checked) state.search.selected.add(it.rel_path);
@@ -2572,6 +2847,7 @@
         } catch (err) { toast(err.message, 'error'); }
       });
 
+      syncThemeToggleUi();
       bootstrap();
     })();
   </script>

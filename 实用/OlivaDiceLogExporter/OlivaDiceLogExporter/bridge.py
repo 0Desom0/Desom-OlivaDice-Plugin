@@ -112,7 +112,7 @@ class ExporterBridge:
         sources = [
             {
                 'id': 'live',
-                'name': '运行中日志目录（OlivaDiceLogger）',
+                'name': '运行中日志目录（默认）',
                 'is_live': True,
                 'path': str(live_dir),
                 'exists': live_dir.is_dir(),
