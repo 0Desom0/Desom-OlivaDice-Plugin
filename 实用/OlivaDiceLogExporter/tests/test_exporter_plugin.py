@@ -612,3 +612,332 @@ def test_concurrent_logger_3055_and_exporter_trpglog_race(tmp_path: Path):
         assert '天穹·岚将(750974449)' in final_text
         assert '这条撤回了' not in final_text
         assert not list((tmp_path / 'logger').glob('*.tmp'))
+
+
+def test_trpglog_import_dual_merge_modes_and_queue_batch(tmp_path: Path):
+    """验证 .trpglog 导入（含多行/括号昵称/虚拟ID/GB18030）、正常拼接与线性时间双合并模式及跨源队列批量导出。"""
+    trpg_text = (
+        '小芙(团长)(10086) 2026-01-18 10:00:00\n'
+        '第一行开场\n'
+        '（轻笑）这行不应被误判为发言头\n'
+        '白狐(121096913) 2026-01-18 10:05:00\n'
+        '第二条较晚的 trpglog 消息\n'
+        '路人(90000000000000000001VIRTUALID) 2026-01-18 10:02:00\n'
+        '穿插在中间时间的虚拟ID消息\n'
+    )
+    # GB18030 编码也能正常解码
+    decoded = log_parser.decode_text_bytes(trpg_text.encode('gb18030'))
+    parsed_trpg = log_parser.parse_trpglog_text(
+        decoded,
+        filename='log_7a2940f4-79ce-45c8-b97a-afc4811c0fda_外传.trpglog',
+    )
+    assert parsed_trpg['source_kind'] == 'trpglog'
+    assert parsed_trpg['uuid'] == '7a2940f4-79ce-45c8-b97a-afc4811c0fda'
+    assert parsed_trpg['log_name'] == '外传'
+    assert parsed_trpg['total_entries'] == 3
+    assert parsed_trpg['has_virtual_id'] is True
+    assert parsed_trpg['entries'][0]['sender']['name'] == '小芙(团长)'
+    assert parsed_trpg['entries'][0]['sender']['id'] == '10086'
+    assert '（轻笑）这行不应被误判为发言头' in parsed_trpg['entries'][0]['message']
+
+    # 创建一份时间更晚的磁盘 .olivadicelog，与上面的 .trpglog 放进同一个混合队列测试两种合并模式
+    log_dir = tmp_path / 'logs'
+    log_dir.mkdir()
+    uid_srv = '66666666-6666-4666-8666-666666666666'
+    t_mid = int(datetime.datetime(2026, 1, 18, 10, 3, 0).timestamp())
+    srv_file = log_dir / f'log_{uid_srv}_主线.olivadicelog'
+    srv_file.write_text(
+        json.dumps(
+            {
+                'time': t_mid,
+                'type': 'recv',
+                'message_id': 'm-mid',
+                'deleted': False,
+                'dect': {'host_id': None, 'group_id': '1', 'user_id': '200'},
+                'sender': {'id': '200', 'name': '主线角色'},
+                'message': '主线 10:03 消息',
+            },
+            ensure_ascii=False,
+        )
+        + '\n',
+        encoding='utf-8',
+    )
+
+    store = config_store.ConfigStore(tmp_path / 'data')
+    idx = log_index.LogIndexManager()
+    br = bridge.ExporterBridge(store, idx, live_dir_resolver=lambda: log_dir)
+    ctx = {'session': 'sess-queue', 'request_id': 'r1'}
+
+    raw_trpg = trpg_text.encode('utf-8')
+    st = br.dispatch(
+        None,
+        bridge.EVENT_UPLOAD_START,
+        {'name': '外传.trpglog', 'size': len(raw_trpg), 'kind': 'trpglog'},
+        ctx,
+    )
+    br.dispatch(
+        None,
+        bridge.EVENT_UPLOAD_CHUNK,
+        {'transfer_id': st['transfer_id'], 'offset': 0, 'data': base64.b64encode(raw_trpg).decode('ascii')},
+        ctx,
+    )
+    fin = br.dispatch(None, bridge.EVENT_UPLOAD_FINISH, {'transfer_id': st['transfer_id']}, ctx)
+    assert fin['summary']['source_kind'] == 'trpglog'
+    assert fin['summary']['active_entries'] == 3
+
+    queue_items = [
+        {'kind': 'source', 'source_id': 'live', 'rel_path': srv_file.name},
+        {'kind': 'uploaded', 'file_id': fin['file_id']},
+    ]
+
+    # 1) 正常合并（append）：严格保持队列顺序，主线 10:03 排在 外传 10:00 之前
+    prev_append = br.dispatch(
+        None,
+        bridge.EVENT_REQUEST,
+        {
+            'action': 'preview_export',
+            'items': queue_items,
+            'merge_mode': 'append',
+            'options': {'format': 'txt', 'time_format': 2, 'merge_same_user': False},
+            'page': 1,
+            'page_size': 50,
+        },
+        ctx,
+    )
+    txt_append = prev_append['preview']
+    assert txt_append.index('主线 10:03 消息') < txt_append.index('第一行开场')
+    assert txt_append.index('第二条较晚的 trpglog 消息') < txt_append.index('穿插在中间时间的虚拟ID消息')
+
+    # 2) 时间顺序合并（chronological）：完全按时间戳线性排序 10:00 -> 10:02 -> 10:03 -> 10:05
+    prev_chrono = br.dispatch(
+        None,
+        bridge.EVENT_REQUEST,
+        {
+            'action': 'preview_export',
+            'items': queue_items,
+            'merge_mode': 'chronological',
+            'options': {'format': 'txt', 'time_format': 2, 'merge_same_user': False},
+            'page': 1,
+            'page_size': 50,
+        },
+        ctx,
+    )
+    txt_chrono = prev_chrono['preview']
+    assert (
+        txt_chrono.index('第一行开场')
+        < txt_chrono.index('穿插在中间时间的虚拟ID消息')
+        < txt_chrono.index('主线 10:03 消息')
+        < txt_chrono.index('第二条较晚的 trpglog 消息')
+    )
+
+    # 3) 队列批量导出 ZIP：把工作台角色改名配置一起应用到队列每份日志
+    zip_res = br.dispatch(
+        None,
+        bridge.EVENT_REQUEST,
+        {
+            'action': 'batch_export_zip',
+            'items': queue_items,
+            'options': {'format': 'md'},
+            'speaker_overrides': {'200': {'name': '改名后的主线'}},
+        },
+        ctx,
+    )
+    zchunk = br.dispatch(
+        None,
+        bridge.EVENT_DOWNLOAD_CHUNK,
+        {'transfer_id': zip_res['download']['transfer_id'], 'offset': 0},
+        ctx,
+    )
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(zchunk['data'])), 'r') as zf:
+        names = zf.namelist()
+        assert len(names) == 2
+        combined_text = '\n'.join(zf.read(n).decode('utf-8') for n in names)
+        assert '改名后的主线' in combined_text
+        assert '第一行开场' in combined_text
+
+
+def test_500k_entries_paged_preview_and_merge_performance(tmp_path: Path):
+    """50 万条超长日志性能压测：验证建计划、双模式合并与缓存分页跳转均在高性能预算内。"""
+    import time as _t
+
+    total = 500_000
+    base_ts = 1768716500
+    speakers_meta = [
+        {'id': '1001', 'name': '白狐', 'id_type': '', 'source_id': '', 'is_virtual': False},
+        {'id': '1002', 'name': '天穹·岚将', 'id_type': '', 'source_id': '', 'is_virtual': False},
+        {'id': '1003', 'name': '小芙', 'id_type': '', 'source_id': '', 'is_virtual': False},
+    ]
+    dect_shared = {'host_id': None, 'group_id': '984561811', 'user_id': '1001'}
+
+    entries = [
+        {
+            'line_num': i + 1,
+            'time': base_ts + (i // 2),
+            'type': 'reply' if (i % 5 == 4) else 'recv',
+            'message_id': str(i + 1),
+            'message_ref_idx': '',
+            'deleted': False,
+            'dect': dect_shared,
+            'sender': speakers_meta[i % 3],
+            'is_bot': (i % 5 == 4),
+            'message': f'第{i + 1}条测试跑团发言内容',
+            'color': '',
+            'raw': None,
+        }
+        for i in range(total)
+    ]
+    parsed_big = {
+        'source_kind': 'olivadicelog',
+        'source_path': '',
+        'filename': 'log_77777777-7777-4777-8777-777777777777_五十万条超长团.olivadicelog',
+        'uuid': '77777777-7777-4777-8777-777777777777',
+        'log_name': '五十万条超长团',
+        'duration_sec': total // 2,
+        'recorded_duration_sec': total // 2,
+        'first_time': base_ts,
+        'last_time': base_ts + (total // 2),
+        'total_entries': total,
+        'active_entries': total,
+        'deleted_count': 0,
+        'group_ids': ['984561811'],
+        'host_ids': [],
+        'has_virtual_id': False,
+        'has_private_reply': False,
+        'speakers': [
+            {
+                'key': s['id'],
+                'id': s['id'],
+                'name': s['name'],
+                'names': [s['name']],
+                'is_bot': False,
+                'is_virtual': False,
+                'source_id': '',
+                'count': total // 3,
+                'color': '',
+            }
+            for s in speakers_meta
+        ],
+        'entries': entries,
+        'warnings': [],
+        'stats': log_parser.normalize_status_data(
+            {'u1': {'id': '1001', '人物卡': {'白狐': {'成功': {'侦查': 99}, '失败': {'潜行': 1}}}}},
+            speaker_name_map={'1001': '白狐'},
+        ),
+    }
+
+    # 1. 50 万条构建轻量导出计划 + 首/中/末页渲染耗时
+    opts = config_store.default_export_options()
+    t0 = _t.perf_counter()
+    plan = exporter.build_export_plan(parsed_big, opts)
+    t_plan = _t.perf_counter() - t0
+
+    t1 = _t.perf_counter()
+    md_p1, fname, meta1 = exporter.render_export_page(plan, page=1, page_size=100)
+    t_p1 = _t.perf_counter() - t1
+
+    t2 = _t.perf_counter()
+    md_mid, _, meta_mid = exporter.render_export_page(plan, page=2500, page_size=100)
+    t_mid = _t.perf_counter() - t2
+
+    t3 = _t.perf_counter()
+    md_last, _, meta_last = exporter.render_export_page(plan, page=5000, page_size=100)
+    t_last = _t.perf_counter() - t3
+
+    assert fname == '五十万条超长团.md'
+    assert meta1['exported_count'] == total
+    assert meta1['total_pages'] == 5000
+    assert meta1['range_start'] == 1 and meta1['range_end'] == 100
+    assert 'message_count: 500000' in md_p1
+    assert '第1条测试跑团发言内容' in md_p1
+    assert '第100条测试跑团发言内容' in md_p1
+    assert '## 检定统计' not in md_p1
+
+    assert meta_mid['page'] == 2500
+    assert meta_mid['range_start'] == 249_901 and meta_mid['range_end'] == 250_000
+    assert '第249901条测试跑团发言内容' in md_mid
+    assert '第250000条测试跑团发言内容' in md_mid
+    assert not md_mid.startswith('---\ntitle:')
+
+    assert meta_last['page'] == 5000
+    assert meta_last['range_start'] == 499_901 and meta_last['range_end'] == 500_000
+    assert '第500000条测试跑团发言内容' in md_last
+    assert '## 检定统计' in md_last
+
+    # 2. 通过 Bridge 缓存验证 50 万条连续翻页耗时
+    store = config_store.ConfigStore(tmp_path / 'data_500k')
+    idx = log_index.LogIndexManager()
+    br = bridge.ExporterBridge(store, idx, live_dir_resolver=lambda: tmp_path)
+    br._uploaded_files['big500k'] = {
+        'session': 's500k',
+        'updated': _t.monotonic(),
+        'name': parsed_big['filename'],
+        'parsed': parsed_big,
+    }
+    ctx = {'session': 's500k', 'request_id': 'r-500k'}
+
+    tb0 = _t.perf_counter()
+    r1 = br.dispatch(
+        None,
+        bridge.EVENT_REQUEST,
+        {
+            'action': 'preview_export',
+            'items': [{'kind': 'uploaded', 'file_id': 'big500k'}],
+            'options': opts,
+            'page': 1,
+            'page_size': 100,
+            'include_summary': True,
+        },
+        ctx,
+    )
+    t_bridge_p1 = _t.perf_counter() - tb0
+
+    tb1 = _t.perf_counter()
+    r_jump = br.dispatch(
+        None,
+        bridge.EVENT_REQUEST,
+        {
+            'action': 'preview_export',
+            'items': [{'kind': 'uploaded', 'file_id': 'big500k'}],
+            'options': opts,
+            'page': 3750,
+            'page_size': 100,
+            'include_summary': False,
+        },
+        ctx,
+    )
+    t_bridge_jump = _t.perf_counter() - tb1
+
+    assert r1['meta']['total_pages'] == 5000
+    assert 'summary' in r1
+    assert 'summary' not in r_jump
+    assert r_jump['meta']['page'] == 3750
+    assert '第374901条测试跑团发言内容' in r_jump['preview']
+
+    # 3. 50 万条拆两半验证双模式合并（append / chronological）耗时
+    half_a = dict(parsed_big, entries=entries[:250_000], total_entries=250_000, active_entries=250_000)
+    half_b = dict(parsed_big, entries=entries[250_000:], total_entries=250_000, active_entries=250_000)
+    tm0 = _t.perf_counter()
+    merged_app = log_parser.merge_parsed_logs([half_b, half_a], dedupe=False, reorder_pairs=False, merge_mode='append')
+    t_merge_append = _t.perf_counter() - tm0
+    assert merged_app['entries'][0]['message'] == '第250001条测试跑团发言内容'
+    assert merged_app['entries'][-1]['message'] == '第250000条测试跑团发言内容'
+
+    tm1 = _t.perf_counter()
+    merged_chr = log_parser.merge_parsed_logs(
+        [half_b, half_a], dedupe=False, reorder_pairs=False, merge_mode='chronological'
+    )
+    t_merge_chrono = _t.perf_counter() - tm1
+    assert merged_chr['entries'][0]['message'] == '第1条测试跑团发言内容'
+    assert merged_chr['entries'][-1]['message'] == '第500000条测试跑团发言内容'
+
+    print(
+        f'\n[500k perf] build_plan={t_plan*1000:.1f}ms | '
+        f'page1={t_p1*1000:.2f}ms | page2500={t_mid*1000:.2f}ms | page5000={t_last*1000:.2f}ms | '
+        f'bridge_p1={t_bridge_p1*1000:.1f}ms | bridge_jump3750={t_bridge_jump*1000:.2f}ms | '
+        f'merge_append={t_merge_append*1000:.1f}ms | merge_chrono={t_merge_chrono*1000:.1f}ms'
+    )
+    assert t_plan < 2.5
+    assert t_p1 < 0.05
+    assert t_mid < 0.05
+    assert t_last < 0.05
+    assert t_bridge_jump < 0.05

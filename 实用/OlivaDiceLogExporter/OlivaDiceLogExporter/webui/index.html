@@ -229,6 +229,12 @@
       content: ""; position: absolute; left: 8px; right: 8px; bottom: 0;
       height: 2px; background: var(--primary); border-radius: 2px 2px 0 0;
     }
+    .nav-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+      background: var(--primary); color: var(--primary-fg); font-size: 11px; font-weight: 600;
+      line-height: 1; font-variant-numeric: tabular-nums;
+    }
 
     /* 主内容区 */
     .main-content {
@@ -341,7 +347,7 @@
     }
     .log-mcard-top { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; }
     .log-mcard-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0; font-size: 12px; color: var(--muted-fg); }
-    .log-mcard-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+    .log-mcard-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 
     /* 分页（对齐 OlivOS WebUI 插件市场三栏分页写法：首页/上一页 | 页码输入 / 总页数 | 下一页/末页） */
     .pager-wrap { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
@@ -418,6 +424,48 @@
     }
     .wb-preview-stage > .preview-box {
       position: absolute; inset: 0; max-height: none;
+    }
+    .wb-preview-pager-wrap {
+      flex: 0 0 auto; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    .wb-preview-pager-wrap:empty,
+    .wb-preview-pager-wrap.hidden { display: none !important; }
+    .wb-preview-pagination { padding-inline: 0; }
+
+    /* 工作台队列 */
+    .wb-queue-box {
+      margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+    }
+    .wb-queue-list {
+      display: flex; flex-direction: column; gap: 6px; max-height: 204px; overflow-y: auto;
+      padding-right: 4px; scrollbar-gutter: stable;
+    }
+    .wb-queue-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+      background: color-mix(in srgb, var(--muted) 30%, var(--card));
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .wb-queue-row.active {
+      border-color: var(--primary);
+      background: color-mix(in srgb, var(--secondary) 65%, var(--card));
+    }
+    .wb-queue-info {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1 1 220px;
+    }
+    .wb-queue-idx {
+      display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px;
+      border-radius: 999px; background: var(--muted); color: var(--muted-fg);
+      font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none;
+    }
+    .wb-queue-name { font-weight: 600; font-size: 13px; word-break: break-word; }
+    .wb-queue-meta { font-size: 11.5px; color: var(--muted-fg); }
+    .btn-queued {
+      background: var(--status-success-bg); color: var(--status-success);
+      border-color: color-mix(in srgb, var(--status-success) 38%, var(--border));
+    }
+    .btn-queued:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--status-success-bg) 82%, var(--border));
     }
     .preview-raw { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; margin: 0; }
     .preview-rendered blockquote {
@@ -545,8 +593,8 @@
         background: var(--card); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
       }
       .sticky-actions.mobile-dock .wb-action-summary { display: none; }
-      .sticky-actions.mobile-dock .wb-action-btns { width: 100%; margin-left: 0; }
-      .sticky-actions.mobile-dock .btn { flex: 1; }
+      .sticky-actions.mobile-dock .wb-action-btns { width: 100%; margin-left: 0; gap: 6px; }
+      .sticky-actions.mobile-dock .btn { flex: 1 1 auto; min-width: 0; padding: 6px 8px; font-size: 12.5px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -593,7 +641,7 @@
 
     <nav class="main-nav" aria-label="功能导航">
       <button type="button" class="nav-item" data-view="logs" aria-current="page">日志检索</button>
-      <button type="button" class="nav-item" data-view="workbench">导出工作台</button>
+      <button type="button" class="nav-item" data-view="workbench">导出工作台 <span class="nav-badge hidden" id="nav-wb-badge">0</span></button>
       <button type="button" class="nav-item" data-view="doc">历史 DOC 转换</button>
       <button type="button" class="nav-item" data-view="upload">上传与链接</button>
       <button type="button" class="nav-item" data-view="settings">设置与帮助</button>
@@ -679,8 +727,9 @@
         <div class="batch-bar hidden" id="batch-bar">
           <div>已勾选 <strong id="selected-count">0</strong> 份日志</div>
           <div class="chip-row">
-            <button type="button" class="btn btn-primary btn-sm" id="btn-batch-merge">合并排序并导出</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-zip">批量导出 ZIP</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-batch-queue">加入工作台队列</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-merge">直接合并并预览</button>
+            <button type="button" class="btn btn-sm" id="btn-batch-zip">快速导出 ZIP</button>
             <button type="button" class="btn btn-sm" id="btn-batch-clear">取消勾选</button>
           </div>
         </div>
@@ -695,7 +744,7 @@
                   <th>记录时段</th>
                   <th>规模 / 时长</th>
                   <th>状态标记</th>
-                  <th style="width:245px;">操作</th>
+                  <th style="width:315px;">操作</th>
                 </tr>
               </thead>
               <tbody id="log-table-body">
@@ -722,24 +771,50 @@
           <div class="card-header" style="margin-bottom:6px;">
             <div>
               <h2 class="card-title" id="wb-title">未加载日志</h2>
-              <p class="card-sub" id="wb-subtitle">从「日志检索」点击某份日志的“导出/预览”，或直接拖入本地 .olivadicelog 文件（支持多选合并）</p>
+              <p class="card-sub" id="wb-subtitle">从「日志检索」点击“导出/预览”或“加入队列”，或直接拖入本地 .olivadicelog / .trpglog 文件（支持多选批量应用与双模式合并）</p>
             </div>
             <div class="chip-row">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-pick-local">导入本地 .olivadicelog</button>
-              <input type="file" id="wb-local-input" class="hidden" accept=".olivadicelog,.txt,.jsonl" multiple>
+              <button type="button" class="btn btn-sm" id="btn-wb-add-from-logs">从日志检索添加</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-pick-local">导入本地 .olivadicelog / .trpglog</button>
+              <input type="file" id="wb-local-input" class="hidden" accept=".olivadicelog,.trpglog,.txt,.jsonl" multiple>
             </div>
           </div>
           <div class="drop-zone" id="wb-drop-zone" style="padding:12px;">
-            拖拽 1 个或多个 <code>.olivadicelog</code> 文件到此处离线解析 / 合并导出
+            拖拽 1 个或多个 <code>.olivadicelog</code> / <code>.trpglog</code> 文件到此处加入工作台队列（离线解析 / 批量导出 / 合并）
           </div>
+
+          <div id="wb-queue-box" class="wb-queue-box hidden">
+            <div class="card-header" style="margin-bottom:8px;">
+              <div class="chip-row">
+                <strong style="font-size:13px;">工作台队列（<span id="wb-queue-count">0</span> 份）</strong>
+                <div class="chip-row hidden" id="wb-queue-mode-chips">
+                  <button type="button" class="chip active" data-wb-mode="merge">合并为一份日志</button>
+                  <button type="button" class="chip" data-wb-mode="batch">队列批量应用配置</button>
+                </div>
+              </div>
+              <div class="chip-row">
+                <button type="button" class="btn btn-xs hidden" id="btn-wb-sort-queue" title="按日志开始时间从早到晚排列队列顺序">按起始时间排队列</button>
+                <button type="button" class="btn btn-xs btn-danger" id="btn-wb-clear-queue">清空队列</button>
+              </div>
+            </div>
+            <div class="wb-queue-list" id="wb-queue-list"></div>
+          </div>
+
           <div id="wb-merge-box" class="hidden" style="margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);">
             <div class="opt-grid">
+              <div class="field">
+                <label for="wb-merge-mode">合并方式</label>
+                <select id="wb-merge-mode" class="input">
+                  <option value="append">正常合并（按队列从上到下顺序拼接）</option>
+                  <option value="chronological">时间顺序合并（按消息时间戳完全线性排序）</option>
+                </select>
+              </div>
               <div class="field">
                 <label for="wb-merged-name">合并后日志名</label>
                 <input id="wb-merged-name" class="input" type="text" placeholder="合集名称...">
               </div>
-              <div class="field" style="justify-content:flex-end;">
-                <label class="check-row"><input type="checkbox" id="wb-merge-dedupe" checked>按 message_id 自动去重</label>
+              <div class="field opt-grid-span2">
+                <label class="check-row"><input type="checkbox" id="wb-merge-dedupe" checked>按 message_id 自动去重（仅对含 message_id 的记录生效，.trpglog 不会误删）</label>
               </div>
             </div>
           </div>
@@ -909,6 +984,12 @@
                   <p class="card-sub mono" id="wb-filename-preview"></p>
                 </div>
                 <div class="chip-row">
+                  <select id="wb-preview-page-size" class="input select-sm" style="width:auto;" aria-label="每页预览条数" title="每页预览条数">
+                    <option value="50">50 条/页</option>
+                    <option value="100" selected>100 条/页</option>
+                    <option value="200">200 条/页</option>
+                    <option value="500">500 条/页</option>
+                  </select>
                   <button type="button" class="chip active" id="btn-prev-mode-render">渲染视图</button>
                   <button type="button" class="chip" id="btn-prev-mode-raw">源码视图</button>
                   <button type="button" class="btn btn-sm" id="btn-wb-refresh-preview">刷新预览</button>
@@ -919,6 +1000,9 @@
                   <div style="color:var(--muted-fg);text-align:center;padding:40px 10px;">请选择日志开始预览</div>
                 </div>
               </div>
+              <div class="wb-preview-pager-wrap hidden" id="wb-preview-pager-wrap">
+                <nav id="wb-preview-pagination" class="market-pagination wb-preview-pagination" aria-label="预览分页"></nav>
+              </div>
             </div>
           </div>
         </div>
@@ -926,6 +1010,7 @@
           <div class="wb-action-summary mono" id="wb-action-summary">选择日志后可在此直接下载或推送上传</div>
           <div class="wb-action-btns">
             <button type="button" class="btn hidden" id="btn-wb-dl-merged">下载合并 .olivadicelog</button>
+            <button type="button" class="btn btn-secondary hidden" id="btn-wb-batch-zip">批量导出队列 (ZIP)</button>
             <button type="button" class="btn btn-secondary" id="btn-wb-upload" disabled>生成并上传</button>
             <button type="button" class="btn btn-primary" id="btn-wb-download" disabled>下载导出文件</button>
           </div>
@@ -1211,16 +1296,23 @@
           total: 0,
           totalPages: 1,
           items: [],
+          itemCache: new Map(),
           selected: new Set(),
         },
         wb: {
-          sourceId: 'live',
-          relPaths: [],
-          uploadedIds: [],
+          queue: [],
+          activeIndex: 0,
+          queueMode: 'merge', // 'merge' | 'batch'（仅当 queue.length >= 2 时生效）
           summary: null,
           previewMode: 'render',
           previewText: '',
           previewFilename: '',
+          previewPage: 1,
+          previewPageSize: 100,
+          previewTotalPages: 1,
+          previewExportedCount: 0,
+          previewReqSeq: 0,
+          speakerClassColors: {},
           speakerOverrides: {},
           mobileTab: 'config',
         },
@@ -1441,7 +1533,7 @@
       }
 
       /* ---------- 安全轻量 Markdown 预览渲染（禁止任意脚本/事件属性） ---------- */
-      function renderSafeMarkdown(mdText) {
+      function renderSafeMarkdown(mdText, extraClassColors) {
         let src = String(mdText || '');
         // 剥离 YAML frontmatter 并在顶部折叠展示
         let fmHtml = '';
@@ -1453,8 +1545,8 @@
             src = src.slice(endIdx + 5);
           }
         }
-        // 剥离 <style> 块（只保留安全的 .od-spk-* 颜色声明）
-        const clsColors = {};
+        // 剥离 <style> 块（只保留安全的 .od-spk-* 颜色声明，并合并跨页类色表）
+        const clsColors = Object.assign({}, extraClassColors || {});
         src = src.replace(/<style>([\s\S]*?)<\/style>/gi, (_, css) => {
           const re = /\.(od-spk-[a-f0-9]+)\s*\{\s*color:\s*(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)\s*;?\s*\}/g;
           let m;
@@ -1564,6 +1656,9 @@
         });
         if (viewName === 'settings' && !state.helpLoaded) loadHelp();
         if (viewName === 'upload') renderUploadPage();
+        if (viewName === 'workbench' && state.wb.queue.length && !state.wb.previewText) {
+          refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        }
       }
 
       /* ---------- 启动与数据源 ---------- */
@@ -1637,6 +1732,7 @@
           state.search.total = res.total;
           state.search.totalPages = res.total_pages;
           state.search.items = res.items || [];
+          state.search.items.forEach((it) => state.search.itemCache.set(state.sourceId + ':' + it.rel_path, it));
           $('status-metrics').innerHTML =
             '<span class="metric-pill">日志 <strong>' + res.all_count + '</strong> 份</span>' +
             '<span class="metric-pill">有效消息 <strong>' + res.all_messages + '</strong> 条</span>' +
@@ -1670,6 +1766,7 @@
         } else {
           items.forEach((item) => {
             const checked = state.search.selected.has(item.rel_path);
+            const queued = isSourceInQueue(state.sourceId, item.rel_path);
             const badges = [];
             if (item.has_trpglog) badges.push('<span class="badge badge-success">TRPGLOG</span>');
             if (item.has_status) badges.push('<span class="badge badge-info">统计</span>');
@@ -1690,7 +1787,8 @@
               '<td><div class="chip-row">' + (badges.join('') || '<span class="badge">普通</span>') + '</div></td>' +
               '<td><div class="row-actions">' +
               '<button type="button" class="btn btn-primary btn-xs act-open" data-rel="' + escHtml(item.rel_path) + '">导出/预览</button>' +
-              '<button type="button" class="btn btn-secondary btn-xs act-trpg" data-rel="' + escHtml(item.rel_path) + '">生成trpglog</button>' +
+              '<button type="button" class="btn btn-xs act-queue' + (queued ? ' btn-queued' : '') + '" data-rel="' + escHtml(item.rel_path) + '" title="' + (queued ? '已在工作台队列，点击移出' : '加入导出工作台队列') + '">' + (queued ? '已入队 ✓' : '+加入队列') + '</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs act-trpg" data-rel="' + escHtml(item.rel_path) + '">trpglog</button>' +
               '<button type="button" class="btn btn-xs act-upload" data-rel="' + escHtml(item.rel_path) + '">上传</button>' +
               '</div></td>';
             tbody.appendChild(tr);
@@ -1710,7 +1808,8 @@
               '</div>' +
               '<div class="chip-row">' + badges.join('') + '</div>' +
               '<div class="log-mcard-actions">' +
-              '<button type="button" class="btn btn-primary btn-sm act-open" data-rel="' + escHtml(item.rel_path) + '">导出</button>' +
+              '<button type="button" class="btn btn-primary btn-sm act-open" data-rel="' + escHtml(item.rel_path) + '">导出/预览</button>' +
+              '<button type="button" class="btn btn-sm act-queue' + (queued ? ' btn-queued' : '') + '" data-rel="' + escHtml(item.rel_path) + '">' + (queued ? '已入队 ✓' : '+加入队列') + '</button>' +
               '<button type="button" class="btn btn-secondary btn-sm act-trpg" data-rel="' + escHtml(item.rel_path) + '">trpglog</button>' +
               '<button type="button" class="btn btn-sm act-upload" data-rel="' + escHtml(item.rel_path) + '">上传</button>' +
               '</div>';
@@ -1722,24 +1821,18 @@
         updateBatchBar();
       }
 
-      function renderPagination() {
-        const page = state.search.page || 1;
-        const totalPages = Math.max(1, state.search.totalPages || 1);
-        $('pager-info').textContent = '命中 ' + state.search.total + ' 份日志';
-        $('pager-page-summary').textContent = totalPages > 1 ? ('第 ' + page + ' / ' + totalPages + ' 页') : '';
-
-        const pagEl = $('log-pagination');
-        pagEl.innerHTML = '';
+      /* 通用 OlivOS 插件市场风格三栏分页组件（首页/上一页 | 页码输入/总页数 | 下一页/末页） */
+      function renderMarketPagination(containerEl, cfg) {
+        if (!containerEl) return;
+        const page = Math.max(1, Number(cfg.page || 1));
+        const totalPages = Math.max(1, Number(cfg.totalPages || 1));
+        containerEl.innerHTML = '';
         if (totalPages <= 1) return;
 
         const goPage = (targetPage) => {
           const clamped = Math.min(totalPages, Math.max(1, targetPage));
           if (clamped === page) return;
-          runSearch(clamped, false).then((ok) => {
-            if (!ok) return;
-            const viewEl = $('view-logs');
-            if (viewEl && viewEl.scrollIntoView) viewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
+          if (typeof cfg.onPageChange === 'function') cfg.onPageChange(clamped);
         };
 
         const makeBtn = (label, disabled, onClick) => {
@@ -1765,7 +1858,7 @@
         pageInput.type = 'text';
         pageInput.inputMode = 'numeric';
         pageInput.pattern = '[0-9]*';
-        pageInput.maxLength = 6;
+        pageInput.maxLength = 7;
         pageInput.value = String(page);
         pageInput.className = 'input market-page-input';
         pageInput.setAttribute('aria-label', '第 ' + page + ' / ' + totalPages + ' 页');
@@ -1801,7 +1894,25 @@
           makeBtn('末页', page >= totalPages, () => goPage(totalPages))
         );
 
-        pagEl.append(left, center, right);
+        containerEl.append(left, center, right);
+      }
+
+      function renderPagination() {
+        const page = state.search.page || 1;
+        const totalPages = Math.max(1, state.search.totalPages || 1);
+        $('pager-info').textContent = '命中 ' + state.search.total + ' 份日志';
+        $('pager-page-summary').textContent = totalPages > 1 ? ('第 ' + page + ' / ' + totalPages + ' 页') : '';
+        renderMarketPagination($('log-pagination'), {
+          page: page,
+          totalPages: totalPages,
+          onPageChange: (target) => {
+            runSearch(target, false).then((ok) => {
+              if (!ok) return;
+              const viewEl = $('view-logs');
+              if (viewEl && viewEl.scrollIntoView) viewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+          },
+        });
       }
 
       function updateBatchBar() {
@@ -1906,26 +2017,242 @@
         $('opt-sec-speakers').classList.toggle('hidden', fmt === 'trpglog');
       }
 
-      async function openInWorkbench(opts) {
-        state.wb.sourceId = opts.sourceId || state.sourceId;
-        state.wb.relPaths = opts.relPaths || [];
-        state.wb.uploadedIds = opts.uploadedIds || [];
-        state.wb.speakerOverrides = {};
-        if (opts.carryTimeSlice) {
-          $('opt-slice-start').value = $('q-time-start').value.trim() || ($('q-time-range').value.trim().split(/[~～]/)[0] || '').trim();
-          const parts = $('q-time-range').value.trim().split(/[~～]/);
-          $('opt-slice-end').value = $('q-time-end').value.trim() || (parts.length > 1 ? parts[1].trim() : '');
+      /* ---------- 导出工作台队列与分页预览 ---------- */
+      function wbQueueKey(item) {
+        return item.kind === 'uploaded' ? ('up:' + item.file_id) : ('src:' + item.source_id + ':' + item.rel_path);
+      }
+
+      function isSourceInQueue(sourceId, relPath) {
+        const key = 'src:' + sourceId + ':' + relPath;
+        return state.wb.queue.some((q) => wbQueueKey(q) === key);
+      }
+
+      function makeSourceQueueItem(sourceId, searchItem) {
+        return {
+          kind: 'source',
+          source_id: sourceId,
+          rel_path: searchItem.rel_path,
+          log_name: searchItem.log_name || searchItem.file_name || searchItem.rel_path,
+          filename: searchItem.file_name || searchItem.rel_path,
+          uuid: searchItem.uuid || '',
+          active_lines: searchItem.active_lines || 0,
+          first_time: searchItem.first_time || 0,
+          first_time_text: searchItem.first_time_text || '',
+          last_time_text: searchItem.last_time_text || '',
+          source_kind: 'olivadicelog',
+        };
+      }
+
+      function makeUploadedQueueItem(fileId, fileName, summary) {
+        return {
+          kind: 'uploaded',
+          file_id: fileId,
+          log_name: (summary && summary.log_name) || fileName,
+          filename: fileName,
+          uuid: (summary && summary.uuid) || '',
+          active_lines: (summary && summary.active_entries) || 0,
+          first_time: (summary && summary.first_time) || 0,
+          first_time_text: (summary && summary.first_time_text) || '',
+          last_time_text: (summary && summary.last_time_text) || '',
+          source_kind: (summary && summary.source_kind) || 'olivadicelog',
+        };
+      }
+
+      function toBridgeItems(queueItems) {
+        return queueItems.map((q) => (
+          q.kind === 'uploaded'
+            ? { kind: 'uploaded', file_id: q.file_id }
+            : { kind: 'source', source_id: q.source_id, rel_path: q.rel_path }
+        ));
+      }
+
+      function isMergeActive() {
+        return state.wb.queue.length >= 2 && state.wb.queueMode === 'merge';
+      }
+
+      function isBatchActive() {
+        return state.wb.queue.length >= 2 && state.wb.queueMode === 'batch';
+      }
+
+      function getActivePreviewItems() {
+        const q = state.wb.queue;
+        if (!q.length) return [];
+        if (isMergeActive()) return q;
+        const idx = Math.max(0, Math.min(state.wb.activeIndex, q.length - 1));
+        state.wb.activeIndex = idx;
+        return [q[idx]];
+      }
+
+      function syncQueueBadgeAndButtons() {
+        const len = state.wb.queue.length;
+        const badge = $('nav-wb-badge');
+        badge.textContent = String(len);
+        badge.classList.toggle('hidden', len === 0);
+
+        $('wb-queue-box').classList.toggle('hidden', len === 0);
+        $('wb-queue-count').textContent = String(len);
+        $('wb-queue-mode-chips').classList.toggle('hidden', len < 2);
+        $('btn-wb-sort-queue').classList.toggle('hidden', len < 2);
+        document.querySelectorAll('#wb-queue-mode-chips .chip').forEach((c) => {
+          c.classList.toggle('active', c.dataset.wbMode === state.wb.queueMode);
+        });
+
+        const merging = isMergeActive();
+        const batching = isBatchActive();
+        $('wb-merge-box').classList.toggle('hidden', !merging);
+        $('btn-wb-dl-merged').classList.toggle('hidden', !merging);
+        $('btn-wb-batch-zip').classList.toggle('hidden', !batching);
+
+        const dlBtn = $('btn-wb-download');
+        const upBtn = $('btn-wb-upload');
+        const zipBtn = $('btn-wb-batch-zip');
+        dlBtn.disabled = len === 0;
+        upBtn.disabled = len === 0;
+        zipBtn.disabled = len === 0;
+
+        if (merging) {
+          dlBtn.textContent = '下载合并导出文件';
+          dlBtn.className = 'btn btn-primary';
+          upBtn.textContent = '合并并上传';
+        } else if (batching) {
+          dlBtn.textContent = '下载当前预览单份';
+          dlBtn.className = 'btn';
+          upBtn.textContent = '上传当前单份';
+          zipBtn.className = 'btn btn-primary';
+          zipBtn.textContent = '批量导出队列全部 (' + len + ' 份 ZIP)';
         } else {
-          $('opt-slice-start').value = '';
-          $('opt-slice-end').value = '';
+          dlBtn.textContent = '下载导出文件';
+          dlBtn.className = 'btn btn-primary';
+          upBtn.textContent = '生成并上传';
         }
-        const isMerged = (state.wb.relPaths.length + state.wb.uploadedIds.length) > 1;
-        $('wb-merge-box').classList.toggle('hidden', !isMerged);
-        $('btn-wb-dl-merged').classList.toggle('hidden', !isMerged);
-        if (isMerged) $('wb-merged-name').value = '合并日志_' + new Date().toISOString().slice(0, 10);
+      }
+
+      function renderWorkbenchQueue() {
+        syncQueueBadgeAndButtons();
+        const box = $('wb-queue-list');
+        box.innerHTML = '';
+        const q = state.wb.queue;
+        if (!q.length) {
+          $('wb-title').textContent = '未加载日志';
+          $('wb-subtitle').textContent = '从「日志检索」点击“导出/预览”或“加入队列”，或直接拖入本地 .olivadicelog / .trpglog 文件（支持多选批量应用与双模式合并）';
+          $('wb-warnings').classList.add('hidden');
+          $('wb-filename-preview').textContent = '';
+          $('wb-preview-meta').textContent = '';
+          $('wb-action-summary').textContent = '选择日志后可在此直接下载或推送上传';
+          $('wb-speaker-list').innerHTML = '<div style="font-size:12px;color:var(--muted-fg);">加载日志后可逐角色调整颜色与昵称</div>';
+          $('wb-preview-box').innerHTML = '<div style="color:var(--muted-fg);text-align:center;padding:40px 10px;">请选择日志开始预览</div>';
+          $('wb-preview-pager-wrap').classList.add('hidden');
+          $('wb-preview-pagination').innerHTML = '';
+          state.wb.summary = null;
+          state.wb.previewText = '';
+          return;
+        }
+        q.forEach((item, idx) => {
+          const isCurrent = !isMergeActive() && idx === state.wb.activeIndex;
+          const kindLabel = item.kind === 'source'
+            ? '目录'
+            : (item.source_kind === 'trpglog' ? '.trpglog' : '.olivadicelog');
+          const kindClass = item.source_kind === 'trpglog' ? 'badge badge-warning' : 'badge badge-info';
+          const row = document.createElement('div');
+          row.className = 'wb-queue-row' + (isCurrent ? ' active' : '');
+          row.innerHTML =
+            '<div class="wb-queue-info">' +
+            '<span class="wb-queue-idx">' + (idx + 1) + '</span>' +
+            '<span class="' + kindClass + '">' + escHtml(kindLabel) + '</span>' +
+            '<span class="wb-queue-name">' + escHtml(item.log_name) + '</span>' +
+            '<span class="wb-queue-meta">' +
+            (item.active_lines ? item.active_lines + ' 条' : '') +
+            (item.first_time_text ? (' · ' + escHtml(item.first_time_text)) : '') +
+            '</span></div>' +
+            '<div class="chip-row">' +
+            (q.length > 1
+              ? '<button type="button" class="btn btn-xs wb-q-up" data-idx="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="上移">↑</button>' +
+                '<button type="button" class="btn btn-xs wb-q-down" data-idx="' + idx + '"' + (idx === q.length - 1 ? ' disabled' : '') + ' title="下移">↓</button>'
+              : '') +
+            (q.length > 1
+              ? '<button type="button" class="btn btn-xs ' + (isCurrent ? 'btn-primary' : 'btn-secondary') + ' wb-q-focus" data-idx="' + idx + '">' + (isCurrent ? '预览中' : '单份预览') + '</button>'
+              : '') +
+            '<button type="button" class="btn btn-xs btn-danger wb-q-del" data-idx="' + idx + '">移出</button>' +
+            '</div>';
+          box.appendChild(row);
+        });
+      }
+
+      function addItemsToWorkbenchQueue(newItems, opts) {
+        const options = opts || {};
+        let added = 0;
+        if (options.replace) {
+          state.wb.queue = [];
+          state.wb.speakerOverrides = {};
+        }
+        const existingKeys = new Set(state.wb.queue.map(wbQueueKey));
+        let lastIndex = state.wb.activeIndex;
+        newItems.forEach((item) => {
+          const key = wbQueueKey(item);
+          const foundIdx = state.wb.queue.findIndex((q) => wbQueueKey(q) === key);
+          if (foundIdx === -1) {
+            state.wb.queue.push(item);
+            existingKeys.add(key);
+            lastIndex = state.wb.queue.length - 1;
+            added++;
+          } else {
+            lastIndex = foundIdx;
+          }
+        });
+        if (options.mode) state.wb.queueMode = options.mode;
+        if (typeof options.focusLast === 'boolean' && options.focusLast) {
+          state.wb.activeIndex = Math.max(0, lastIndex);
+        }
+        if (state.wb.queue.length >= 2 && !$('wb-merged-name').value.trim()) {
+          $('wb-merged-name').value = '合并日志_' + new Date().toISOString().slice(0, 10);
+        }
+        renderWorkbenchQueue();
+        if (state.view === 'logs') renderLogList();
+        return added;
+      }
+
+      async function openSingleInWorkbench(queueItem) {
+        const key = wbQueueKey(queueItem);
+        const existingIdx = state.wb.queue.findIndex((q) => wbQueueKey(q) === key);
+        if (state.wb.queue.length <= 1 && existingIdx === -1) {
+          // 队列为空或仅 1 份时直接切换到该日志，体验清爽
+          state.wb.queue = [queueItem];
+          state.wb.activeIndex = 0;
+          state.wb.queueMode = 'merge';
+          state.wb.speakerOverrides = {};
+        } else if (existingIdx >= 0) {
+          state.wb.activeIndex = existingIdx;
+          if (state.wb.queue.length >= 2) state.wb.queueMode = 'batch';
+        } else {
+          // 已有 2+ 份队列时保留原队列，把该日志追加并切到单份预览聚焦它
+          state.wb.queue.push(queueItem);
+          state.wb.activeIndex = state.wb.queue.length - 1;
+          state.wb.queueMode = 'batch';
+        }
+        $('opt-slice-start').value = '';
+        $('opt-slice-end').value = '';
+        state.wb.previewPage = 1;
+        renderWorkbenchQueue();
+        if (state.view === 'logs') renderLogList();
         switchView('workbench');
         $('wb-action-summary').textContent = '正在生成预览…';
-        await refreshWorkbenchPreview();
+        await refreshWorkbenchPreview({ page: 1, includeSummary: true });
+      }
+
+      async function openMergedInWorkbench(queueItems) {
+        state.wb.queue = queueItems.slice();
+        state.wb.activeIndex = 0;
+        state.wb.queueMode = 'merge';
+        state.wb.speakerOverrides = {};
+        state.wb.previewPage = 1;
+        $('opt-slice-start').value = '';
+        $('opt-slice-end').value = '';
+        $('wb-merged-name').value = '合并日志_' + new Date().toISOString().slice(0, 10);
+        renderWorkbenchQueue();
+        if (state.view === 'logs') renderLogList();
+        switchView('workbench');
+        $('wb-action-summary').textContent = '正在合并并生成预览…';
+        await refreshWorkbenchPreview({ page: 1, includeSummary: true });
       }
 
       function renderSpeakerOverrides(summary, colors) {
@@ -1949,19 +2276,19 @@
           const inputs = row.querySelectorAll('input');
           inputs[0].addEventListener('change', () => {
             state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { color: inputs[0].value });
-            refreshWorkbenchPreview();
+            refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
           });
           inputs[1].addEventListener('change', () => {
             state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { name: inputs[1].value.trim() || spk.name });
-            refreshWorkbenchPreview();
+            refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
           });
           inputs[2].addEventListener('change', () => {
             state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { is_bot: inputs[2].checked });
-            refreshWorkbenchPreview();
+            refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
           });
           inputs[3].addEventListener('change', () => {
             state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { hidden: inputs[3].checked });
-            refreshWorkbenchPreview();
+            refreshWorkbenchPreview({ page: 1, includeSummary: false });
           });
           box.appendChild(row);
         });
@@ -1975,7 +2302,7 @@
           return;
         }
         if (state.wb.previewMode === 'render' && fmt === 'md') {
-          box.innerHTML = '<div class="preview-rendered">' + renderSafeMarkdown(state.wb.previewText) + '</div>';
+          box.innerHTML = '<div class="preview-rendered">' + renderSafeMarkdown(state.wb.previewText, state.wb.speakerClassColors) + '</div>';
         } else {
           const pre = document.createElement('pre');
           pre.className = 'preview-raw';
@@ -1983,52 +2310,106 @@
           box.innerHTML = '';
           box.appendChild(pre);
         }
+        box.scrollTop = 0;
       }
 
-      async function refreshWorkbenchPreview() {
-        if (!state.wb.relPaths.length && !state.wb.uploadedIds.length) return;
-        $('wb-preview-box').innerHTML = '<div style="color:var(--muted-fg);text-align:center;padding:36px;">生成预览中...</div>';
+      function renderWorkbenchPreviewPagination() {
+        const wrap = $('wb-preview-pager-wrap');
+        const totalPages = Math.max(1, state.wb.previewTotalPages || 1);
+        wrap.classList.toggle('hidden', totalPages <= 1);
+        renderMarketPagination($('wb-preview-pagination'), {
+          page: state.wb.previewPage,
+          totalPages: totalPages,
+          onPageChange: (targetPage) => {
+            refreshWorkbenchPreview({ page: targetPage, includeSummary: false });
+          },
+        });
+      }
+
+      async function refreshWorkbenchPreview(opts) {
+        const cfg = opts || {};
+        const activeItems = getActivePreviewItems();
+        if (!activeItems.length) {
+          renderWorkbenchQueue();
+          return;
+        }
+        const reqSeq = ++state.wb.previewReqSeq;
+        const page = Math.max(1, Number(cfg.page || 1));
+        const pageSize = Math.max(10, Number(cfg.pageSize || state.wb.previewPageSize || 100));
+        const includeSummary = cfg.includeSummary !== false;
+        state.wb.previewPage = page;
+        state.wb.previewPageSize = pageSize;
+
+        if (includeSummary) {
+          $('wb-preview-box').innerHTML = '<div style="color:var(--muted-fg);text-align:center;padding:36px;">生成预览中...</div>';
+        } else {
+          $('wb-preview-meta').textContent = '翻页加载中...';
+        }
+
         try {
           const res = await apiAction('preview_export', {
-            source_id: state.wb.sourceId,
-            rel_paths: state.wb.relPaths,
-            uploaded_ids: state.wb.uploadedIds,
+            items: toBridgeItems(activeItems),
+            merge_mode: $('wb-merge-mode').value,
             merge_dedupe: $('wb-merge-dedupe').checked,
             merged_name: $('wb-merged-name').value.trim(),
             options: collectWorkbenchOptions(),
             slice_start: $('opt-slice-start').value.trim(),
             slice_end: $('opt-slice-end').value.trim(),
             speaker_overrides: state.wb.speakerOverrides,
-            preview_limit: 40,
-          });
-          state.wb.summary = res.summary;
+            page: page,
+            page_size: pageSize,
+            include_summary: includeSummary,
+            force_refresh: Boolean(cfg.forceRefresh),
+          }, 120000);
+          if (reqSeq !== state.wb.previewReqSeq) return;
+
+          if (res.summary) state.wb.summary = res.summary;
           state.wb.previewText = res.preview || '';
           state.wb.previewFilename = res.filename || '';
+          state.wb.previewPage = res.meta.page || 1;
+          state.wb.previewPageSize = res.meta.page_size || pageSize;
+          state.wb.previewTotalPages = res.meta.total_pages || 1;
+          state.wb.previewExportedCount = res.meta.exported_count || 0;
+          state.wb.speakerClassColors = res.meta.speaker_class_colors || {};
 
-          $('wb-title').textContent = res.summary.log_name + (res.summary.merged_from.length ? '（合并 ' + res.summary.merged_from.length + ' 份）' : '');
-          $('wb-subtitle').textContent =
-            (res.summary.uuid ? 'UUID: ' + res.summary.uuid + ' · ' : '') +
-            '总条数 ' + res.summary.active_entries +
-            (res.summary.deleted_count ? '（撤回 ' + res.summary.deleted_count + '）' : '') +
-            ' · 时长 ' + res.summary.duration_text +
-            (res.summary.stats ? ' · 含检定统计 ' + res.summary.stats.total_checks + ' 次' : '');
+          if (res.summary) {
+            const s = res.summary;
+            const modeTag = s.merged_from && s.merged_from.length
+              ? ('（' + ($('wb-merge-mode').value === 'append' ? '顺序合并 ' : '线性时间合并 ') + s.merged_from.length + ' 份）')
+              : (s.source_kind === 'trpglog' ? '（.trpglog 导入）' : '');
+            $('wb-title').textContent = s.log_name + modeTag;
+            $('wb-subtitle').textContent =
+              (s.uuid ? 'UUID: ' + s.uuid + ' · ' : '') +
+              '总条数 ' + s.active_entries +
+              (s.deleted_count ? '（撤回 ' + s.deleted_count + '）' : '') +
+              ' · 时长 ' + s.duration_text +
+              (s.stats ? ' · 含检定统计 ' + s.stats.total_checks + ' 次' : '');
 
-          const warnEl = $('wb-warnings');
-          if (res.summary.warning_count > 0) {
-            warnEl.classList.remove('hidden');
-            warnEl.innerHTML = '<span class="badge badge-warning">解析时跳过 ' + res.summary.warning_count + ' 条异常行（不影响其余内容导出）</span>';
-          } else {
-            warnEl.classList.add('hidden');
+            const warnEl = $('wb-warnings');
+            if (s.warning_count > 0) {
+              warnEl.classList.remove('hidden');
+              warnEl.innerHTML = '<span class="badge badge-warning">解析时跳过 ' + s.warning_count + ' 条异常行（不影响其余内容导出）</span>';
+            } else {
+              warnEl.classList.add('hidden');
+            }
+            renderSpeakerOverrides(s, res.meta.speaker_colors);
           }
 
+          const rangeText = res.meta.exported_count > 0
+            ? ('第 ' + res.meta.range_start + '–' + res.meta.range_end + ' / 共 ' + res.meta.exported_count + ' 条')
+            : '共 0 条';
           $('wb-filename-preview').textContent = '输出文件：' + res.filename;
-          $('wb-preview-meta').textContent = '共 ' + res.meta.exported_count + ' 条' + (res.meta.preview_truncated ? '（预览前 40 条）' : '');
-          $('wb-action-summary').textContent = '输出：' + res.filename + ' · 共 ' + res.meta.exported_count + ' 条';
-          $('btn-wb-download').disabled = false;
-          $('btn-wb-upload').disabled = false;
-          renderSpeakerOverrides(res.summary, res.meta.speaker_colors);
+          $('wb-preview-meta').textContent = rangeText;
+          if (isBatchActive()) {
+            $('wb-action-summary').textContent = '队列共 ' + state.wb.queue.length + ' 份（当前预览：' + res.filename + ' · ' + res.meta.exported_count + ' 条）';
+          } else {
+            $('wb-action-summary').textContent = '输出：' + res.filename + ' · 共 ' + res.meta.exported_count + ' 条';
+          }
+          syncQueueBadgeAndButtons();
           renderWorkbenchPreviewBox();
+          renderWorkbenchPreviewPagination();
         } catch (err) {
+          if (reqSeq !== state.wb.previewReqSeq) return;
           $('wb-preview-box').innerHTML = '<div style="color:var(--status-error);padding:20px;">' + escHtml(err.message) + '</div>';
           toast(err.message, 'error');
         }
@@ -2387,8 +2768,8 @@
           if (state.view === 'upload') renderUploadPage();
           const ok = await runSearch(state.search.page, true);
           if (!ok) return;
-          if (state.view === 'workbench' && (state.wb.relPaths.length || state.wb.uploadedIds.length)) {
-            await refreshWorkbenchPreview();
+          if (state.view === 'workbench' && state.wb.queue.length) {
+            await refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: true, forceRefresh: true });
             toast('已刷新当前工作台日志与目录索引', 'success');
           } else {
             toast('已刷新日志索引（命中 ' + state.search.total + ' 份）', 'success');
@@ -2480,7 +2861,24 @@
         if (!item) return;
 
         if (target.classList.contains('act-open')) {
-          openInWorkbench({ sourceId: state.sourceId, relPaths: [rel], carryTimeSlice: false });
+          openSingleInWorkbench(makeSourceQueueItem(state.sourceId, item));
+        } else if (target.classList.contains('act-queue')) {
+          const key = 'src:' + state.sourceId + ':' + rel;
+          const idx = state.wb.queue.findIndex((q) => wbQueueKey(q) === key);
+          if (idx >= 0) {
+            state.wb.queue.splice(idx, 1);
+            if (state.wb.activeIndex >= state.wb.queue.length) {
+              state.wb.activeIndex = Math.max(0, state.wb.queue.length - 1);
+            }
+            state.wb.previewText = '';
+            renderWorkbenchQueue();
+            renderLogList();
+            toast('已从工作台队列移出：' + item.log_name, 'info');
+          } else {
+            addItemsToWorkbenchQueue([makeSourceQueueItem(state.sourceId, item)], { focusLast: false });
+            state.wb.previewText = '';
+            toast('已加入工作台队列（当前共 ' + state.wb.queue.length + ' 份）', 'success');
+          }
         } else if (target.classList.contains('act-trpg')) {
           target.disabled = true;
           try {
@@ -2502,10 +2900,31 @@
       });
 
       $('btn-batch-clear').addEventListener('click', () => { state.search.selected.clear(); renderLogList(); });
+      $('btn-batch-queue').addEventListener('click', () => {
+        const rels = Array.from(state.search.selected);
+        if (!rels.length) return;
+        const queueItems = rels.map((rp) => {
+          const found = state.search.itemCache.get(state.sourceId + ':' + rp);
+          return found
+            ? makeSourceQueueItem(state.sourceId, found)
+            : { kind: 'source', source_id: state.sourceId, rel_path: rp, log_name: rp, filename: rp, uuid: '', active_lines: 0, first_time: 0, first_time_text: '', last_time_text: '', source_kind: 'olivadicelog' };
+        });
+        const added = addItemsToWorkbenchQueue(queueItems, { focusLast: false });
+        state.wb.previewText = '';
+        state.search.selected.clear();
+        renderLogList();
+        toast(added ? ('已将 ' + added + ' 份日志加入工作台队列（当前共 ' + state.wb.queue.length + ' 份）') : '所选日志已在工作台队列中', 'success');
+      });
       $('btn-batch-merge').addEventListener('click', () => {
         const rels = Array.from(state.search.selected);
         if (rels.length < 2) return;
-        openInWorkbench({ sourceId: state.sourceId, relPaths: rels, carryTimeSlice: false });
+        const queueItems = rels.map((rp) => {
+          const found = state.search.itemCache.get(state.sourceId + ':' + rp);
+          return found
+            ? makeSourceQueueItem(state.sourceId, found)
+            : { kind: 'source', source_id: state.sourceId, rel_path: rp, log_name: rp, filename: rp, uuid: '', active_lines: 0, first_time: 0, first_time_text: '', last_time_text: '', source_kind: 'olivadicelog' };
+        });
+        openMergedInWorkbench(queueItems);
       });
       $('btn-batch-zip').addEventListener('click', async () => {
         const rels = Array.from(state.search.selected);
@@ -2527,10 +2946,88 @@
       });
 
       // 工作台事件
+      $('btn-wb-add-from-logs').addEventListener('click', () => switchView('logs'));
+
+      document.querySelectorAll('#wb-queue-mode-chips .chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.dataset.wbMode;
+          if (mode === state.wb.queueMode) return;
+          state.wb.queueMode = mode;
+          state.wb.speakerOverrides = {};
+          state.wb.previewPage = 1;
+          renderWorkbenchQueue();
+          refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        });
+      });
+
+      $('btn-wb-sort-queue').addEventListener('click', () => {
+        if (state.wb.queue.length < 2) return;
+        const activeKey = state.wb.queue[state.wb.activeIndex] ? wbQueueKey(state.wb.queue[state.wb.activeIndex]) : '';
+        state.wb.queue.sort((a, b) => (a.first_time || Infinity) - (b.first_time || Infinity));
+        if (activeKey) {
+          const newIdx = state.wb.queue.findIndex((q) => wbQueueKey(q) === activeKey);
+          if (newIdx >= 0) state.wb.activeIndex = newIdx;
+        }
+        renderWorkbenchQueue();
+        toast('已按日志起始时间排序队列', 'info');
+        if (isMergeActive()) refreshWorkbenchPreview({ page: 1, includeSummary: true });
+      });
+
+      $('btn-wb-clear-queue').addEventListener('click', () => {
+        state.wb.queue = [];
+        state.wb.activeIndex = 0;
+        state.wb.speakerOverrides = {};
+        state.wb.previewPage = 1;
+        renderWorkbenchQueue();
+        renderLogList();
+        toast('已清空工作台队列', 'info');
+      });
+
+      $('wb-queue-list').addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const idx = Number(btn.dataset.idx);
+        if (!Number.isFinite(idx) || idx < 0 || idx >= state.wb.queue.length) return;
+        if (btn.classList.contains('wb-q-up') && idx > 0) {
+          const tmp = state.wb.queue[idx - 1];
+          state.wb.queue[idx - 1] = state.wb.queue[idx];
+          state.wb.queue[idx] = tmp;
+          if (state.wb.activeIndex === idx) state.wb.activeIndex = idx - 1;
+          else if (state.wb.activeIndex === idx - 1) state.wb.activeIndex = idx;
+          renderWorkbenchQueue();
+          if (isMergeActive()) refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        } else if (btn.classList.contains('wb-q-down') && idx < state.wb.queue.length - 1) {
+          const tmp = state.wb.queue[idx + 1];
+          state.wb.queue[idx + 1] = state.wb.queue[idx];
+          state.wb.queue[idx] = tmp;
+          if (state.wb.activeIndex === idx) state.wb.activeIndex = idx + 1;
+          else if (state.wb.activeIndex === idx + 1) state.wb.activeIndex = idx;
+          renderWorkbenchQueue();
+          if (isMergeActive()) refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        } else if (btn.classList.contains('wb-q-focus')) {
+          state.wb.activeIndex = idx;
+          if (state.wb.queue.length >= 2) state.wb.queueMode = 'batch';
+          state.wb.speakerOverrides = {};
+          state.wb.previewPage = 1;
+          renderWorkbenchQueue();
+          refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        } else if (btn.classList.contains('wb-q-del')) {
+          state.wb.queue.splice(idx, 1);
+          if (state.wb.activeIndex >= state.wb.queue.length) {
+            state.wb.activeIndex = Math.max(0, state.wb.queue.length - 1);
+          }
+          state.wb.speakerOverrides = {};
+          state.wb.previewPage = 1;
+          renderWorkbenchQueue();
+          renderLogList();
+          if (state.wb.queue.length) refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        }
+      });
+
       document.querySelectorAll('#wb-format-chips .chip').forEach((btn) => {
         btn.addEventListener('click', () => {
           setWorkbenchFormat(btn.dataset.fmt);
-          refreshWorkbenchPreview();
+          refreshWorkbenchPreview({ page: 1, includeSummary: false });
         });
       });
       [
@@ -2538,10 +3035,21 @@
         'opt-md-date-sec', 'opt-md-hardbreak', 'opt-md-escape', 'opt-md-stats', 'opt-txt-style',
         'opt-time-fmt', 'opt-cq-mode', 'opt-ooc-mode', 'opt-vid-mode', 'opt-merge-user',
         'opt-show-id', 'opt-strip-rp', 'opt-skip-deleted', 'opt-inc-private', 'opt-hide-control',
-        'opt-reorder', 'opt-add-suffix', 'wb-merge-dedupe',
-      ].forEach((id) => { $(id).addEventListener('change', () => refreshWorkbenchPreview()); });
-      ['opt-slice-start', 'opt-slice-end', 'opt-custom-tpl', 'wb-merged-name'].forEach((id) => {
-        $(id).addEventListener('change', () => refreshWorkbenchPreview());
+        'opt-reorder', 'opt-add-suffix',
+      ].forEach((id) => {
+        $(id).addEventListener('change', () => refreshWorkbenchPreview({ page: 1, includeSummary: false }));
+      });
+      ['wb-merge-mode', 'wb-merge-dedupe', 'wb-merged-name'].forEach((id) => {
+        $(id).addEventListener('change', () => refreshWorkbenchPreview({ page: 1, includeSummary: true }));
+      });
+      ['opt-slice-start', 'opt-slice-end', 'opt-custom-tpl'].forEach((id) => {
+        $(id).addEventListener('change', () => refreshWorkbenchPreview({ page: 1, includeSummary: false }));
+      });
+
+      $('wb-preview-page-size').addEventListener('change', () => {
+        const nextSize = Math.max(10, Number($('wb-preview-page-size').value) || 100);
+        state.wb.previewPageSize = nextSize;
+        refreshWorkbenchPreview({ page: 1, pageSize: nextSize, includeSummary: false });
       });
 
       document.querySelectorAll('#tpl-var-chips .chip').forEach((btn) => {
@@ -2551,7 +3059,7 @@
           const end = ta.selectionEnd ?? ta.value.length;
           ta.value = ta.value.slice(0, start) + btn.dataset.var + ta.value.slice(end);
           ta.focus();
-          refreshWorkbenchPreview();
+          refreshWorkbenchPreview({ page: 1, includeSummary: false });
         });
       });
 
@@ -2567,7 +3075,9 @@
         $('btn-prev-mode-render').classList.remove('active');
         renderWorkbenchPreviewBox();
       });
-      $('btn-wb-refresh-preview').addEventListener('click', () => refreshWorkbenchPreview());
+      $('btn-wb-refresh-preview').addEventListener('click', () => {
+        refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: true, forceRefresh: true });
+      });
 
       $('btn-wb-tab-cfg').addEventListener('click', () => {
         $('wb-col-config').classList.remove('wb-col-hidden-mobile');
@@ -2591,13 +3101,14 @@
       });
 
       $('btn-wb-download').addEventListener('click', async () => {
+        const activeItems = getActivePreviewItems();
+        if (!activeItems.length) return;
         const btn = $('btn-wb-download');
         btn.disabled = true;
         try {
           const res = await apiAction('download_export', {
-            source_id: state.wb.sourceId,
-            rel_paths: state.wb.relPaths,
-            uploaded_ids: state.wb.uploadedIds,
+            items: toBridgeItems(activeItems),
+            merge_mode: $('wb-merge-mode').value,
             merge_dedupe: $('wb-merge-dedupe').checked,
             merged_name: $('wb-merged-name').value.trim(),
             options: collectWorkbenchOptions(),
@@ -2611,12 +3122,35 @@
         finally { btn.disabled = false; }
       });
 
+      $('btn-wb-batch-zip').addEventListener('click', async () => {
+        if (!state.wb.queue.length) return;
+        const btn = $('btn-wb-batch-zip');
+        btn.disabled = true;
+        try {
+          toast('正在按当前工作台配置批量导出队列（' + state.wb.queue.length + ' 份）...', 'info');
+          const res = await apiAction('batch_export_zip', {
+            items: toBridgeItems(state.wb.queue),
+            options: collectWorkbenchOptions(),
+            slice_start: $('opt-slice-start').value.trim(),
+            slice_end: $('opt-slice-end').value.trim(),
+            speaker_overrides: state.wb.speakerOverrides,
+          }, 240000);
+          await triggerDownload(res.download);
+          if (res.notices && res.notices.length) {
+            toast('队列批量导出完成（含提示）：' + res.notices.join('；'), 'warning');
+          } else {
+            toast('已完成队列批量导出（' + res.count + ' 份）', 'success');
+          }
+        } catch (err) { toast(err.message, 'error'); }
+        finally { btn.disabled = false; }
+      });
+
       $('btn-wb-dl-merged').addEventListener('click', async () => {
+        if (state.wb.queue.length < 2) return;
         try {
           const res = await apiAction('download_merged_olivadicelog', {
-            source_id: state.wb.sourceId,
-            rel_paths: state.wb.relPaths,
-            uploaded_ids: state.wb.uploadedIds,
+            items: toBridgeItems(state.wb.queue),
+            merge_mode: $('wb-merge-mode').value,
             merge_dedupe: $('wb-merge-dedupe').checked,
             merged_name: $('wb-merged-name').value.trim(),
           }, 180000);
@@ -2626,38 +3160,52 @@
       });
 
       $('btn-wb-upload').addEventListener('click', () => {
-        const isMerged = (state.wb.relPaths.length + state.wb.uploadedIds.length) > 1;
+        const activeItems = getActivePreviewItems();
+        if (!activeItems.length) return;
+        const merging = isMergeActive();
         openUploadModal({
           displayTitle: (state.wb.summary && state.wb.summary.log_name) || '导出日志',
-          defaultCustomName: isMerged ? $('wb-merged-name').value.trim() : '',
+          defaultCustomName: merging ? $('wb-merged-name').value.trim() : '',
           payload: {
-            source_id: state.wb.sourceId,
-            rel_paths: state.wb.relPaths,
-            uploaded_ids: state.wb.uploadedIds,
+            items: toBridgeItems(activeItems),
+            merge_mode: $('wb-merge-mode').value,
             merge_dedupe: $('wb-merge-dedupe').checked,
             merged_name: $('wb-merged-name').value.trim(),
           },
         });
       });
 
-      // 工作台本地拖放 .olivadicelog
-      async function handleLocalOlivaFiles(fileList) {
+      // 工作台本地拖放 .olivadicelog / .trpglog（追加进入队列）
+      async function handleLocalWorkbenchFiles(fileList) {
         const files = Array.from(fileList || []);
         if (!files.length) return;
-        const ids = [];
+        const addedItems = [];
         for (const f of files) {
           try {
-            const res = await uploadLocalFile(f, 'olivadicelog');
-            ids.push(res.file_id);
+            const lower = f.name.toLowerCase();
+            const kind = lower.endsWith('.trpglog') ? 'trpglog' : 'auto';
+            const res = await uploadLocalFile(f, kind);
+            addedItems.push(makeUploadedQueueItem(res.file_id, f.name, res.summary));
+            toast('已导入 ' + f.name + '（' + res.summary.active_entries + ' 条）', 'success');
           } catch (err) {
             toast(f.name + ': ' + err.message, 'error');
           }
         }
-        if (ids.length) openInWorkbench({ relPaths: [], uploadedIds: ids, carryTimeSlice: false });
+        if (addedItems.length) {
+          const hadQueue = state.wb.queue.length > 0;
+          addItemsToWorkbenchQueue(addedItems, { focusLast: true });
+          if (!hadQueue && addedItems.length > 1) {
+            state.wb.queueMode = 'merge';
+          }
+          state.wb.speakerOverrides = {};
+          state.wb.previewPage = 1;
+          renderWorkbenchQueue();
+          await refreshWorkbenchPreview({ page: 1, includeSummary: true });
+        }
       }
       $('btn-wb-pick-local').addEventListener('click', () => $('wb-local-input').click());
-      $('wb-local-input').addEventListener('change', (e) => { handleLocalOlivaFiles(e.target.files); e.target.value = ''; });
-      bindDropZone($('wb-drop-zone'), handleLocalOlivaFiles);
+      $('wb-local-input').addEventListener('change', (e) => { handleLocalWorkbenchFiles(e.target.files); e.target.value = ''; });
+      bindDropZone($('wb-drop-zone'), handleLocalWorkbenchFiles);
 
       // DOC 转换页事件
       function bindDropZone(el, handler) {

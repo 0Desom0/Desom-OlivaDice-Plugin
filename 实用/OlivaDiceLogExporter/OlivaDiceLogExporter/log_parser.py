@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import datetime
 import json
+import operator
 import os
 import re
 import sys
@@ -20,6 +21,25 @@ LOG_CONTROL_RECEIPT_RE = re.compile(
     r'^(?:开始记录|继续记录|暂停记录|结束记录|已强制停止|战报结束消息|日志已上传|临时日志|日志续接成功)'
 )
 OOC_LINE_RE = re.compile(r'^\s*(?:（[^（）]*）|\([^()]*\)|（[^）]+|\([^)]+)\s*$')
+
+# 标准 .trpglog / QQ 导出聊天记录发言头匹配
+# 1) 昵称(ID) 2026-01-18 14:08:35 / 昵称(ID) 2026/1/18 14:08:35 / 昵称<ID> ...
+TRPGLOG_HEADER_FULL_RE = re.compile(
+    r'^(.+?)(?:\(([^()\r\n]{1,96})\)|<([^<>\r\n]{1,96})>)\s+'
+    r'(\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?)\s*$'
+)
+# 2) 昵称(ID) 14:08:35（仅时间无日期）
+TRPGLOG_HEADER_TIME_ONLY_RE = re.compile(
+    r'^(.+?)(?:\(([^()\r\n]{1,96})\)|<([^<>\r\n]{1,96})>)\s+(\d{1,2}:\d{2}:\d{2})\s*$'
+)
+# 3) 昵称(数字/虚拟/账号ID) 无时间戳（严格约束 ID 形态，避免误判正文中的括号动作）
+TRPGLOG_HEADER_NO_TIME_RE = re.compile(
+    r'^(.+?)\((-?\d+|(?=[A-Za-z0-9_.:-]*\d)[A-Za-z0-9_.:-]{4,96}|[A-Za-z0-9_.-]+VIRTUALID)\)\s*$'
+)
+# 4) 无 ID 仅昵称 + 完整日期时间
+TRPGLOG_HEADER_NAME_TIME_RE = re.compile(
+    r'^([^\s].{0,60}?)\s+(\d{4}[-/]\d{1,2}[-/]\d{1,2}[ T]\d{1,2}:\d{2}:\d{2})\s*$'
+)
 
 
 def parse_log_filename(filename: str) -> tuple[str, str, str]:
@@ -140,6 +160,8 @@ def render_cq_message(
     if not isinstance(message, str) or not message:
         return ''
     if mode == 'raw':
+        return message
+    if '[CQ:' not in message and '&' not in message:
         return message
 
     lookup = name_map or {}
@@ -404,6 +426,191 @@ def parse_olivadicelog_text(
     }
 
 
+def _parse_trpglog_datetime(raw: str) -> float | None:
+    s = raw.strip().replace('/', '-').replace('T', ' ')
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d'):
+        try:
+            return datetime.datetime.strptime(s, fmt).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def decode_text_bytes(raw_bytes: bytes) -> str:
+    """兼容 UTF-8(含 BOM) 与旧版 GB18030/GBK 文本日志解码。"""
+    for enc in ('utf-8-sig', 'utf-8', 'gb18030'):
+        try:
+            return raw_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode('utf-8', errors='replace')
+
+
+def _match_trpglog_header(line: str) -> tuple[str, str, float | None, str] | None:
+    """尝试把单行解析为 .trpglog 发言头，返回 (sender_name, sender_id, timestamp, time_raw)。"""
+    m = TRPGLOG_HEADER_FULL_RE.match(line)
+    if m:
+        name = m.group(1).strip()
+        sid = (m.group(2) if m.group(2) is not None else m.group(3) or '').strip()
+        time_raw = m.group(4).strip()
+        return name or 'N/A', sid, _parse_trpglog_datetime(time_raw), time_raw
+
+    m = TRPGLOG_HEADER_TIME_ONLY_RE.match(line)
+    if m:
+        name = m.group(1).strip()
+        sid = (m.group(2) if m.group(2) is not None else m.group(3) or '').strip()
+        time_raw = m.group(4).strip()
+        return name or 'N/A', sid, None, time_raw
+
+    m = TRPGLOG_HEADER_NO_TIME_RE.match(line)
+    if m:
+        name = m.group(1).strip()
+        sid = m.group(2).strip()
+        return name or 'N/A', sid, None, ''
+
+    m = TRPGLOG_HEADER_NAME_TIME_RE.match(line)
+    if m:
+        name = m.group(1).strip()
+        time_raw = m.group(2).strip()
+        return name or 'N/A', '', _parse_trpglog_datetime(time_raw), time_raw
+
+    return None
+
+
+def parse_trpglog_text(
+    text: str,
+    *,
+    filename: str = '',
+    uuid_hint: str = '',
+    log_name_hint: str = '',
+    source_path: str = '',
+) -> dict[str, Any]:
+    """解析标准 .trpglog（如 OlivaDiceLogger / QQ 聊天记录文本）为统一结构化日志模型。"""
+    parsed_uuid, parsed_name, _ = parse_log_filename(filename) if filename else ('', '', '')
+    log_uuid = uuid_hint or parsed_uuid
+    log_name = log_name_hint or parsed_name or 'untitled'
+
+    entries: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    speakers: dict[str, dict[str, Any]] = {}
+    first_time: float | None = None
+    last_time: float | None = None
+    has_virtual_id = False
+
+    cur_header: tuple[int, str, str, float | None, str] | None = None
+    cur_lines: list[str] = []
+
+    def _flush() -> None:
+        nonlocal first_time, last_time, has_virtual_id
+        if cur_header is None:
+            return
+        line_num, sname, sid, ts, time_raw = cur_header
+        # 保留消息内部换行，去掉末尾因条目分隔产生的尾部空行
+        body_lines = list(cur_lines)
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+        message = '\n'.join(body_lines).strip('\r\n')
+        if not message:
+            return
+
+        is_virtual = sid.endswith('VIRTUALID')
+        if is_virtual:
+            has_virtual_id = True
+        if ts is not None:
+            if first_time is None or ts < first_time:
+                first_time = ts
+            if last_time is None or ts > last_time:
+                last_time = ts
+
+        spk_key = sid or f'name:{sname}'
+        if spk_key not in speakers:
+            speakers[spk_key] = {
+                'key': spk_key,
+                'id': sid,
+                'name': sname,
+                'names': [sname],
+                'is_bot': False,
+                'is_virtual': is_virtual,
+                'source_id': '',
+                'count': 0,
+                'color': '',
+            }
+        spk = speakers[spk_key]
+        spk['count'] += 1
+        if sname and sname not in spk['names']:
+            spk['names'].append(sname)
+
+        entries.append(
+            {
+                'line_num': line_num,
+                'time': ts,
+                'time_raw': time_raw,
+                'type': 'recv',
+                'message_id': '',
+                'message_ref_idx': '',
+                'deleted': False,
+                'dect': {'host_id': None, 'group_id': None, 'user_id': sid or None},
+                'sender': {
+                    'id': sid,
+                    'name': sname,
+                    'id_type': 'forward_virtual' if is_virtual else '',
+                    'source_id': '',
+                    'is_virtual': is_virtual,
+                },
+                'is_bot': False,
+                'message': message,
+                'color': '',
+                'raw': None,
+            }
+        )
+
+    for line_num, raw_line in enumerate(text.splitlines(), start=1):
+        stripped = raw_line.rstrip('\r')
+        hdr = _match_trpglog_header(stripped) if stripped.strip() else None
+        if hdr is not None:
+            _flush()
+            cur_header = (line_num, hdr[0], hdr[1], hdr[2], hdr[3])
+            cur_lines = []
+        elif cur_header is not None:
+            cur_lines.append(stripped)
+        elif stripped.strip():
+            # 文件开头尚未匹配到发言头前的孤立非空行记入告警
+            if len(warnings) < 50:
+                warnings.append({'line': line_num, 'reason': '未匹配到发言头，已跳过', 'preview': stripped[:80]})
+
+    _flush()
+
+    if not entries:
+        raise ValueError('未能从该 .trpglog 文件中识别到任何聊天记录（请确认为标准 昵称(ID) 时间 换行正文 格式）')
+
+    duration_sec = 0.0
+    if first_time is not None and last_time is not None and last_time >= first_time:
+        duration_sec = last_time - first_time
+
+    return {
+        'source_kind': 'trpglog',
+        'source_path': source_path,
+        'filename': filename,
+        'uuid': log_uuid,
+        'log_name': log_name,
+        'duration_sec': duration_sec,
+        'recorded_duration_sec': duration_sec,
+        'first_time': first_time,
+        'last_time': last_time,
+        'total_entries': len(entries),
+        'active_entries': len(entries),
+        'deleted_count': 0,
+        'group_ids': [],
+        'host_ids': [],
+        'has_virtual_id': has_virtual_id,
+        'has_private_reply': False,
+        'speakers': list(speakers.values()),
+        'entries': entries,
+        'warnings': warnings,
+        'stats': None,
+    }
+
+
 def _read_live_memory_status(log_uuid: str) -> dict[str, Any] | None:
     """尝试只读获取运行中 OlivaDiceCore 内存里的 logStatus[log_uuid]（不修改 Core 状态）。"""
     if not log_uuid:
@@ -581,27 +788,27 @@ def merge_status_raw(raw_list: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def reorder_reply_pairs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """修正同 message_id 下 reply 偶发排在触发 recv 之前的顺序（差距 <= 3 秒）。"""
+    """修正同 message_id 下 reply 偶发排在触发 recv 之前的顺序（差距 <= 3 秒），短路径适配 50w+ 条日志。"""
+    n = len(entries)
+    if n < 2:
+        return list(entries)
     result = list(entries)
     i = 0
-    n = len(result)
-    while i < n - 1:
+    limit = n - 1
+    while i < limit:
         curr = result[i]
-        nxt = result[i + 1]
-        mid_a = curr.get('message_id') or ''
-        mid_b = nxt.get('message_id') or ''
-        if (
-            mid_a
-            and mid_a == mid_b
-            and curr.get('type') in ('reply', 'reply_private')
-            and nxt.get('type') == 'recv'
-        ):
-            ta = curr.get('time')
-            tb = nxt.get('time')
-            if ta is None or tb is None or abs(tb - ta) <= 3.0:
-                result[i], result[i + 1] = result[i + 1], result[i]
-                i += 2
-                continue
+        ctype = curr.get('type')
+        if ctype == 'reply' or ctype == 'reply_private':
+            nxt = result[i + 1]
+            if nxt.get('type') == 'recv':
+                mid_a = curr.get('message_id')
+                if mid_a and mid_a == nxt.get('message_id'):
+                    ta = curr.get('time')
+                    tb = nxt.get('time')
+                    if ta is None or tb is None or abs(tb - ta) <= 3.0:
+                        result[i], result[i + 1] = nxt, curr
+                        i += 2
+                        continue
         i += 1
     return result
 
@@ -612,12 +819,13 @@ def merge_parsed_logs(
     dedupe: bool = True,
     reorder_pairs: bool = True,
     merged_name: str = '',
+    merge_mode: str = 'chronological',
 ) -> dict[str, Any]:
-    """合并多份已解析日志：稳定排序、可选去重、保留累加时长与检定统计。"""
+    """合并多份已解析日志：支持线性时间合并（chronological）与按队列顺序拼接合并（append），零深拷贝适配 7w+ 条日志。"""
     if not parsed_logs:
         raise ValueError('至少需要选择 1 份日志进行合并')
 
-    tagged: list[tuple[float, int, int, int, dict[str, Any]]] = []
+    mode = 'append' if str(merge_mode or '').strip().lower() == 'append' else 'chronological'
     warnings: list[dict[str, Any]] = []
     total_duration = 0.0
     status_raws: list[dict[str, Any]] = []
@@ -625,6 +833,9 @@ def merge_parsed_logs(
     host_ids: list[str] = []
     group_set: set[str] = set()
     host_set: set[str] = set()
+
+    ordered_entries: list[dict[str, Any]] = []
+    tagged: list[tuple[float, int, int, int, dict[str, Any]]] = []
 
     for src_idx, plog in enumerate(parsed_logs):
         total_duration += float(plog.get('duration_sec') or 0)
@@ -640,18 +851,31 @@ def merge_parsed_logs(
                 host_set.add(hid)
                 host_ids.append(hid)
 
-        for entry_idx, entry in enumerate(plog.get('entries') or []):
-            ts = entry.get('time')
-            sort_ts = float(ts) if ts is not None else float('inf')
-            type_rank = 0 if entry.get('type') == 'recv' else 1
-            tagged.append((sort_ts, type_rank, src_idx, entry_idx, copy.deepcopy(entry)))
+        src_entries = plog.get('entries') or []
+        if mode == 'append':
+            ordered_entries.extend(src_entries)
+        else:
+            # 线性时间模式：若某条缺失时间戳，顺延前一条已知时间戳，避免整条飞到文末
+            carry_ts = float(plog['first_time']) if plog.get('first_time') is not None else float('inf')
+            for entry_idx, entry in enumerate(src_entries):
+                ts = entry.get('time')
+                if ts is not None:
+                    sort_ts = float(ts)
+                    carry_ts = sort_ts
+                else:
+                    sort_ts = carry_ts
+                type_rank = 0 if entry.get('type') == 'recv' else 1
+                tagged.append((sort_ts, type_rank, src_idx, entry_idx, entry))
 
-    tagged.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    if mode == 'chronological':
+        tagged.sort(key=operator.itemgetter(0, 1, 2, 3))
+        ordered_entries = [item[4] for item in tagged]
 
-    merged_entries: list[dict[str, Any]] = []
-    seen_keys: set[tuple[str, str, str, str]] = set()
-    for _, _, _, _, entry in tagged:
-        if dedupe:
+    total_before_dedupe = len(ordered_entries)
+    if dedupe:
+        merged_entries: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str, str, str]] = set()
+        for entry in ordered_entries:
             mid = entry.get('message_id') or ''
             if mid:
                 dedupe_key = (
@@ -663,12 +887,14 @@ def merge_parsed_logs(
                 if dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
-        merged_entries.append(entry)
+            merged_entries.append(entry)
+    else:
+        merged_entries = ordered_entries
 
     if reorder_pairs:
         merged_entries = reorder_reply_pairs(merged_entries)
 
-    # 重算合并后的时间边界、发言人与删除数
+    # 重算合并后的时间边界、发言人与删除数：无去重剔除时直接 O(K*S) 聚合各源元数据，适配 50w+ 条日志极速合并
     first_time: float | None = None
     last_time: float | None = None
     deleted_count = 0
@@ -676,44 +902,82 @@ def merge_parsed_logs(
     has_virtual_id = False
     has_private_reply = False
 
-    for entry in merged_entries:
-        ts = entry.get('time')
-        if ts is not None:
-            if first_time is None or ts < first_time:
-                first_time = ts
-            if last_time is None or ts > last_time:
-                last_time = ts
-        if entry.get('deleted'):
-            deleted_count += 1
-        sender = entry.get('sender') or {}
-        sid = str(sender.get('id') or '')
-        sname = str(sender.get('name') or 'N/A')
-        is_virtual = bool(sender.get('is_virtual'))
-        if is_virtual:
-            has_virtual_id = True
-        if entry.get('type') == 'reply_private':
-            has_private_reply = True
-        is_bot = bool(entry.get('is_bot'))
-        spk_key = sid or f'name:{sname}'
-        if spk_key not in speakers:
-            speakers[spk_key] = {
-                'key': spk_key,
-                'id': sid,
-                'name': sname,
-                'names': [sname],
-                'is_bot': is_bot,
-                'is_virtual': is_virtual,
-                'source_id': str(sender.get('source_id') or ''),
-                'count': 0,
-                'color': str(entry.get('color') or ''),
-            }
-        spk = speakers[spk_key]
-        if not entry.get('deleted'):
-            spk['count'] += 1
-        if sname and sname not in spk['names']:
-            spk['names'].append(sname)
-        if is_bot:
-            spk['is_bot'] = True
+    if len(merged_entries) == total_before_dedupe:
+        for plog in parsed_logs:
+            p_first = plog.get('first_time')
+            p_last = plog.get('last_time')
+            if p_first is not None and (first_time is None or p_first < first_time):
+                first_time = p_first
+            if p_last is not None and (last_time is None or p_last > last_time):
+                last_time = p_last
+            deleted_count += int(plog.get('deleted_count') or 0)
+            if plog.get('has_virtual_id'):
+                has_virtual_id = True
+            if plog.get('has_private_reply'):
+                has_private_reply = True
+            for pspk in plog.get('speakers') or []:
+                spk_key = str(pspk.get('key') or pspk.get('id') or f"name:{pspk.get('name') or 'N/A'}")
+                if spk_key not in speakers:
+                    speakers[spk_key] = {
+                        'key': spk_key,
+                        'id': str(pspk.get('id') or ''),
+                        'name': str(pspk.get('name') or 'N/A'),
+                        'names': list(pspk.get('names') or [str(pspk.get('name') or 'N/A')]),
+                        'is_bot': bool(pspk.get('is_bot')),
+                        'is_virtual': bool(pspk.get('is_virtual')),
+                        'source_id': str(pspk.get('source_id') or ''),
+                        'count': int(pspk.get('count') or 0),
+                        'color': str(pspk.get('color') or ''),
+                    }
+                else:
+                    dst_spk = speakers[spk_key]
+                    dst_spk['count'] += int(pspk.get('count') or 0)
+                    for nm in pspk.get('names') or []:
+                        if nm and nm not in dst_spk['names']:
+                            dst_spk['names'].append(nm)
+                    if pspk.get('is_bot'):
+                        dst_spk['is_bot'] = True
+                    if not dst_spk['color'] and pspk.get('color'):
+                        dst_spk['color'] = str(pspk['color'])
+    else:
+        for entry in merged_entries:
+            ts = entry.get('time')
+            if ts is not None:
+                if first_time is None or ts < first_time:
+                    first_time = ts
+                if last_time is None or ts > last_time:
+                    last_time = ts
+            if entry.get('deleted'):
+                deleted_count += 1
+            sender = entry.get('sender') or {}
+            sid = str(sender.get('id') or '')
+            sname = str(sender.get('name') or 'N/A')
+            is_virtual = bool(sender.get('is_virtual'))
+            if is_virtual:
+                has_virtual_id = True
+            if entry.get('type') == 'reply_private':
+                has_private_reply = True
+            is_bot = bool(entry.get('is_bot'))
+            spk_key = sid or f'name:{sname}'
+            if spk_key not in speakers:
+                speakers[spk_key] = {
+                    'key': spk_key,
+                    'id': sid,
+                    'name': sname,
+                    'names': [sname],
+                    'is_bot': is_bot,
+                    'is_virtual': is_virtual,
+                    'source_id': str(sender.get('source_id') or ''),
+                    'count': 0,
+                    'color': str(entry.get('color') or ''),
+                }
+            spk = speakers[spk_key]
+            if not entry.get('deleted'):
+                spk['count'] += 1
+            if sname and sname not in spk['names']:
+                spk['names'].append(sname)
+            if is_bot:
+                spk['is_bot'] = True
 
     default_name = merged_name.strip() if merged_name else f"{parsed_logs[0].get('log_name', 'merged')}_merged"
     new_uuid = str(uuid_lib.uuid4())
@@ -724,6 +988,7 @@ def merge_parsed_logs(
 
     return {
         'source_kind': 'merged',
+        'merge_mode': mode,
         'source_path': '',
         'filename': f'log_{new_uuid}_{default_name}.olivadicelog',
         'uuid': new_uuid,

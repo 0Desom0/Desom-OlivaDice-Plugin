@@ -181,93 +181,121 @@ def _resolve_display_id(sender: dict[str, Any], virtual_id_mode: str) -> str:
     return sid
 
 
-def _prepare_entries(
+def _build_speaker_tables(
     parsed_log: dict[str, Any],
-    options: dict[str, Any],
-    *,
-    time_slice: tuple[float | None, float | None] | None = None,
-    speaker_overrides: dict[str, dict[str, Any]] | None = None,
-) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
-    """按过滤条件、时间切片、纠序与角色微调预处理待导出条目。"""
-    opts = config_store.normalize_export_options(options)
-    overrides = speaker_overrides or {}
-    entries = list(parsed_log.get('entries') or [])
-    if opts['reorder_reply_pair']:
-        entries = log_parser.reorder_reply_pairs(entries)
-
-    # 先构建 ID -> 最新昵称映射供 @ 渲染使用
+    opts: dict[str, Any],
+    overrides: dict[str, dict[str, Any]],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str], set[str]]:
+    """O(S) 预构建发言人昵称表、默认色表、最终安全色表与隐藏集合，避免 50w+ 条日志内层重复计算。"""
     name_map: dict[str, str] = {}
+    speaker_default_colors: dict[str, str] = {}
+    assigned_colors: dict[str, str] = {}
+    hidden_keys: set[str] = set()
+    palette = opts['palette']
+
     for spk in parsed_log.get('speakers') or []:
         sid = str(spk.get('id') or '')
         spk_key = str(spk.get('key') or sid)
-        ov = overrides.get(spk_key) or overrides.get(sid) or {}
+        ov = overrides.get(spk_key) or (overrides.get(sid) if sid else None) or {}
+        if ov.get('hidden'):
+            if spk_key:
+                hidden_keys.add(spk_key)
+            if sid:
+                hidden_keys.add(sid)
         final_name = str(ov.get('name') or spk.get('name') or '')
         if sid and final_name:
             name_map[sid] = final_name
+        if spk_key and spk.get('color'):
+            speaker_default_colors[spk_key] = str(spk['color'])
+        if spk_key:
+            raw_color = str(ov.get('color') or spk.get('color') or '')
+            _pick_safe_color(spk_key, raw_color, palette, assigned_colors)
 
-    slice_start, slice_end = time_slice if time_slice else (None, None)
-    assigned_colors: dict[str, str] = {}
+    for k, ov in overrides.items():
+        if isinstance(ov, dict) and ov.get('hidden'):
+            hidden_keys.add(str(k))
+
+    return name_map, speaker_default_colors, assigned_colors, hidden_keys
+
+
+def _materialize_entries(
+    raw_entries: list[dict[str, Any]],
+    opts: dict[str, Any],
+    *,
+    overrides: dict[str, dict[str, Any]],
+    name_map: dict[str, str],
+    speaker_default_colors: dict[str, str],
+    assigned_colors: dict[str, str],
+) -> list[dict[str, Any]]:
+    """仅对需要的条目切片（如单页 100 条或全量下载）执行时间格式化、CQ 渲染与字段拼装。"""
     palette = opts['palette']
+    is_md = opts['format'] == 'md'
+    cq_mode = opts['cq_mode']
+    strip_rp = opts['strip_rp_prefix']
+    time_fmt = opts['time_format']
+    vid_mode = opts['virtual_id_mode']
+    ooc_mode = opts['ooc_mode']
+
+    ts_cache_sec: int | None = None
+    ts_cache_time_text = ''
+    ts_cache_date_key = ''
     prepared: list[dict[str, Any]] = []
 
-    for entry in entries:
-        if entry.get('deleted') and opts['skip_deleted']:
-            continue
-        if entry.get('type') == 'reply_private' and not opts['include_private_reply']:
-            continue
-        if opts['hide_log_control'] and log_parser.is_log_control_entry(entry):
-            continue
-
+    for entry in raw_entries:
         ts = entry.get('time')
-        if slice_start is not None and ts is not None and ts < slice_start:
-            continue
-        if slice_end is not None and ts is not None and ts > slice_end:
-            continue
+        if ts is not None:
+            sec = int(ts)
+            if sec == ts_cache_sec:
+                time_text = ts_cache_time_text
+                date_key = ts_cache_date_key
+            else:
+                time_text = _format_entry_time(entry, time_fmt)
+                date_key = log_parser.format_timestamp(ts, '%Y-%m-%d')
+                ts_cache_sec = sec
+                ts_cache_time_text = time_text
+                ts_cache_date_key = date_key
+        else:
+            time_text = _format_entry_time(entry, time_fmt)
+            date_key = ''
 
         sender = entry.get('sender') or {}
         sid = str(sender.get('id') or '')
         sname = str(sender.get('name') or 'N/A')
         spk_key = sid or f'name:{sname}'
-        ov = overrides.get(spk_key) or overrides.get(sid) or {}
-        if ov.get('hidden'):
-            continue
+        ov = overrides.get(spk_key) or (overrides.get(sid) if sid else None) or {}
 
         display_name = str(ov.get('name') or sname)
         is_bot = bool(ov['is_bot']) if 'is_bot' in ov else bool(entry.get('is_bot'))
-        raw_color = str(ov.get('color') or entry.get('color') or '')
-        if not raw_color:
-            for spk in parsed_log.get('speakers') or []:
-                if spk.get('key') == spk_key and spk.get('color'):
-                    raw_color = str(spk['color'])
-                    break
-        color = _pick_safe_color(spk_key, raw_color, palette, assigned_colors)
+        color = assigned_colors.get(spk_key)
+        if color is None:
+            raw_color = str(ov.get('color') or entry.get('color') or speaker_default_colors.get(spk_key, ''))
+            color = _pick_safe_color(spk_key, raw_color, palette, assigned_colors)
 
-        is_md = opts['format'] == 'md'
         msg_text = log_parser.render_cq_message(
             str(entry.get('message') or ''),
-            mode=opts['cq_mode'],
+            mode=cq_mode,
             is_markdown=is_md,
             name_map=name_map,
         )
-        if opts['strip_rp_prefix']:
+        if strip_rp:
             msg_text = _strip_leading_rp_prefix(msg_text)
         msg_text = msg_text.strip()
         if not msg_text:
             continue
 
-        ooc = log_parser.is_ooc_message(msg_text)
-        if ooc and opts['ooc_mode'] == 'hide':
+        ooc = log_parser.is_ooc_message(msg_text) if ooc_mode != 'keep' else False
+        if ooc and ooc_mode == 'hide':
             continue
 
         prepared.append(
             {
                 'entry': entry,
                 'time': ts,
-                'time_text': _format_entry_time(entry, opts['time_format']),
-                'date_key': log_parser.format_timestamp(ts, '%Y-%m-%d') if ts is not None else '',
+                'time_text': time_text,
+                'date_key': date_key,
                 'speaker_key': spk_key,
                 'speaker_id': sid,
-                'display_id': _resolve_display_id(sender, opts['virtual_id_mode']),
+                'display_id': _resolve_display_id(sender, vid_mode),
                 'display_name': display_name,
                 'color': color,
                 'is_bot': is_bot,
@@ -279,6 +307,115 @@ def _prepare_entries(
             }
         )
 
+    return prepared
+
+
+def _filter_entries_fast(
+    parsed_log: dict[str, Any],
+    opts: dict[str, Any],
+    *,
+    time_slice: tuple[float | None, float | None] | None = None,
+    overrides: dict[str, dict[str, Any]],
+    name_map: dict[str, str],
+    hidden_keys: set[str],
+) -> list[dict[str, Any]]:
+    """50w+ 条日志零字典分配快速过滤：仅保留原始 entry 引用，延迟格式化到单页渲染阶段。"""
+    entries = parsed_log.get('entries') or []
+    if opts['reorder_reply_pair']:
+        entries = log_parser.reorder_reply_pairs(entries)
+
+    slice_start, slice_end = time_slice if time_slice else (None, None)
+    has_slice = slice_start is not None or slice_end is not None
+    skip_deleted = opts['skip_deleted']
+    inc_private = opts['include_private_reply']
+    hide_control = opts['hide_log_control']
+    cq_mode = opts['cq_mode']
+    strip_rp = opts['strip_rp_prefix']
+    hide_ooc = opts['ooc_mode'] == 'hide'
+    has_hidden = bool(hidden_keys)
+    is_md = opts['format'] == 'md'
+    leading_check_chars = ' \t\r\n#*＃＊' if strip_rp else ' \t\r\n'
+    check_cq_strip = cq_mode == 'strip'
+
+    kept: list[dict[str, Any]] = []
+    for entry in entries:
+        if skip_deleted and entry.get('deleted'):
+            continue
+        if not inc_private and entry.get('type') == 'reply_private':
+            continue
+        if has_slice:
+            ts = entry.get('time')
+            if ts is not None:
+                if slice_start is not None and ts < slice_start:
+                    continue
+                if slice_end is not None and ts > slice_end:
+                    continue
+        if has_hidden:
+            sender = entry.get('sender') or {}
+            sid = str(sender.get('id') or '')
+            spk_key = sid or f"name:{sender.get('name') or 'N/A'}"
+            if spk_key in hidden_keys or (sid and sid in hidden_keys):
+                continue
+        if hide_control and log_parser.is_log_control_entry(entry):
+            continue
+
+        raw_msg = entry.get('message')
+        if not raw_msg:
+            continue
+        if not isinstance(raw_msg, str):
+            raw_msg = str(raw_msg)
+            if not raw_msg:
+                continue
+
+        if check_cq_strip or hide_ooc:
+            msg_text = log_parser.render_cq_message(raw_msg, mode=cq_mode, is_markdown=is_md, name_map=name_map)
+            if strip_rp:
+                msg_text = _strip_leading_rp_prefix(msg_text)
+            msg_text = msg_text.strip()
+            if not msg_text:
+                continue
+            if hide_ooc and log_parser.is_ooc_message(msg_text):
+                continue
+        elif raw_msg[0] in leading_check_chars:
+            # 绝大多数正常发言首字符非空白/RP 符号，直接零开销放行；仅首字符命中时确认剥离后非空
+            candidate = _strip_leading_rp_prefix(raw_msg) if strip_rp else raw_msg
+            if not candidate.strip():
+                continue
+
+        kept.append(entry)
+
+    return kept
+
+
+def _prepare_entries(
+    parsed_log: dict[str, Any],
+    options: dict[str, Any],
+    *,
+    time_slice: tuple[float | None, float | None] | None = None,
+    speaker_overrides: dict[str, dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
+    """按过滤条件、时间切片、纠序与角色微调预处理待导出条目（供全量导出复用）。"""
+    opts = config_store.normalize_export_options(options)
+    overrides = speaker_overrides or {}
+    name_map, speaker_default_colors, assigned_colors, hidden_keys = _build_speaker_tables(
+        parsed_log, opts, overrides
+    )
+    kept = _filter_entries_fast(
+        parsed_log,
+        opts,
+        time_slice=time_slice,
+        overrides=overrides,
+        name_map=name_map,
+        hidden_keys=hidden_keys,
+    )
+    prepared = _materialize_entries(
+        kept,
+        opts,
+        overrides=overrides,
+        name_map=name_map,
+        speaker_default_colors=speaker_default_colors,
+        assigned_colors=assigned_colors,
+    )
     return prepared, assigned_colors, name_map
 
 
@@ -353,31 +490,24 @@ def _render_md_stats_table(stats: dict[str, Any]) -> list[str]:
     return lines
 
 
-def render_markdown(
+def _render_markdown_items(
     parsed_log: dict[str, Any],
-    options: dict[str, Any] | None = None,
+    opts: dict[str, Any],
+    items: list[dict[str, Any]],
     *,
-    time_slice: tuple[float | None, float | None] | None = None,
-    speaker_overrides: dict[str, dict[str, Any]] | None = None,
-    max_entries: int | None = None,
-) -> tuple[str, dict[str, Any]]:
-    """渲染优化后的 Markdown 文本，返回 (markdown_text, render_meta)。"""
-    opts = config_store.normalize_export_options(options)
-    opts['format'] = 'md'
-    items, assigned_colors, _ = _prepare_entries(
-        parsed_log, opts, time_slice=time_slice, speaker_overrides=speaker_overrides
-    )
-    total_filtered = len(items)
-    truncated = False
-    if max_entries is not None and len(items) > max_entries:
-        items = items[:max_entries]
-        truncated = True
-
+    total_filtered: int,
+    seen_spks: dict[str, dict[str, str]],
+    first_ts: float | None,
+    last_ts: float | None,
+    is_sliced: bool,
+    include_header: bool = True,
+    include_stats: bool = True,
+    initial_prev_date: str = '',
+    initial_prev_ts: float | None = None,
+) -> str:
+    """对给定切片 items 渲染 Markdown（供全量导出与 O(page_size) 分页预览复用）。"""
     title = parsed_log.get('log_name') or 'untitled'
     log_uuid = parsed_log.get('uuid') or ''
-    first_ts = items[0]['time'] if items and items[0]['time'] is not None else parsed_log.get('first_time')
-    last_ts = items[-1]['time'] if items and items[-1]['time'] is not None else parsed_log.get('last_time')
-    is_sliced = bool(time_slice and (time_slice[0] is not None or time_slice[1] is not None))
     if is_sliced and first_ts is not None and last_ts is not None and last_ts >= first_ts:
         duration_text = log_parser.format_duration(last_ts - first_ts)
     else:
@@ -385,77 +515,69 @@ def render_markdown(
     start_str = log_parser.format_timestamp(first_ts)
     end_str = log_parser.format_timestamp(last_ts)
 
-    # 收集实际出场角色（保留出场顺序）
-    seen_spks: dict[str, dict[str, str]] = {}
-    for it in items:
-        if it['speaker_key'] not in seen_spks:
-            seen_spks[it['speaker_key']] = {
-                'key': it['speaker_key'],
-                'name': it['display_name'],
-                'color': it['color'],
-            }
-
     out: list[str] = []
 
-    if opts['md_frontmatter']:
-        out.append('---')
-        out.append(f'title: {_yaml_quote(title)}')
-        if log_uuid:
-            out.append(f'uuid: {_yaml_quote(log_uuid)}')
-        if duration_text and duration_text != '0s':
-            out.append(f'duration: {_yaml_quote(duration_text)}')
-        if start_str:
-            out.append(f'start_time: {_yaml_quote(start_str)}')
-        if end_str:
-            out.append(f'end_time: {_yaml_quote(end_str)}')
-        if parsed_log.get('group_ids'):
-            grp_yaml = ', '.join(_yaml_quote(g) for g in parsed_log['group_ids'])
-            out.append(f'groups: [{grp_yaml}]')
-        if seen_spks:
-            p_yaml = ', '.join(_yaml_quote(s['name']) for s in seen_spks.values())
-            out.append(f'participants: [{p_yaml}]')
-        out.append(f'message_count: {total_filtered}')
-        out.append('---')
-        out.append('')
+    if include_header:
+        if opts['md_frontmatter']:
+            out.append('---')
+            out.append(f'title: {_yaml_quote(title)}')
+            if log_uuid:
+                out.append(f'uuid: {_yaml_quote(log_uuid)}')
+            if duration_text and duration_text != '0s':
+                out.append(f'duration: {_yaml_quote(duration_text)}')
+            if start_str:
+                out.append(f'start_time: {_yaml_quote(start_str)}')
+            if end_str:
+                out.append(f'end_time: {_yaml_quote(end_str)}')
+            if parsed_log.get('group_ids'):
+                grp_yaml = ', '.join(_yaml_quote(g) for g in parsed_log['group_ids'])
+                out.append(f'groups: [{grp_yaml}]')
+            if seen_spks:
+                p_yaml = ', '.join(_yaml_quote(s['name']) for s in seen_spks.values())
+                out.append(f'participants: [{p_yaml}]')
+            out.append(f'message_count: {total_filtered}')
+            out.append('---')
+            out.append('')
 
-    if opts['md_color_mode'] == 'style_block' and seen_spks:
-        out.append('<style>')
-        for s in seen_spks.values():
-            out.append(f'.{_speaker_css_class(s["key"])} {{ color: {s["color"]}; }}')
-        out.append('</style>')
-        out.append('')
-
-    if opts['md_header_summary']:
-        out.append(f'# {escape_markdown_line(title)}')
-        out.append('')
-        meta_parts: list[str] = []
-        if log_uuid:
-            meta_parts.append(f'**UUID**：`{log_uuid}`')
-        if duration_text and duration_text != '0s':
-            meta_parts.append(f'**总时长**：{duration_text}')
-        if start_str and end_str:
-            meta_parts.append(f'**记录时段**：{start_str} ~ {end_str}')
-        elif start_str:
-            meta_parts.append(f'**记录时间**：{start_str}')
-        meta_parts.append(f'**条目数**：{total_filtered}')
-        out.append('> ' + ' ｜ '.join(meta_parts))
-        if seen_spks:
-            legend_parts: list[str] = []
+        if opts['md_color_mode'] == 'style_block' and seen_spks:
+            out.append('<style>')
             for s in seen_spks.values():
-                if opts['md_color_mode'] == 'inline':
-                    legend_parts.append(f'<span style="color: {s["color"]};">● {_escape_html_text(s["name"])}</span>')
-                elif opts['md_color_mode'] == 'style_block':
-                    cls = _speaker_css_class(s['key'])
-                    legend_parts.append(f'<span class="{cls}">● {_escape_html_text(s["name"])}</span>')
-                else:
-                    legend_parts.append(escape_markdown_line(s['name']))
-            out.append('> **出场角色**：' + '　'.join(legend_parts))
-        out.append('')
+                out.append(f'.{_speaker_css_class(s["key"])} {{ color: {s["color"]}; }}')
+            out.append('</style>')
+            out.append('')
 
-    # 将连续可合并的条目分组
+        if opts['md_header_summary']:
+            out.append(f'# {escape_markdown_line(title)}')
+            out.append('')
+            meta_parts: list[str] = []
+            if log_uuid:
+                meta_parts.append(f'**UUID**：`{log_uuid}`')
+            if duration_text and duration_text != '0s':
+                meta_parts.append(f'**总时长**：{duration_text}')
+            if start_str and end_str:
+                meta_parts.append(f'**记录时段**：{start_str} ~ {end_str}')
+            elif start_str:
+                meta_parts.append(f'**记录时间**：{start_str}')
+            meta_parts.append(f'**条目数**：{total_filtered}')
+            out.append('> ' + ' ｜ '.join(meta_parts))
+            if seen_spks:
+                legend_parts: list[str] = []
+                for s in seen_spks.values():
+                    if opts['md_color_mode'] == 'inline':
+                        legend_parts.append(
+                            f'<span style="color: {s["color"]};">● {_escape_html_text(s["name"])}</span>'
+                        )
+                    elif opts['md_color_mode'] == 'style_block':
+                        cls = _speaker_css_class(s['key'])
+                        legend_parts.append(f'<span class="{cls}">● {_escape_html_text(s["name"])}</span>')
+                    else:
+                        legend_parts.append(escape_markdown_line(s['name']))
+                out.append('> **出场角色**：' + '　'.join(legend_parts))
+            out.append('')
+
     gap_sec = opts['md_section_by_gap_minutes'] * 60 if opts['md_section_by_gap_minutes'] > 0 else 0
-    prev_date = ''
-    prev_ts: float | None = None
+    prev_date = initial_prev_date
+    prev_ts: float | None = initial_prev_ts
     blocks: list[dict[str, Any]] = []
 
     for it in items:
@@ -547,17 +669,65 @@ def render_markdown(
             out.append(line_join.join(body_lines))
             out.append('')
 
-    if opts['md_include_stats'] and not truncated and isinstance(parsed_log.get('stats'), dict):
+    if opts['md_include_stats'] and include_stats and isinstance(parsed_log.get('stats'), dict):
         stats_lines = _render_md_stats_table(parsed_log['stats'])
         if stats_lines:
             out.extend(stats_lines)
             out.append('')
 
-    text = re.sub(r'\n{3,}', '\n\n', '\n'.join(out)).strip() + '\n'
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(out)).strip() + '\n'
+
+
+def render_markdown(
+    parsed_log: dict[str, Any],
+    options: dict[str, Any] | None = None,
+    *,
+    time_slice: tuple[float | None, float | None] | None = None,
+    speaker_overrides: dict[str, dict[str, Any]] | None = None,
+    max_entries: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """渲染优化后的 Markdown 文本，返回 (markdown_text, render_meta)。"""
+    opts = config_store.normalize_export_options(options)
+    opts['format'] = 'md'
+    items, assigned_colors, _ = _prepare_entries(
+        parsed_log, opts, time_slice=time_slice, speaker_overrides=speaker_overrides
+    )
+    total_filtered = len(items)
+    truncated = False
+    if max_entries is not None and len(items) > max_entries:
+        items = items[:max_entries]
+        truncated = True
+
+    first_ts = items[0]['time'] if items and items[0]['time'] is not None else parsed_log.get('first_time')
+    last_ts = items[-1]['time'] if items and items[-1]['time'] is not None else parsed_log.get('last_time')
+    is_sliced = bool(time_slice and (time_slice[0] is not None or time_slice[1] is not None))
+
+    seen_spks: dict[str, dict[str, str]] = {}
+    for it in items:
+        if it['speaker_key'] not in seen_spks:
+            seen_spks[it['speaker_key']] = {
+                'key': it['speaker_key'],
+                'name': it['display_name'],
+                'color': it['color'],
+            }
+
+    text = _render_markdown_items(
+        parsed_log,
+        opts,
+        items,
+        total_filtered=total_filtered,
+        seen_spks=seen_spks,
+        first_ts=first_ts,
+        last_ts=last_ts,
+        is_sliced=is_sliced,
+        include_header=True,
+        include_stats=not truncated,
+    )
     return text, {
         'exported_count': total_filtered,
         'preview_truncated': truncated,
         'speaker_colors': assigned_colors,
+        'speaker_class_colors': {_speaker_css_class(k): v for k, v in assigned_colors.items()},
     }
 
 
@@ -576,26 +746,8 @@ def _lookup_dotted_field(mapping: dict[str, Any], key: str) -> str:
     return ''
 
 
-def render_txt(
-    parsed_log: dict[str, Any],
-    options: dict[str, Any] | None = None,
-    *,
-    time_slice: tuple[float | None, float | None] | None = None,
-    speaker_overrides: dict[str, dict[str, Any]] | None = None,
-    max_entries: int | None = None,
-) -> tuple[str, dict[str, Any]]:
-    """渲染纯文本 TXT（QQ 格式 / Log 格式）或自定义字段模板，修复旧版串号与中文转义乱码。"""
-    opts = config_store.normalize_export_options(options)
+def _render_txt_items(items: list[dict[str, Any]], opts: dict[str, Any]) -> str:
     is_custom = opts['format'] == 'custom'
-    items, assigned_colors, _ = _prepare_entries(
-        parsed_log, opts, time_slice=time_slice, speaker_overrides=speaker_overrides
-    )
-    total_filtered = len(items)
-    truncated = False
-    if max_entries is not None and len(items) > max_entries:
-        items = items[:max_entries]
-        truncated = True
-
     out: list[str] = []
     if is_custom:
         tpl = _safe_escape_template_controls(opts['custom_template'])
@@ -634,44 +786,66 @@ def render_txt(
             rendered = TEMPLATE_VAR_RE.sub(lambda m, row=ctx: _lookup_dotted_field(row, m.group(1)), tpl)
             out.append(rendered)
         text = '\n'.join(out)
-        if not text.endswith('\n'):
+        if text and not text.endswith('\n'):
             text += '\n'
-    else:
-        prev_key = ''
-        prev_name = ''
-        for idx, it in enumerate(items):
-            same_user = (
-                opts['merge_same_user']
-                and idx > 0
-                and it['speaker_key'] == prev_key
-                and it['display_name'] == prev_name
-            )
-            name_part = (
-                f"{it['display_name']}({it['display_id']})"
-                if (opts['show_id'] and it['display_id'])
-                else it['display_name']
-            )
-            if opts['txt_style'] == 'log':
-                parts: list[str] = []
-                if it['time_text']:
-                    parts.append(f'[{it["time_text"]}]')
-                if not same_user:
-                    parts.append(f'<{name_part}>')
-                parts.append(it['message'])
-                out.append(' '.join(parts))
-            else:
-                if not same_user:
-                    if idx > 0:
-                        out.append('')
-                    head_parts = [name_part]
-                    if it['time_text']:
-                        head_parts.append(it['time_text'])
-                    out.append(' '.join(head_parts))
-                out.append(it['message'])
-            prev_key = it['speaker_key']
-            prev_name = it['display_name']
-        text = '\n'.join(out).strip() + '\n'
+        return text
 
+    prev_key = ''
+    prev_name = ''
+    for idx, it in enumerate(items):
+        same_user = (
+            opts['merge_same_user']
+            and idx > 0
+            and it['speaker_key'] == prev_key
+            and it['display_name'] == prev_name
+        )
+        name_part = (
+            f"{it['display_name']}({it['display_id']})"
+            if (opts['show_id'] and it['display_id'])
+            else it['display_name']
+        )
+        if opts['txt_style'] == 'log':
+            parts: list[str] = []
+            if it['time_text']:
+                parts.append(f'[{it["time_text"]}]')
+            if not same_user:
+                parts.append(f'<{name_part}>')
+            parts.append(it['message'])
+            out.append(' '.join(parts))
+        else:
+            if not same_user:
+                if idx > 0:
+                    out.append('')
+                head_parts = [name_part]
+                if it['time_text']:
+                    head_parts.append(it['time_text'])
+                out.append(' '.join(head_parts))
+            out.append(it['message'])
+        prev_key = it['speaker_key']
+        prev_name = it['display_name']
+    return ('\n'.join(out).strip() + '\n') if out else ''
+
+
+def render_txt(
+    parsed_log: dict[str, Any],
+    options: dict[str, Any] | None = None,
+    *,
+    time_slice: tuple[float | None, float | None] | None = None,
+    speaker_overrides: dict[str, dict[str, Any]] | None = None,
+    max_entries: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """渲染纯文本 TXT（QQ 格式 / Log 格式）或自定义字段模板，修复旧版串号与中文转义乱码。"""
+    opts = config_store.normalize_export_options(options)
+    items, assigned_colors, _ = _prepare_entries(
+        parsed_log, opts, time_slice=time_slice, speaker_overrides=speaker_overrides
+    )
+    total_filtered = len(items)
+    truncated = False
+    if max_entries is not None and len(items) > max_entries:
+        items = items[:max_entries]
+        truncated = True
+
+    text = _render_txt_items(items, opts)
     return text, {
         'exported_count': total_filtered,
         'preview_truncated': truncated,
@@ -891,6 +1065,233 @@ def generate_and_write_trpglog_safe(
     }
 
 
+def suggest_export_filename(parsed_log: dict[str, Any], options: dict[str, Any]) -> str:
+    opts = config_store.normalize_export_options(options)
+    fmt = opts['format']
+    base_name = sanitize_filename(parsed_log.get('log_name') or 'export')
+    suffix = '_output' if opts['add_output_suffix'] else ''
+    if fmt == 'trpglog':
+        uid = parsed_log.get('uuid') or ''
+        return f'log_{uid}_{base_name}.trpglog' if uid else f'{base_name}{suffix}.trpglog'
+    if fmt in ('txt', 'custom'):
+        return f'{base_name}{suffix}.txt'
+    return f'{base_name}{suffix}.md'
+
+
+def _find_edge_timestamps(entries: list[dict[str, Any]], fallback_first: float | None, fallback_last: float | None):
+    first_ts = None
+    for e in entries:
+        ts = e.get('time')
+        if ts is not None:
+            first_ts = ts
+            break
+    last_ts = None
+    for e in reversed(entries):
+        ts = e.get('time')
+        if ts is not None:
+            last_ts = ts
+            break
+    return (
+        first_ts if first_ts is not None else fallback_first,
+        last_ts if last_ts is not None else fallback_last,
+    )
+
+
+def build_export_plan(
+    parsed_log: dict[str, Any],
+    options: dict[str, Any] | None = None,
+    *,
+    time_slice: tuple[float | None, float | None] | None = None,
+    speaker_overrides: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """预处理并缓存轻量导出计划（仅保留引用切片，延迟格式化到单页），适配 50w+ 条日志毫秒级翻页。"""
+    opts = config_store.normalize_export_options(options)
+    overrides = speaker_overrides or {}
+    fmt = opts['format']
+    filename = suggest_export_filename(parsed_log, opts)
+    is_sliced = bool(time_slice and (time_slice[0] is not None or time_slice[1] is not None))
+
+    if fmt == 'trpglog':
+        slice_start, slice_end = time_slice if time_slice else (None, None)
+        has_slice = slice_start is not None or slice_end is not None
+        raw_items: list[dict[str, Any]] = []
+        for entry in parsed_log.get('entries') or []:
+            if entry.get('deleted'):
+                continue
+            if has_slice:
+                ts = entry.get('time')
+                if ts is not None:
+                    if slice_start is not None and ts < slice_start:
+                        continue
+                    if slice_end is not None and ts > slice_end:
+                        continue
+            raw_items.append(entry)
+        first_ts, last_ts = _find_edge_timestamps(raw_items, parsed_log.get('first_time'), parsed_log.get('last_time'))
+        return {
+            'format': 'trpglog',
+            'parsed_log': parsed_log,
+            'options': opts,
+            'overrides': {},
+            'name_map': {},
+            'speaker_default_colors': {},
+            'filename': filename,
+            'is_sliced': is_sliced,
+            'raw_items': raw_items,
+            'assigned_colors': {},
+            'speaker_class_colors': {},
+            'seen_spks': {},
+            'first_ts': first_ts,
+            'last_ts': last_ts,
+        }
+
+    name_map, speaker_default_colors, assigned_colors, hidden_keys = _build_speaker_tables(
+        parsed_log, opts, overrides
+    )
+    kept_raw = _filter_entries_fast(
+        parsed_log,
+        opts,
+        time_slice=time_slice,
+        overrides=overrides,
+        name_map=name_map,
+        hidden_keys=hidden_keys,
+    )
+    first_ts, last_ts = _find_edge_timestamps(kept_raw, parsed_log.get('first_time'), parsed_log.get('last_time'))
+
+    # O(S) 构建首页图例与 Frontmatter 参与者列表（仅在时间切片时扫一遍 kept_raw 去重）
+    seen_spks: dict[str, dict[str, str]] = {}
+    if not is_sliced:
+        for spk in parsed_log.get('speakers') or []:
+            if opts['skip_deleted'] and int(spk.get('count') or 0) <= 0:
+                continue
+            spk_key = str(spk.get('key') or spk.get('id') or '')
+            sid = str(spk.get('id') or '')
+            if not spk_key or spk_key in hidden_keys or (sid and sid in hidden_keys):
+                continue
+            ov = overrides.get(spk_key) or (overrides.get(sid) if sid else None) or {}
+            disp = str(ov.get('name') or spk.get('name') or 'N/A')
+            color = assigned_colors.get(spk_key, config_store.DEFAULT_PALETTE[0])
+            seen_spks[spk_key] = {'key': spk_key, 'name': disp, 'color': color}
+    else:
+        for entry in kept_raw:
+            sender = entry.get('sender') or {}
+            sid = str(sender.get('id') or '')
+            sname = str(sender.get('name') or 'N/A')
+            spk_key = sid or f'name:{sname}'
+            if spk_key not in seen_spks:
+                ov = overrides.get(spk_key) or (overrides.get(sid) if sid else None) or {}
+                disp = str(ov.get('name') or sname)
+                color = assigned_colors.get(spk_key) or _pick_safe_color(
+                    spk_key,
+                    str(ov.get('color') or entry.get('color') or speaker_default_colors.get(spk_key, '')),
+                    opts['palette'],
+                    assigned_colors,
+                )
+                seen_spks[spk_key] = {'key': spk_key, 'name': disp, 'color': color}
+
+    return {
+        'format': fmt,
+        'parsed_log': parsed_log,
+        'options': opts,
+        'overrides': overrides,
+        'name_map': name_map,
+        'speaker_default_colors': speaker_default_colors,
+        'filename': filename,
+        'is_sliced': is_sliced,
+        'raw_items': kept_raw,
+        'assigned_colors': assigned_colors,
+        'speaker_class_colors': {_speaker_css_class(k): v for k, v in assigned_colors.items()},
+        'seen_spks': seen_spks,
+        'first_ts': first_ts,
+        'last_ts': last_ts,
+    }
+
+
+def render_export_page(
+    plan: dict[str, Any],
+    *,
+    page: int = 1,
+    page_size: int = 100,
+) -> tuple[str, str, dict[str, Any]]:
+    """按页号对轻量计划做 O(page_size) 惰性物化与渲染，50w+ 条日志单页翻页耗时毫秒级。"""
+    raw_items = plan['raw_items']
+    total = len(raw_items)
+    size = max(10, min(1000, int(page_size or 100)))
+    total_pages = max(1, (total + size - 1) // size)
+    cur_page = max(1, min(int(page or 1), total_pages))
+    start = (cur_page - 1) * size
+    end = min(total, start + size)
+    raw_slice = raw_items[start:end]
+    fmt = plan['format']
+
+    if fmt == 'trpglog':
+        chunks: list[str] = []
+        ts_cache_sec: int | None = None
+        ts_cache_str = ''
+        for entry in raw_slice:
+            sender = entry.get('sender') or {}
+            sname = str(sender.get('name', 'N/A'))
+            sid = str(sender.get('id', -1))
+            ts = entry.get('time')
+            if ts is not None:
+                sec = int(ts)
+                if sec == ts_cache_sec:
+                    t_str = ts_cache_str
+                else:
+                    t_str = log_parser.format_timestamp(ts, '%Y-%m-%d %H:%M:%S')
+                    ts_cache_sec = sec
+                    ts_cache_str = t_str
+            else:
+                t_str = entry.get('time_raw') or ''
+            msg = str(entry.get('message', ''))
+            chunks.append(f'{sname}({sid}) {t_str}\n{msg}\n')
+        text = ''.join(chunks)
+    else:
+        page_items = _materialize_entries(
+            raw_slice,
+            plan['options'],
+            overrides=plan['overrides'],
+            name_map=plan['name_map'],
+            speaker_default_colors=plan['speaker_default_colors'],
+            assigned_colors=plan['assigned_colors'],
+        )
+        if fmt in ('txt', 'custom'):
+            text = _render_txt_items(page_items, plan['options'])
+        else:
+            prev_date = ''
+            prev_ts: float | None = None
+            if start > 0:
+                prev_raw = raw_items[start - 1]
+                prev_ts = prev_raw.get('time')
+                if prev_ts is not None:
+                    prev_date = log_parser.format_timestamp(prev_ts, '%Y-%m-%d')
+            text = _render_markdown_items(
+                plan['parsed_log'],
+                plan['options'],
+                page_items,
+                total_filtered=total,
+                seen_spks=plan['seen_spks'],
+                first_ts=plan['first_ts'],
+                last_ts=plan['last_ts'],
+                is_sliced=plan['is_sliced'],
+                include_header=(cur_page == 1),
+                include_stats=(cur_page == total_pages),
+                initial_prev_date=prev_date,
+                initial_prev_ts=prev_ts,
+            )
+
+    return text, plan['filename'], {
+        'exported_count': total,
+        'page': cur_page,
+        'page_size': size,
+        'total_pages': total_pages,
+        'range_start': start + 1 if total > 0 else 0,
+        'range_end': end,
+        'preview_truncated': total_pages > 1,
+        'speaker_colors': plan['assigned_colors'],
+        'speaker_class_colors': plan['speaker_class_colors'],
+    }
+
+
 def export_parsed_log(
     parsed_log: dict[str, Any],
     options: dict[str, Any] | None = None,
@@ -902,25 +1303,22 @@ def export_parsed_log(
     """统一导出分发，返回 (content_text, suggested_filename, meta)。"""
     opts = config_store.normalize_export_options(options)
     fmt = opts['format']
-    base_name = sanitize_filename(parsed_log.get('log_name') or 'export')
-    suffix = '_output' if opts['add_output_suffix'] else ''
+    fname = suggest_export_filename(parsed_log, opts)
 
     if fmt == 'trpglog':
         text, meta = render_trpglog(parsed_log, time_slice=time_slice, max_entries=max_entries)
-        uid = parsed_log.get('uuid') or ''
-        fname = f'log_{uid}_{base_name}.trpglog' if uid else f'{base_name}{suffix}.trpglog'
         return text, fname, meta
 
     if fmt in ('txt', 'custom'):
         text, meta = render_txt(
             parsed_log, opts, time_slice=time_slice, speaker_overrides=speaker_overrides, max_entries=max_entries
         )
-        return text, f'{base_name}{suffix}.txt', meta
+        return text, fname, meta
 
     text, meta = render_markdown(
         parsed_log, opts, time_slice=time_slice, speaker_overrides=speaker_overrides, max_entries=max_entries
     )
-    return text, f'{base_name}{suffix}.md', meta
+    return text, fname, meta
 
 
 def build_zip_bundle(files: list[tuple[str, bytes]]) -> bytes:
