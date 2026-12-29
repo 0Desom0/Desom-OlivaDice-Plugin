@@ -126,12 +126,14 @@ class AvatarVerifier:
             expires_at = self._probed_appids.get(aid, 0.0)
             if now < expires_at:
                 return
-            self._probed_appids[aid] = now + 1800
+            # 探测失败时短退避 60 秒，成功后再缓存 30 分钟，避免一次网络抖动锁死 30 分钟。
+            self._probed_appids[aid] = now + 60
         raw, err = self._fetcher(official_avatar_url(aid, _PROBE_OPENID, size=40))
         if err is None and raw and len(raw) >= 32 and _detect_mime(raw) is not None:
             digest = hashlib.md5(raw).hexdigest()
             with self._lock:
                 self._fallback_md5s.add(digest)
+                self._probed_appids[aid] = time.monotonic() + 1800
 
     def fetch_avatar(self, url, *, probe_appid=None):
         if probe_appid:
@@ -141,7 +143,8 @@ class AvatarVerifier:
             return cached
         raw, err = self._fetcher(url)
         if err is not None or not raw or len(raw) < 32:
-            result = {
+            # 瞬时网络/HTTP 异常不写入 5 分钟长缓存，允许用户直接点击重试。
+            return {
                 'ok': False,
                 'status': 'error',
                 'md5': '',
@@ -149,11 +152,9 @@ class AvatarVerifier:
                 'data_uri': '',
                 'error': err or '头像响应为空或内容过短',
             }
-            self._put_cached(url, result)
-            return result
         mime = _detect_mime(raw)
         if mime is None:
-            result = {
+            return {
                 'ok': False,
                 'status': 'error',
                 'md5': '',
@@ -161,8 +162,6 @@ class AvatarVerifier:
                 'data_uri': '',
                 'error': '返回内容不是有效图片',
             }
-            self._put_cached(url, result)
-            return result
         digest = hashlib.md5(raw).hexdigest()
         with self._lock:
             is_fallback = digest in self._fallback_md5s

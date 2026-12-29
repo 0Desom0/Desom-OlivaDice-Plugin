@@ -34,6 +34,7 @@ def _default_backup_config():
     except Exception:
         return None
     should_today = True
+    next_backup_time = None
     master = sys.modules.get('OlivaDiceMaster')
     backup = getattr(master, 'backup', None)
     status_getter = getattr(backup, 'getCachedBackupStatus', None)
@@ -42,12 +43,15 @@ def _default_backup_config():
             cached = status_getter()
             if isinstance(cached, tuple) and len(cached) >= 3 and cached[2]:
                 should_today = bool(cached[0])
+                if isinstance(cached[1], datetime.datetime):
+                    next_backup_time = cached[1]
         except Exception:
             pass
     return {
         'enabled': not is_disabled,
         'backup_time': backup_time,
         'should_today': should_today,
+        'next_backup_time': next_backup_time,
     }
 
 
@@ -84,9 +88,17 @@ def get_backup_state(now=None, *, lock_probe=None, config_probe=None):
         auto_enabled = bool(config.get('enabled'))
         backup_time = config.get('backup_time')
         should_today = bool(config.get('should_today', True))
+        next_backup_time = config.get('next_backup_time')
         if auto_enabled and backup_time:
-            seconds_to_backup = _seconds_until_backup(backup_time, current)
-            if seconds_to_backup is not None and should_today:
+            if should_today:
+                seconds_to_backup = _seconds_until_backup(backup_time, current)
+            elif isinstance(next_backup_time, datetime.datetime):
+                # 今日不备份但跨午夜临近次日计划备份（如 passDay > 1 且 backupTime=00:00:00）时仍需避让。
+                seconds_to_backup = (next_backup_time - current).total_seconds()
+            else:
+                seconds_to_backup = _seconds_until_backup(backup_time, current)
+            effective_window = should_today or isinstance(next_backup_time, datetime.datetime)
+            if seconds_to_backup is not None and effective_window:
                 if -QUIET_AFTER_SECONDS <= seconds_to_backup <= QUIET_BEFORE_SECONDS:
                     in_quiet_window = True
                 elif QUIET_BEFORE_SECONDS < seconds_to_backup <= PRE_FLUSH_WINDOW_SECONDS:

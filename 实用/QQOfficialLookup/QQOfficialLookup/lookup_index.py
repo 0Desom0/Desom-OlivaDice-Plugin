@@ -664,7 +664,7 @@ class LookupIndexManager:
                 removed_pc_hashes = set()
                 changed_user_files = []
                 removed_user_files = []
-                scanned_rows_batch = []
+                pc_scanned_by_hash = {}
 
                 # 1. 扫描 unity/pcCard/{data,selection,template}（不扫描 hiy）。
                 pc_root = oliva_dir / 'unity' / 'pcCard'
@@ -675,15 +675,22 @@ class LookupIndexManager:
                         continue
                     with os.scandir(folder) as entries:
                         for entry in entries:
-                            if entry.name.endswith('.tmp') or not entry.is_file():
+                            if entry.name.endswith('.tmp'):
+                                continue
+                            try:
+                                if not entry.is_file():
+                                    continue
+                                st = entry.stat()
+                            except OSError:
                                 continue
                             rel = f'pc/{kind}/{entry.name}'
                             seen_paths.add(rel)
-                            st = entry.stat()
                             prev = existing.get(rel)
                             if prev is None or prev[1] != st.st_mtime_ns or prev[2] != st.st_size:
                                 changed_pc_hashes.add(entry.name)
-                                scanned_rows_batch.append((rel, f'pc_{kind}', st.st_mtime_ns, st.st_size))
+                                pc_scanned_by_hash.setdefault(entry.name, []).append(
+                                    (rel, f'pc_{kind}', st.st_mtime_ns, st.st_size)
+                                )
                             scan_count += 1
                             if scan_count % 500 == 0:
                                 time.sleep(0)
@@ -698,23 +705,22 @@ class LookupIndexManager:
                             continue
                         with os.scandir(user_dir) as u_entries:
                             for entry in u_entries:
-                                if entry.name.endswith('.tmp') or not entry.is_file():
+                                if entry.name.endswith('.tmp'):
+                                    continue
+                                try:
+                                    if not entry.is_file():
+                                        continue
+                                    st = entry.stat()
+                                except OSError:
                                     continue
                                 rel = f'user/{top.name}/{entry.name}'
                                 seen_paths.add(rel)
-                                st = entry.stat()
                                 prev = existing.get(rel)
                                 if prev is None or prev[1] != st.st_mtime_ns or prev[2] != st.st_size:
                                     changed_user_files.append((rel, top.name, entry.path, st.st_mtime_ns, st.st_size))
                                 scan_count += 1
                                 if scan_count % 500 == 0:
                                     time.sleep(0)
-
-                if scanned_rows_batch:
-                    conn.executemany(
-                        'INSERT OR REPLACE INTO scanned_files (rel_path, kind, mtime_ns, size) VALUES (?, ?, ?, ?)',
-                        scanned_rows_batch,
-                    )
 
                 # 3. 清理已删除的文件记录。
                 del_rels = []
@@ -733,7 +739,7 @@ class LookupIndexManager:
                 if del_rels:
                     conn.executemany('DELETE FROM scanned_files WHERE rel_path = ?', del_rels)
 
-                # 4. 重建变化或被删的人物卡条目（每 200 条让出 GIL，每 1000 条提交一次）。
+                # 4. 重建变化或被删的人物卡条目（随卡片批次同步写 scanned_files，防中途中断漏索引）。
                 to_delete_hashes = [(ph,) for ph in (removed_pc_hashes - changed_pc_hashes)]
                 if to_delete_hashes:
                     conn.executemany('DELETE FROM pc_users WHERE pc_hash = ?', to_delete_hashes)
@@ -750,20 +756,36 @@ class LookupIndexManager:
                         changed_cards=total_pc,
                         changed_users=len(changed_user_files),
                     )
+                pc_scan_batch = []
                 for idx, pc_hash in enumerate(pc_list, 1):
                     self._reindex_pc_hash(conn, pc_root, pc_hash)
+                    pc_scan_batch.extend(pc_scanned_by_hash.get(pc_hash, ()))
                     if idx % 200 == 0:
+                        if pc_scan_batch:
+                            conn.executemany(
+                                'INSERT OR REPLACE INTO scanned_files (rel_path, kind, mtime_ns, size) '
+                                'VALUES (?, ?, ?, ?)',
+                                pc_scan_batch,
+                            )
+                            pc_scan_batch.clear()
                         if progress_cb:
                             progress_cb(processed=idx, total=total_pc)
                         time.sleep(0)
                     if idx % 1000 == 0:
                         conn.commit()
+                if pc_scan_batch:
+                    conn.executemany(
+                        'INSERT OR REPLACE INTO scanned_files (rel_path, kind, mtime_ns, size) VALUES (?, ?, ?, ?)',
+                        pc_scan_batch,
+                    )
+                    pc_scan_batch.clear()
 
                 # 5. 重建变化的用户映射文件（批量 executemany + 主动让出 GIL）。
                 if removed_user_files:
                     conn.execute('DELETE FROM user_mappings')
                     conn.execute("DELETE FROM scanned_files WHERE kind = 'user'")
                     changed_user_files = []
+                    rescan_count = 0
                     with os.scandir(oliva_dir) as top_entries:
                         for top in top_entries:
                             if not top.is_dir() or top.name in ('unity', 'backup', 'cache'):
@@ -773,11 +795,19 @@ class LookupIndexManager:
                                 continue
                             with os.scandir(user_dir) as u_entries:
                                 for entry in u_entries:
-                                    if entry.name.endswith('.tmp') or not entry.is_file():
+                                    if entry.name.endswith('.tmp'):
                                         continue
-                                    st = entry.stat()
+                                    try:
+                                        if not entry.is_file():
+                                            continue
+                                        st = entry.stat()
+                                    except OSError:
+                                        continue
                                     rel = f'user/{top.name}/{entry.name}'
                                     changed_user_files.append((rel, top.name, entry.path, st.st_mtime_ns, st.st_size))
+                                    rescan_count += 1
+                                    if rescan_count % 500 == 0:
+                                        time.sleep(0)
 
                 total_u = len(changed_user_files)
                 if progress_cb:
@@ -1144,14 +1174,20 @@ class LookupIndexManager:
                     for pc_hash, card_name in per_card_hits:
                         _add_evidence(pc_hash, f'单卡同时命中全部技能条件: {card_name}', 5.0)
 
-            # 6. 锁卡群号 / 群名筛选
+            # 6. 锁卡群号 / 群名筛选（仅匹配锁卡字典的群号键，不误命中卡名值）
             if group_q:
                 hits = set()
                 matched_groups = _query_qq_store_groups(source.qq_sqlite_path, keyword=group_q)
                 group_keys = {group_q.lower()} | {gid.lower() for gid in matched_groups}
                 for row in conn.execute("SELECT pc_hash, lock_json FROM pc_users WHERE lock_json != '{}'"):
-                    lock_str = row['lock_json'].lower()
-                    if any(k in lock_str for k in group_keys):
+                    try:
+                        lock_dict = json.loads(row['lock_json'])
+                    except ValueError:
+                        continue
+                    if not isinstance(lock_dict, dict):
+                        continue
+                    locked_gids = [str(gid).lower() for gid in lock_dict]
+                    if any(k in gid for gid in locked_gids for k in group_keys):
                         hits.add(row['pc_hash'])
                         _add_evidence(row['pc_hash'], f'锁卡群命中: {group_q}', 4.5)
                 candidate_sets.append(hits)

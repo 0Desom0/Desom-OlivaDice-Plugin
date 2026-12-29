@@ -680,3 +680,101 @@ def test_help_markdown_preloaded_for_opk_and_copy_id_label(tmp_path, monkeypatch
     assert 'data-view="help"' in html
     assert 'QQOfficialLookup_GetHelp' in html
     assert '.innerHTML' not in html
+
+
+def test_sourcery_audit_bug_regressions(tmp_path):
+    """覆盖 Sourcery 级自检修复的真实 Bug：跨午夜备份窗、静默窗强刷建表、锁卡群不误命中卡名与头像错误不长缓存。"""
+    # 1. backup_guard: 今日不备份但次日 00:00:00 是备份日，23:59:55 应进入静默窗口
+    midnight_state = backup_guard.get_backup_state(
+        now=datetime.datetime(2026, 12, 28, 23, 59, 55),
+        lock_probe=lambda: False,
+        config_probe=lambda: {
+            'enabled': True,
+            'backup_time': '00:00:00',
+            'should_today': False,
+            'next_backup_time': datetime.datetime(2026, 12, 29, 0, 0, 0),
+        },
+    )
+    assert midnight_state['busy'] is True
+    assert midnight_state['reason'] == 'backup_window'
+
+    # 2. union_store: 静默窗口内启动（未持 _archiveLock），save 触发 flush(force=True) 不得报 no such table
+    def _quiet_cfg():
+        return {'enabled': True, 'backup_time': '04:00:00', 'should_today': True}
+
+    db_path = tmp_path / 'quiet_init' / 'union_map.sqlite3'
+    quiet_now = datetime.datetime(2026, 12, 29, 4, 0, 5)
+    store = union_store.UnionStore(
+        db_path=db_path,
+        lock_probe=lambda: False,
+        config_probe=_quiet_cfg,
+    )
+    store._initialized = False
+    if db_path.exists():
+        db_path.unlink()
+    assert store.record_union('bot_q', 'oid_q', 'union_q', nickname='静默窗测试', seen_at=1760000000) is True
+    res_skip = store.flush(force=False, now=quiet_now)
+    assert res_skip['flushed'] is False
+    assert not db_path.exists()
+    res_force = store.flush(force=True, now=quiet_now)
+    assert res_force['flushed'] is True
+    assert res_force['written_unions'] == 1
+    assert store.query_by_union('union_q')[0]['openid'] == 'oid_q'
+
+    # 3. lookup_index: 锁卡群筛选不得误命中 lock_json 的卡名 value
+    env = _make_sample_oliva_dir(tmp_path / 'idx_case')
+    src = lookup_index.DataSource(
+        source_id='live',
+        name='当前实例',
+        oliva_dir=env['oliva_dir'],
+        qq_sqlite_path=env['qq_sqlite'],
+        bot_self_path=env['bot_self'],
+        is_live=True,
+    )
+    mgr = lookup_index.LookupIndexManager(cache_dir=tmp_path / 'idx_cache', union_db=store)
+    mgr.refresh(src)
+    # 艾莉丝在 GROUP_OPENID_001（阿卡姆跑团群）锁了卡“艾莉丝”；按锁卡群搜卡名“艾莉丝”不应命中，按群名/群号才命中
+    false_hit = mgr.search_cards(src, {'platform': 'qqGuild', 'group_query': '艾莉丝'})
+    assert false_hit['total'] == 0
+    real_hit_id = mgr.search_cards(src, {'platform': 'qqGuild', 'group_query': 'GROUP_OPENID_001'})
+    real_hit_name = mgr.search_cards(src, {'platform': 'qqGuild', 'group_query': '阿卡姆跑团群'})
+    assert real_hit_id['total'] == 1
+    assert real_hit_name['total'] == 1
+
+    # 3.5 lookup_index: 刷新中途失败时，未处理卡片不得被提前记入 scanned_files，下次增量刷新应补齐
+    mgr_interrupted = lookup_index.LookupIndexManager(cache_dir=tmp_path / 'idx_interrupted', union_db=store)
+    orig_reindex = mgr_interrupted._reindex_pc_hash
+    seen_calls = {'n': 0}
+
+    def _boom_on_second(conn, pc_root, pc_hash):
+        seen_calls['n'] += 1
+        if seen_calls['n'] == 2:
+            conn.commit()
+            raise RuntimeError('simulated mid-refresh interruption')
+        return orig_reindex(conn, pc_root, pc_hash)
+
+    mgr_interrupted._reindex_pc_hash = _boom_on_second
+    with pytest.raises(RuntimeError, match='simulated mid-refresh interruption'):
+        mgr_interrupted.refresh(src)
+    mgr_interrupted._reindex_pc_hash = orig_reindex
+    recovered = mgr_interrupted.refresh(src)
+    assert recovered['pc_user_count'] == 4
+    assert recovered['card_count'] == 5
+
+    # 4. avatar_verify: 瞬时网络异常不写入长缓存，紧接着重试应能成功
+    png_ok = b'\x89PNG\r\n\x1a\n' + b'X' * 64
+    calls = {'n': 0}
+
+    def _flaky_fetcher(url):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            return None, '网络异常: TimeoutError'
+        return png_ok, None
+
+    verifier = avatar_verify.AvatarVerifier(fetcher=_flaky_fetcher, batch_delay=0)
+    url = avatar_verify.qq_avatar_url('123456', 40)
+    first = verifier.fetch_avatar(url)
+    assert first['ok'] is False
+    second = verifier.fetch_avatar(url)
+    assert second['ok'] is True
+    assert calls['n'] == 2

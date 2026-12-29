@@ -107,12 +107,13 @@ class UnionStore:
         finally:
             conn.close()
 
-    def _ensure_initialized(self):
+    def _ensure_initialized(self, *, force=False, now=None):
         with self._lock:
             if self._initialized and self.db_path.is_file():
                 return
-            if self._is_backup_busy():
-                # 备份期不强行建库，等备份结束后首次刷盘再落库。
+            state = self.get_backup_state(now=now)
+            # 与 flush(force=...) 保持同口径：强制刷盘仅避让真实归档锁，避免静默窗未建表导致 INSERT 报错。
+            if state['archive_locked'] or (not force and state['busy']):
                 return
             with self._connect(write=True) as conn:
                 conn.executescript(_SCHEMA)
@@ -311,7 +312,7 @@ class UnionStore:
                 }
             bots_batch = dict(self._pending_bots)
             unions_batch = dict(self._pending_unions)
-            self._ensure_initialized()
+            self._ensure_initialized(force=force, now=now)
             with self._connect(write=True) as conn:
                 if bots_batch:
                     conn.executemany(

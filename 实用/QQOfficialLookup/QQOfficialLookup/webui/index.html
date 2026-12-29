@@ -1744,7 +1744,9 @@
     indexStats: null,
     refreshStatus: null,
     refreshPollTimer: null,
+    refreshPollInFlight: false,
     pendingSearchAfterRefresh: false,
+    settingsFormsSynced: false,
     unionStats: null,
     settings: null,
     onlineBots: [],
@@ -2248,6 +2250,7 @@
   // ---------- 候选详情与抽屉 ----------
 
   async function openCandidateDetail(pcHash) {
+    const reqSourceId = state.sourceId;
     state.selectedPcHash = pcHash;
     state.lastOdc = null;
     state.lastSameCode = null;
@@ -2264,12 +2267,15 @@
 
     try {
       const detail = await sendEvent('QQOfficialLookup_CardDetail', {
-        source_id: state.sourceId,
+        source_id: reqSourceId,
         pc_hash: pcHash,
       });
+      // 防止连续点选候选或切换数据源后，先发后至的旧回包覆盖当前详情。
+      if (state.selectedPcHash !== pcHash || state.sourceId !== reqSourceId) return;
       state.selectedDetail = detail;
       renderDetailInto(targetBox, detail);
     } catch (err) {
+      if (state.selectedPcHash !== pcHash || state.sourceId !== reqSourceId) return;
       targetBox.textContent = '';
       targetBox.appendChild(el('div', { className: 'empty-state', text: `加载失败：${err.message}` }));
     }
@@ -2416,13 +2422,15 @@
       onClick: async () => {
         sameBtn.disabled = true;
         try {
-          state.lastSameCode = await sendEvent('QQOfficialLookup_GenerateSameCode', {
+          const sameCode = await sendEvent('QQOfficialLookup_GenerateSameCode', {
             source_id: state.sourceId,
             pc_hash: detail.pc_hash,
             bot_hash: primaryBotHash,
             user_id: openid,
             platform,
           });
+          if (state.selectedPcHash !== detail.pc_hash) return;
+          state.lastSameCode = sameCode;
           toast('同骰引继码已生成', 'ok');
           renderDetailInto(container, detail);
         } catch (err) {
@@ -2593,7 +2601,7 @@
 
   async function runGenerateOdc(container, detail, cardNames, botHash, openid, platform) {
     try {
-      state.lastOdc = await sendEvent('QQOfficialLookup_GenerateOdcCode', {
+      const odc = await sendEvent('QQOfficialLookup_GenerateOdcCode', {
         source_id: state.sourceId,
         pc_hash: detail.pc_hash,
         card_names: cardNames,
@@ -2601,6 +2609,8 @@
         user_id: openid,
         platform,
       });
+      if (state.selectedPcHash !== detail.pc_hash) return;
+      state.lastOdc = odc;
       toast(`已生成 ${state.lastOdc.part_count} 段 ODC 跨骰数据码`, 'ok');
       renderDetailInto(container, detail);
     } catch (err) {
@@ -2695,6 +2705,16 @@
     body.textContent = '';
     const resolved = res.resolved_union_openids || [];
     title.textContent = `核对结果（共 ${res.total} 条关联账号${resolved.length ? ` · union_openid: ${resolved.join(', ')}` : ''}）`;
+    if (res.index_building) {
+      body.appendChild(
+        el('div', {
+          className: 'hint-banner',
+          text: '检索索引正在后台首次构建中，当前人物卡数量暂未统计；构建完成后请重新点击「双向核对」刷新卡数。',
+        }),
+      );
+      startRefreshPolling();
+      toast('检索索引正在后台首次构建，完成后可重新核对人物卡数量', 'info');
+    }
     if (!res.items || !res.items.length) {
       body.appendChild(el('div', { className: 'empty-state', text: '未查到关联的 union_openid / openid 记录。注意：跨开发主体的官 Bot 不会共享 union_openid。' }));
       return;
@@ -2751,7 +2771,7 @@
 
   // ---------- 数据源与维护设置页 ----------
 
-  function renderSettingsView() {
+  function renderMaintenanceStats() {
     const cards = $('maint-stat-cards');
     cards.textContent = '';
     const idx = state.indexStats || {};
@@ -2774,6 +2794,24 @@
       );
     }
 
+    const knownBox = $('known-bots-list');
+    knownBox.textContent = '';
+    const entries = Object.entries(state.botAppids || {});
+    if (!entries.length) {
+      knownBox.appendChild(el('span', { className: 'muted-note', text: '暂无自动识别记录' }));
+    } else {
+      for (const [bh, info] of entries) {
+        knownBox.appendChild(
+          el('span', {
+            className: 'chip mono',
+            text: `${bh.slice(0, 10)}... → ${info.appid} (${info.source})`,
+          }),
+        );
+      }
+    }
+  }
+
+  function renderSettingsForms() {
     const st = state.settings || {};
     $('s-capture').checked = st.capture_enabled !== false;
     $('s-max-records').value = st.max_records ?? 100000;
@@ -2799,21 +2837,13 @@
         addAppidRow({ bot_hash: bh, appid: info.appid || '', remark: info.remark || '' });
       }
     }
+    state.settingsFormsSynced = true;
+  }
 
-    const knownBox = $('known-bots-list');
-    knownBox.textContent = '';
-    const entries = Object.entries(state.botAppids || {});
-    if (!entries.length) {
-      knownBox.appendChild(el('span', { className: 'muted-note', text: '暂无自动识别记录' }));
-    } else {
-      for (const [bh, info] of entries) {
-        knownBox.appendChild(
-          el('span', {
-            className: 'chip mono',
-            text: `${bh.slice(0, 10)}... → ${info.appid} (${info.source})`,
-          }),
-        );
-      }
+  function renderSettingsView({ syncForms = false } = {}) {
+    renderMaintenanceStats();
+    if (syncForms || !state.settingsFormsSynced) {
+      renderSettingsForms();
     }
   }
 
@@ -2865,7 +2895,7 @@
       if (res.sources) state.sources = res.sources;
       if (res.bot_appids) state.botAppids = res.bot_appids;
       renderHeaderAndStats();
-      renderSettingsView();
+      renderSettingsView({ syncForms: true });
       toast(okMsg, 'ok');
     } catch (err) {
       toast(err.message, 'err');
@@ -3220,9 +3250,10 @@
 
   // ---------- 初始化与事件绑定 ----------
 
-  async function bootstrap(sourceId = state.sourceId) {
+  async function bootstrap(sourceId = state.sourceId, { syncForms = false } = {}) {
     try {
       const data = await sendEvent('QQOfficialLookup_Bootstrap', { source_id: sourceId });
+      if (state.sourceId && sourceId && state.sourceId !== sourceId) return;
       state.version = data.version || '1.0.0';
       state.sourceId = data.source_id || 'live';
       state.sources = data.sources || [];
@@ -3234,9 +3265,13 @@
       state.botAppids = data.bot_appids || {};
       state.corePortAvailable = Boolean(data.core_port_available);
       renderHeaderAndStats();
-      renderSettingsView();
+      renderSettingsView({ syncForms });
       if (state.refreshStatus && state.refreshStatus.running) {
         startRefreshPolling();
+      } else {
+        $('btn-quick-refresh').disabled = false;
+        $('btn-idx-inc').disabled = false;
+        $('btn-idx-full').disabled = false;
       }
     } catch (err) {
       $('status-metrics').textContent = '';
@@ -3250,18 +3285,22 @@
       clearInterval(state.refreshPollTimer);
       state.refreshPollTimer = null;
     }
+    state.refreshPollInFlight = false;
   }
 
   function startRefreshPolling() {
     if (state.refreshPollTimer) return;
     state.refreshPollTimer = setInterval(async () => {
-      if (!pageVisible || window.parent === window) return;
+      if (!pageVisible || window.parent === window || state.refreshPollInFlight) return;
+      const pollSourceId = state.sourceId;
+      state.refreshPollInFlight = true;
       try {
-        const st = await sendEvent('QQOfficialLookup_RefreshStatus', { source_id: state.sourceId }, 15000);
+        const st = await sendEvent('QQOfficialLookup_RefreshStatus', { source_id: pollSourceId }, 15000);
+        if (state.sourceId !== pollSourceId) return;
         state.refreshStatus = st;
         if (st.stats) state.indexStats = st.stats;
         renderHeaderAndStats();
-        renderSettingsView();
+        renderMaintenanceStats();
         if (!st.running) {
           stopRefreshPolling();
           $('btn-quick-refresh').disabled = false;
@@ -3281,7 +3320,10 @@
             }
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        state.refreshPollInFlight = false;
+      }
     }, 1200);
   }
 
@@ -3319,13 +3361,20 @@
     $('btn-quick-refresh').addEventListener('click', () => refreshIndex(false));
 
     $('source-select').addEventListener('change', async (e) => {
+      stopRefreshPolling();
+      state.pendingSearchAfterRefresh = false;
       state.sourceId = e.target.value;
       state.items = [];
       state.total = 0;
       state.selectedPcHash = '';
       state.selectedDetail = null;
+      state.lastOdc = null;
+      state.lastSameCode = null;
       state.avatarResults = {};
-      await bootstrap(state.sourceId);
+      $('btn-quick-refresh').disabled = false;
+      $('btn-idx-inc').disabled = false;
+      $('btn-idx-full').disabled = false;
+      await bootstrap(state.sourceId, { syncForms: true });
       renderResultsList();
       $('desktop-detail-body').textContent = '';
       $('desktop-detail-body').appendChild(el('div', { className: 'empty-state', text: '已切换数据源，请点击「开始反查」或「刷新索引」。' }));
@@ -3472,7 +3521,7 @@
 
   bindEvents();
   syncAvatarTargetUI();
-  bootstrap('live');
+  bootstrap('live', { syncForms: true });
 })();
   </script>
 </body>
