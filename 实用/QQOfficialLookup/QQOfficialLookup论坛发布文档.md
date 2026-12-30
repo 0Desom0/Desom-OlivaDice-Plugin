@@ -37,6 +37,11 @@ QQ 官方机器人一旦被封禁或更换新 Bot，玩家在新官 Bot 里的 `
 
 ## 下载
 
+插件已上架 OlivOS 插件市场，安装和更新请前往插件市场详情页（本帖不提供文件上传下载）：
+
+- 主站：https://plugin.olivos.run/#/plugin/QQOfficialLookup
+- 备用站（中国大陆）：https://plugins.olivos.run/#/plugin/QQOfficialLookup
+
 ---
 
 ## 安装
