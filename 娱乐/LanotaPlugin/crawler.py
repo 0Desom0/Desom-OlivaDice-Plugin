@@ -1009,6 +1009,12 @@ def fetch_song_cover_sources(session, song: dict[str, Any]) -> list[dict[str, An
     return result[:2]
 
 
+def _cover_download_headers() -> dict[str, str]:
+    """Wikia 静态图床（static.wikia.nocookie.net）校验 Referer，缺失会返回 403。"""
+    base = str(getattr(config, 'api_base_url', '') or 'https://lanota.fandom.com').rstrip('/')
+    return {'Referer': f'{base}/'}
+
+
 def download_cover_file(
     session,
     song: dict[str, Any],
@@ -1023,7 +1029,12 @@ def download_cover_file(
     if not image_url or not mime_type.startswith('image/'):
         return ''
 
-    response = session.get(image_url, stream=True, timeout=config.cover_download_timeout_seconds)
+    response = session.get(
+        image_url,
+        stream=True,
+        headers=_cover_download_headers(),
+        timeout=config.cover_download_timeout_seconds,
+    )
     response.raise_for_status()
     content_type = str(response.headers.get('Content-Type', mime_type)).split(';', 1)[0].strip().lower()
     if not content_type.startswith('image/'):
@@ -1117,7 +1128,11 @@ def ensure_song_covers(song: dict[str, Any], force: bool = False) -> list[str]:
                     }
                     save_cover_index(index_data)
             return prepare_cover_paths_for_display(paths)
-    except Exception:
+    except Exception as exception_object:
+        utils.debug_log(
+            None,
+            f'曲绘按需下载失败（{song.get("chapter", "")}）：{type(exception_object).__name__}: {exception_object}',
+        )
         return []
 
 
@@ -1329,7 +1344,11 @@ def run_cover_update(force: bool = False, progress_callback=None) -> dict[str, A
                     }
                 )
             return song, file_entries
-        except Exception:
+        except Exception as exception_object:
+            utils.debug_log(
+                None,
+                f'曲绘批量下载失败（{song.get("chapter", "")}）：{type(exception_object).__name__}: {exception_object}',
+            )
             return song, []
 
     pending_index_updates: dict[str, Any] = {}

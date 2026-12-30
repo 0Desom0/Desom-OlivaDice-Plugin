@@ -663,18 +663,6 @@
       if (!sheet.querySelector(':scope > .ln-atmosphere')) {
         sheet.prepend(buildAtmosphere());
       }
-      if (!sheet.querySelector(':scope > .ln-spine-l')) {
-        const left = document.createElement('span');
-        left.className = 'ln-spine ln-spine-l';
-        left.setAttribute('aria-hidden', 'true');
-        sheet.append(left);
-      }
-      if (!sheet.querySelector(':scope > .ln-spine-r')) {
-        const right = document.createElement('span');
-        right.className = 'ln-spine ln-spine-r';
-        right.setAttribute('aria-hidden', 'true');
-        sheet.append(right);
-      }
     }
     decorate(document);
   }

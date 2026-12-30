@@ -59,9 +59,9 @@ _render_semaphore = threading.Semaphore(2)
 _PAGE_KINDS = ('time', 'table', 'notes', 'report', 'ritmo')
 _PAGE_LIMIT = 60
 _SONG_CARD_CACHE_LIMIT = 120
-# 调律诗篇长页含棉纸纹理与墨框，冷启动 headless 截图与裁底实测约 5~10 秒；
-# 单页上限放到 16 秒（完成后立即返回，不空等），多页总预算在 pages.send 里另算。
-_PAGE_TIMEOUT = 16.0
+# 调律诗篇长页含棉纸纹理与墨框，本机多实例负载下冷渲染实测约 4~13 秒且有尖峰；
+# 单页上限放到 20 秒（完成后立即返回，不空等）避免误回退文字图，多页总预算在 pages.send 里另算。
+_PAGE_TIMEOUT = 20.0
 _page_cache_lock = threading.Lock()
 _page_pending: dict[Path, Future] = {}
 _song_card_cache_lock = threading.Lock()
@@ -183,7 +183,7 @@ def _load_ln_theme_assets() -> tuple[str, str]:
 
 _ln_theme_css, _ln_theme_js = _load_ln_theme_assets()
 # 主题/版式变更时递增，避免重载插件后复用旧样式的本地图片缓存。
-TEMPLATE_STYLE_STAMP = 'ln-tune-light-v2'
+TEMPLATE_STYLE_STAMP = 'ln-tune-light-v3'
 
 
 def _get_http_session():
@@ -1175,7 +1175,7 @@ def _crop_song_image(image, scale_factor: float):
     bounding_box = difference.point(_CROP_LUT_3).getbbox()
     if not bounding_box:
         return image, False
-    bottom_padding = max(8, int(round(10.5 * scale_factor)))
+    bottom_padding = 0
     target_bottom = min(image.height, bounding_box[3] + bottom_padding)
     if target_bottom < image.height - 4:
         return image.crop((0, 0, image.width, target_bottom)), True
@@ -1442,7 +1442,7 @@ def _render_card(
                 continue
             if returncode == 0 and output_path.exists() and output_path.stat().st_size >= 1000:
                 if page_path is not None:
-                    _trim_page_bottom(output_path, padding=max(8, int(round(12.5 * scale_factor))))
+                    _trim_page_bottom(output_path, padding=0)
                     succeeded = True
                     return str(page_path)
                 final_path = _compress_rendered_card(
@@ -1593,29 +1593,28 @@ def _page_height(kind: str, data: dict[str, Any]) -> int:
         return f"{row.get('name', '')} #{row.get('id', '')} {row.get('chapter') or ''}"
 
     rows = data.get('rows', []) or []
-    chrome = 275
     if kind == 'time':
         if data.get('mode') == 'all':
-            body = sum(29 + 20 * max(0, lines(row_text(row), 16) - 1) for row in rows)
-            height = chrome + 115 + (body * 1.14) / 2 + 70
+            body = sum(29 + 20 * max(0, lines(row_text(row), 21) - 1) for row in rows)
+            height = (295 + body / 2) * 1.14
         else:
             def time_height(entries):
-                return 105 + sum(29 + 20 * max(0, lines(row_text(row), 14) - 1) for row in entries[:30]) + 30
+                return sum(29 + 20 * max(0, lines(row_text(row), 20) - 1) for row in entries[:30])
 
-            height = chrome + max(time_height(data.get('long') or []), time_height(data.get('short') or [])) + 30
+            height = (245 + max(time_height(data.get('long') or []), time_height(data.get('short') or []))) * 1.14
     elif kind == 'table':
         cols = _table_effective_columns(data)
         tiers = data.get('tiers') or [{'rows': rows}]
         tallest = _table_tallest_column_estimate(tiers, data.get('groupBy') != 'level', cols)
-        height = chrome + tallest * 1.18 + 80
+        height = (tallest + 140) * 1.14
     elif kind == 'ritmo':
-        height = 660
+        height = 580
     elif kind == 'notes':
-        body = sum(29 + 20 * max(0, lines(row_text(row), 13) - 1) for row in rows[:50])
-        height = chrome + 110 + (body * 1.15) / 2 + 80
+        body = sum(29 + 20 * max(0, lines(row_text(row), 19) - 1) for row in rows[:50])
+        height = (225 + body / 2) * 1.14
     else:
-        height = (chrome + 130 + 40 * max(0, lines(data.get('title', ''), 22) - 1)
-                  + sum(38 + 22 * max(0, lines(row, 42) - 1) for row in rows[:40]) + 60)
+        height = (535 + 40 * max(0, lines(data.get('title', ''), 22) - 1)
+                  + sum(38 + 22 * max(0, lines(row, 42) - 1) for row in rows[:40]))
     return max(360, min(12000, int(math.ceil(height))))
 
 

@@ -433,7 +433,7 @@ class B30RenderTest(unittest.TestCase):
         html = portal._template_html({'_portal_region': 'global'}, 'b30')
         self.assertIn("wrapper.classList.add('difficulty-accent')", html)
         self.assertNotIn('data.accurate || (hasRuntimeData && !overflowEntries.length)', html)
-        self.assertIn('width: min(1216px, 100%)', html)
+        self.assertIn('width: 100%', html)
         self.assertIn('width: 190px', html)
         self.assertIn('white-space: normal', html)
         self.assertIn('background-size: auto 100%', html)
