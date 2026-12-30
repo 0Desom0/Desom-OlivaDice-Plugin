@@ -527,7 +527,7 @@ def test_bridge_chunked_upload_download_and_menu_set_block(tmp_path: Path):
     assert replies[0][0] == 'webui'
     assert replies[0][1] == 'r-async'
     assert replies[0][2]['ok'] is True
-    assert replies[0][2]['result']['version'] == '1.0.1'
+    assert replies[0][2]['result']['version'] == '1.0.2'
 
 
 def test_real_user_samples_if_present():

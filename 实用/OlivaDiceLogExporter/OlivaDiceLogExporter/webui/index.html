@@ -721,11 +721,16 @@
             <div class="field">
               <label for="q-sort">排序方式</label>
               <select id="q-sort" class="input">
-                <option value="last_time:desc">最近记录优先</option>
-                <option value="first_time:asc">最早记录优先</option>
-                <option value="active_lines:desc">消息数最多</option>
+                <option value="last_time:desc">最近记录最晚</option>
+                <option value="last_time:asc">最近记录最早</option>
+                <option value="first_time:asc">记录时段最早</option>
+                <option value="first_time:desc">记录时段最晚</option>
+                <option value="log_name:asc">名称 A-Z</option>
+                <option value="log_name:desc">名称 Z-A</option>
+                <option value="active_lines:desc">规模最多</option>
+                <option value="active_lines:asc">规模最少</option>
                 <option value="duration_sec:desc">时长最长</option>
-                <option value="log_name:asc">日志名 A-Z</option>
+                <option value="duration_sec:asc">时长最短</option>
               </select>
             </div>
           </div>
@@ -739,6 +744,15 @@
             <button type="button" class="chip" data-span="3m">近 3 个月</button>
             <button type="button" class="chip" data-span="year">今年</button>
             <span id="parsed-range-hint" class="mono" style="font-size:11.5px;color:var(--muted-fg);margin-left:auto;"></span>
+          </div>
+
+          <div class="chip-row" id="quick-sort-row" style="margin-top:8px;">
+            <span style="font-size:12px;color:var(--muted-fg);">快捷排序：</span>
+            <button type="button" class="chip" data-sort-field="log_name" data-default-order="asc" title="按日志名称排序，再次点击切换 A-Z / Z-A">名称</button>
+            <button type="button" class="chip" data-sort-field="first_time" data-default-order="asc" title="按记录时段（开始时间）排序，再次点击切换最早 / 最晚">记录时段</button>
+            <button type="button" class="chip active" data-sort-field="last_time" data-default-order="desc" title="按最近记录时间排序，再次点击切换最晚 / 最早">最近记录 ↓</button>
+            <button type="button" class="chip" data-sort-field="active_lines" data-default-order="desc" title="按消息规模排序，再次点击切换最多 / 最少">规模</button>
+            <button type="button" class="chip" data-sort-field="duration_sec" data-default-order="desc" title="按持续时长排序，再次点击切换最长 / 最短">时长</button>
           </div>
         </div>
 
@@ -3033,15 +3047,61 @@
       ['q-name', 'q-uuid', 'q-time-range', 'q-time-start', 'q-time-end', 'q-group'].forEach((id) => {
         $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(1, false); });
       });
+      const QUICK_SORT_META = {
+        log_name: { label: '名称', asc: 'A-Z', desc: 'Z-A' },
+        first_time: { label: '记录时段', asc: '最早', desc: '最晚' },
+        last_time: { label: '最近记录', asc: '最早', desc: '最晚' },
+        active_lines: { label: '规模', asc: '最少', desc: '最多' },
+        duration_sec: { label: '时长', asc: '最短', desc: '最长' },
+      };
+
+      function syncQuickSortChips() {
+        const parts = ($('q-sort').value || 'last_time:desc').split(':');
+        const curField = parts[0] || 'last_time';
+        const curOrder = (parts[1] || 'desc').toLowerCase() === 'asc' ? 'asc' : 'desc';
+        document.querySelectorAll('[data-sort-field]').forEach((btn) => {
+          const field = btn.dataset.sortField;
+          const meta = QUICK_SORT_META[field];
+          if (!meta) return;
+          const isActive = field === curField;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+          if (isActive) {
+            const arrow = curOrder === 'asc' ? '↑' : '↓';
+            btn.textContent = meta.label + ' ' + arrow + ' ' + meta[curOrder];
+          } else {
+            btn.textContent = meta.label;
+          }
+        });
+      }
+
       ['q-has-trpg', 'q-has-status', 'q-sort'].forEach((id) => {
-        $(id).addEventListener('change', () => runSearch(1, false));
+        $(id).addEventListener('change', () => {
+          if (id === 'q-sort') syncQuickSortChips();
+          runSearch(1, false);
+        });
       });
+      document.querySelectorAll('[data-sort-field]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const field = btn.dataset.sortField;
+          const defaultOrder = btn.dataset.defaultOrder === 'asc' ? 'asc' : 'desc';
+          const parts = ($('q-sort').value || 'last_time:desc').split(':');
+          const curField = parts[0] || 'last_time';
+          const curOrder = (parts[1] || 'desc').toLowerCase() === 'asc' ? 'asc' : 'desc';
+          const nextOrder = (field === curField) ? (curOrder === 'asc' ? 'desc' : 'asc') : defaultOrder;
+          $('q-sort').value = field + ':' + nextOrder;
+          syncQuickSortChips();
+          runSearch(1, false);
+        });
+      });
+      syncQuickSortChips();
       $('btn-toggle-adv').addEventListener('click', () => $('search-adv-box').classList.toggle('collapsed-mobile'));
       $('btn-reset-search').addEventListener('click', () => {
         ['q-name', 'q-uuid', 'q-time-range', 'q-time-start', 'q-time-end', 'q-group'].forEach((id) => { $(id).value = ''; });
         $('q-has-trpg').value = 'all';
         $('q-has-status').value = 'all';
         $('q-sort').value = 'last_time:desc';
+        syncQuickSortChips();
         applyTimePreset('all');
       });
       document.querySelectorAll('[data-span]').forEach((btn) => {
