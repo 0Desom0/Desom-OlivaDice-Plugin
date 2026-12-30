@@ -1,13 +1,15 @@
 # -*- encoding: utf-8 -*-
 """Lanota 曲库业务逻辑与图片渲染。"""
 
+import copy
 import datetime
 import difflib
 import hashlib
 import math
-import random
 import re
+import secrets
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -28,7 +30,31 @@ FONT_SIZE = 24
 PADDING = 30
 LINE_SPACING = 5
 MAX_WIDTH = 800
+IMAGE_CACHE_PROTECT_SECONDS = 60.0
 today_song_lock = threading.RLock()
+
+_song_cache_lock = threading.RLock()
+_song_cache: dict[str, Any] = {'key': None, 'data': None}
+_alias_cache_lock = threading.RLock()
+_alias_cache: dict[str, Any] = {'key': None, 'data': None}
+_table_cache_lock = threading.RLock()
+_table_cache: dict[str, Any] = {'key': None, 'data': None}
+_search_index_lock = threading.RLock()
+_search_index_cache: dict[str, Any] = {'key': None, 'index': None}
+_font_cache_lock = threading.Lock()
+_font_cache: dict[tuple[str, int | None, int], Any] = {}
+_image_cache_lock = threading.Lock()
+
+_SEARCH_NORM_RE = re.compile(r'[^\w\u4e00-\u9fff]+')
+_SEARCH_MAIN_SPLIT_RE = re.compile(r'[（(\[]')
+_WRAP_TOKEN_PATTERN = re.compile(
+    r'(\d+[\+\-\*/=]+\d+|'
+    r"[a-zA-Z_]+(?:'[a-zA-Z_]+)*|"
+    r'\d+|'
+    r'[^\w\s\u4e00-\u9fff]|'
+    r'[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|'
+    r'\s)'
+)
 
 
 category_map = {
@@ -59,31 +85,115 @@ category_name_map = {
 }
 
 
-def load_song_data() -> list[dict[str, Any]]:
-    data = utils.read_json_file(utils.get_song_list_path(), [])
-    if isinstance(data, list):
-        from . import song_sync
-        return song_sync.sanitize_song_markup(data)
-    return []
+def _invalidate_song_related_caches() -> None:
+    with _song_cache_lock:
+        _song_cache['key'] = None
+        _song_cache['data'] = None
+    with _search_index_lock:
+        _search_index_cache['key'] = None
+        _search_index_cache['index'] = None
+
+
+def _invalidate_alias_related_caches() -> None:
+    with _alias_cache_lock:
+        _alias_cache['key'] = None
+        _alias_cache['data'] = None
+    with _search_index_lock:
+        _search_index_cache['key'] = None
+        _search_index_cache['index'] = None
+
+
+def _invalidate_table_cache() -> None:
+    with _table_cache_lock:
+        _table_cache['key'] = None
+        _table_cache['data'] = None
+
+
+def get_song_data_cache_state() -> tuple[tuple[str, int, int] | None, list[dict[str, Any]] | None]:
+    with _song_cache_lock:
+        return _song_cache['key'], _song_cache['data']
+
+
+def get_alias_data_cache_state() -> tuple[tuple[str, int, int] | None, dict[str, list[str]] | None]:
+    with _alias_cache_lock:
+        return _alias_cache['key'], _alias_cache['data']
+
+
+def get_table_data_cache_state() -> tuple[tuple[str, int, int] | None, dict[str, Any] | None]:
+    with _table_cache_lock:
+        return _table_cache['key'], _table_cache['data']
+
+
+def load_song_data(copy_data: bool = False) -> list[dict[str, Any]]:
+    file_path = utils.get_song_list_path()
+    stamp = utils.get_file_stamp(file_path)
+    if stamp is None:
+        return []
+    cache_key = (utils._normalize_path_key(file_path), stamp[0], stamp[1])
+    with _song_cache_lock:
+        if _song_cache['key'] == cache_key and isinstance(_song_cache['data'], list):
+            return copy.deepcopy(_song_cache['data']) if copy_data else _song_cache['data']
+    data = utils.read_json_file_cached(file_path, [])
+    if not isinstance(data, list):
+        return []
+    from . import song_sync
+
+    sanitized = song_sync.sanitize_song_markup(data)
+    with _song_cache_lock:
+        _song_cache['key'] = cache_key
+        _song_cache['data'] = sanitized
+    return copy.deepcopy(sanitized) if copy_data else sanitized
 
 
 def save_song_data(song_data: list[dict[str, Any]]) -> bool:
     from . import song_sync
-    return utils.save_json_file(utils.get_song_list_path(), song_sync.sanitize_song_markup(song_data))
+
+    sanitized = song_sync.sanitize_song_markup(song_data)
+    saved = utils.save_json_file(utils.get_song_list_path(), sanitized)
+    _invalidate_song_related_caches()
+    return saved
 
 
 def load_alias_data() -> dict[str, list[str]]:
-    data = utils.read_json_file(utils.get_song_alias_path(), {})
-    return data if isinstance(data, dict) else {}
+    file_path = utils.get_song_alias_path()
+    stamp = utils.get_file_stamp(file_path)
+    if stamp is None:
+        return {}
+    cache_key = (utils._normalize_path_key(file_path), stamp[0], stamp[1])
+    with _alias_cache_lock:
+        if _alias_cache['key'] == cache_key and isinstance(_alias_cache['data'], dict):
+            return _alias_cache['data']
+    data = utils.read_json_file_cached(file_path, {})
+    if not isinstance(data, dict):
+        return {}
+    with _alias_cache_lock:
+        _alias_cache['key'] = cache_key
+        _alias_cache['data'] = data
+    return data
 
 
 def save_alias_data(alias_data: dict[str, list[str]]) -> bool:
-    return utils.save_json_file(utils.get_song_alias_path(), alias_data)
+    saved = utils.save_json_file(utils.get_song_alias_path(), alias_data)
+    _invalidate_alias_related_caches()
+    return saved
 
 
 def load_table_data() -> dict[str, Any]:
-    data = utils.read_json_file(utils.get_song_table_path(), {})
-    return data if isinstance(data, dict) else {}
+    file_path = utils.get_song_table_path()
+    stamp = utils.get_file_stamp(file_path)
+    if stamp is None:
+        return {}
+    cache_key = (utils._normalize_path_key(file_path), stamp[0], stamp[1])
+    with _table_cache_lock:
+        if _table_cache['key'] == cache_key and isinstance(_table_cache['data'], dict):
+            return _table_cache['data']
+    data = utils.read_json_file_cached(file_path, {})
+    if not isinstance(data, dict):
+        return {}
+    with _table_cache_lock:
+        _table_cache['key'] = cache_key
+        _table_cache['data'] = data
+    return data
 
 
 def convert_excel_table_to_json(excel_path: str | Path, sheet_name: str = 'Sheet1') -> dict[str, dict[str, str]]:
@@ -134,6 +244,7 @@ def import_excel_table_to_song_table() -> tuple[bool, str]:
         return False, f'未从 {excel_path.name} 解析到有效定数数据，请检查表格格式。'
     if not utils.save_json_file(utils.get_song_table_path(), table_data):
         return False, '写入 song_table.json 失败，请检查插件数据目录权限。'
+    _invalidate_table_cache()
 
     chart_count = sum(len(item) for item in table_data.values() if isinstance(item, dict))
     return True, (
@@ -145,13 +256,35 @@ def import_excel_table_to_song_table() -> tuple[bool, str]:
     )
 
 
-def load_user_data(bot_hash: Any = None) -> dict[str, Any]:
-    data = utils.read_json_file(utils.ensure_user_data_file(bot_hash), {})
+def _default_load_user_data(bot_hash: Any = None) -> dict[str, Any]:
+    data = utils.read_json_file(utils.ensure_user_data_file(bot_hash), {}, copy_data=True)
+    return data if isinstance(data, dict) else {}
+
+
+load_user_data = _default_load_user_data
+
+
+def load_user_data_readonly(bot_hash: Any = None) -> dict[str, Any]:
+    """只读读取 UserData 缓存视图；若测试替身覆盖了 load_user_data 则自动回落。"""
+    if load_user_data is not _default_load_user_data:
+        data = load_user_data(bot_hash)
+        return data if isinstance(data, dict) else {}
+    data = utils.read_json_file_cached(utils.ensure_user_data_file(bot_hash), {})
     return data if isinstance(data, dict) else {}
 
 
 def save_user_data(user_data: dict[str, Any], bot_hash: Any = None) -> bool:
     return utils.save_json_file(utils.ensure_user_data_file(bot_hash), user_data)
+
+
+def update_user_data(bot_hash: Any, mutator) -> tuple[bool, Any]:
+    """在按 bot 隔离的锁内对 UserData.json 做原子读-改-写。"""
+    return utils.update_user_data(
+        bot_hash,
+        mutator,
+        loader=load_user_data,
+        saver=save_user_data,
+    )
 
 
 def get_today_seed() -> int:
@@ -164,23 +297,22 @@ def _today_song_start_index(today_seed: int, user_key: str, song_count: int) -> 
 
 
 def get_user_today_song(user_hash: str, bot_hash: Any = None):
-    with today_song_lock:
-        user_data = load_user_data(bot_hash)
-        today_seed = get_today_seed()
-        user_key = str(user_hash)
+    song_data = load_song_data()
+    if not song_data:
+        return None
+    song_by_chapter = {
+        str(song.get('chapter', '')).casefold(): song
+        for song in song_data
+        if str(song.get('chapter', '')).strip()
+    }
+    today_seed = get_today_seed()
+    user_key = str(user_hash)
+
+    def _assign_today(user_data: dict[str, Any]) -> tuple[bool, Any]:
         user_info = user_data.get(user_key)
         if not isinstance(user_info, dict):
             user_info = {}
             user_data[user_key] = user_info
-
-        song_data = load_song_data()
-        if not song_data:
-            return None
-        song_by_chapter = {
-            str(song.get('chapter', '')).casefold(): song
-            for song in song_data
-            if str(song.get('chapter', '')).strip()
-        }
 
         cached_chapter = str(user_info.get('today_chapter', '')).casefold()
         if (
@@ -197,7 +329,7 @@ def get_user_today_song(user_hash: str, bot_hash: Any = None):
                 and str(other_info.get('today_chapter', '')).casefold() == cached_chapter
             )
             if not duplicate_owners or user_key == duplicate_owners[0]:
-                return song_by_chapter[cached_chapter]
+                return False, song_by_chapter[cached_chapter]
 
         reserved_chapters = {
             str(other_info.get('today_chapter', '')).casefold()
@@ -219,8 +351,11 @@ def get_user_today_song(user_hash: str, bot_hash: Any = None):
         user_info['today_chapter'] = today_song.get('chapter', '')
         user_info['today_date'] = today_seed
         user_info['today_identity_hash'] = user_key
-        save_user_data(user_data, bot_hash)
-        return today_song
+        return True, today_song
+
+    with today_song_lock:
+        _saved, result_song = update_user_data(bot_hash, _assign_today)
+        return result_song
 
 
 def get_value(value: Any) -> str:
@@ -378,32 +513,149 @@ def get_songs_by_level(song_data: list[dict[str, Any]], level: str) -> list[dict
     ]
 
 
-def calculate_search_score(search_term: str, target_str: str) -> int:
-    """计算规范化模糊匹配分数；0 最相似，1000 最不相似。"""
+def _normalize_search_text(value: Any) -> str:
+    return _SEARCH_NORM_RE.sub('', str(value).casefold())
 
-    def normalize(value: str) -> str:
-        return re.sub(r'[^\w\u4e00-\u9fff]+', '', str(value).casefold())
 
-    query = normalize(search_term)
+def _normalize_search_variants(target_str: Any) -> tuple[str, ...]:
     target_text = str(target_str).strip()
-    target_variants = [normalize(target_text)]
-    main_title = re.split(r'[（(\[]', target_text, maxsplit=1)[0]
-    normalized_main_title = normalize(main_title)
-    if normalized_main_title and normalized_main_title not in target_variants:
-        target_variants.append(normalized_main_title)
-    if not query or not any(target_variants):
-        return 10001
+    full_norm = _normalize_search_text(target_text)
+    if not full_norm:
+        return ()
+    main_title = _SEARCH_MAIN_SPLIT_RE.split(target_text, maxsplit=1)[0]
+    main_norm = _normalize_search_text(main_title)
+    if main_norm and main_norm != full_norm:
+        return (full_norm, main_norm)
+    return (full_norm,)
 
+
+def _best_ratio_for_variants(
+    query: str,
+    target_variants: tuple[str, ...],
+    min_ratio: float = 0.0,
+) -> float:
+    """在保证与 SequenceMatcher + 包含加权结果完全等价的前提下做上界剪枝。"""
+    q_len = len(query)
+    if q_len == 0 or not target_variants:
+        return -1.0
     best_ratio = 0.0
     for target in target_variants:
-        ratio = difflib.SequenceMatcher(None, query, target).ratio()
-        shorter_length = min(len(query), len(target))
-        containment_ratio = shorter_length / max(len(query), len(target))
-        is_meaningful_containment = query in target or (target in query and containment_ratio >= 0.7)
-        if shorter_length >= 3 and is_meaningful_containment:
-            ratio = max(ratio, 0.75 + min(0.25, containment_ratio * 0.25))
-        best_ratio = max(best_ratio, ratio)
-    return round((1 - best_ratio) * 1000)
+        t_len = len(target)
+        if q_len <= t_len:
+            shorter, longer = q_len, t_len
+        else:
+            shorter, longer = t_len, q_len
+        # 先检查包含加权（纯 C 子串匹配），防止短子串被长度上界误剪。
+        ratio = 0.0
+        if shorter >= 3:
+            containment_ratio = shorter / longer
+            if query in target or (containment_ratio >= 0.7 and target in query):
+                ratio = 0.75 + min(0.25, containment_ratio * 0.25)
+        threshold = max(best_ratio, min_ratio, ratio)
+        # 2 * shorter / (q_len + t_len) 等价于 real_quick_ratio()，可避免构造 SequenceMatcher。
+        if (2.0 * shorter / (q_len + t_len)) >= threshold:
+            matcher = difflib.SequenceMatcher(None, query, target)
+            if matcher.quick_ratio() >= threshold:
+                seq_ratio = matcher.ratio()
+                if seq_ratio > ratio:
+                    ratio = seq_ratio
+        if ratio > best_ratio:
+            best_ratio = ratio
+    return best_ratio
+
+
+def calculate_search_score(search_term: str, target_str: str) -> int:
+    """计算规范化模糊匹配分数；0 最相似，1000 最不相似。"""
+    query = _normalize_search_text(search_term)
+    target_variants = _normalize_search_variants(target_str)
+    if not query or not target_variants:
+        return 10001
+    best_ratio = _best_ratio_for_variants(query, target_variants, min_ratio=0.0)
+    return round((1.0 - best_ratio) * 1000)
+
+
+def _build_song_search_index(
+    song_data: list[dict[str, Any]],
+    alias_data: dict[str, list[str]],
+) -> dict[str, Any]:
+    by_chapter: dict[str, list[dict[str, Any]]] = {}
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    by_official_id: dict[str, list[dict[str, Any]]] = {}
+    by_alias: dict[str, list[dict[str, Any]]] = {}
+    by_title: dict[str, list[dict[str, Any]]] = {}
+    fuzzy_corpus: list[tuple[dict[str, Any], tuple[tuple[str, ...], ...]]] = []
+
+    for song in song_data:
+        chapter_key = str(song.get('chapter', '')).lower()
+        if chapter_key:
+            by_chapter.setdefault(chapter_key, []).append(song)
+
+        song_id_key = str(song.get('id', '')).casefold()
+        official_id_key = str(song.get('official_songid', '')).casefold()
+        if song_id_key:
+            by_id.setdefault(song_id_key, []).append(song)
+        if official_id_key:
+            by_official_id.setdefault(official_id_key, []).append(song)
+
+        title_raw = str(song.get('title', ''))
+        title_lower = title_raw.lower()
+        if title_lower:
+            by_title.setdefault(title_lower, []).append(song)
+
+        aliases = alias_data.get(title_raw, [])
+        seen_alias_lower: set[str] = set()
+        variant_groups: list[tuple[str, ...]] = []
+        title_stripped = title_raw.strip()
+        if title_stripped:
+            title_variants = _normalize_search_variants(title_stripped)
+            if title_variants:
+                variant_groups.append(title_variants)
+        for alias in aliases:
+            alias_str = str(alias)
+            alias_lower = alias_str.lower()
+            if alias_lower and alias_lower not in seen_alias_lower:
+                seen_alias_lower.add(alias_lower)
+                by_alias.setdefault(alias_lower, []).append(song)
+            alias_variants = _normalize_search_variants(alias_str.strip())
+            if alias_variants:
+                variant_groups.append(alias_variants)
+        if variant_groups:
+            fuzzy_corpus.append((song, tuple(variant_groups)))
+
+    return {
+        'by_chapter': by_chapter,
+        'by_id': by_id,
+        'by_official_id': by_official_id,
+        'by_alias': by_alias,
+        'by_title': by_title,
+        'fuzzy_corpus': fuzzy_corpus,
+    }
+
+
+def _get_cached_song_search_index(
+    song_data: list[dict[str, Any]],
+    alias_data: dict[str, list[str]],
+) -> dict[str, Any] | None:
+    """仅当输入与文件缓存快照一致时复用预建索引，合成测试列表自动走直通路径。"""
+    song_key, cached_songs = get_song_data_cache_state()
+    if song_key is None or song_data is not cached_songs:
+        return None
+    alias_key, cached_aliases = get_alias_data_cache_state()
+    if alias_data is cached_aliases:
+        effective_alias_key: Any = alias_key
+    elif not alias_data:
+        effective_alias_key = 'empty'
+    else:
+        return None
+    combined_key = (song_key, effective_alias_key)
+    with _search_index_lock:
+        if _search_index_cache['key'] == combined_key and _search_index_cache['index'] is not None:
+            return _search_index_cache['index']
+    built_index = _build_song_search_index(song_data, alias_data)
+    with _search_index_lock:
+        _search_index_cache['key'] = combined_key
+        _search_index_cache['index'] = built_index
+    return built_index
 
 
 def find_song_by_search_term(
@@ -417,14 +669,69 @@ def find_song_by_search_term(
     if not search_text:
         return [], None, 0
 
-    matched_songs = [song for song in song_data if str(song.get('chapter', '')).lower() == search_text.lower()]
+    search_lower = search_text.lower()
+    search_casefold = search_text.casefold()
+    index = _get_cached_song_search_index(song_data, alias_data)
+
+    if index is not None:
+        matched_songs = index['by_chapter'].get(search_lower, [])
+        match_type = '章节号匹配' if matched_songs else None
+
+        if not matched_songs:
+            id_matches = index['by_id'].get(search_casefold, [])
+            official_matches = index['by_official_id'].get(search_casefold, [])
+            if id_matches and official_matches:
+                seen_ids = {id(song) for song in id_matches}
+                matched_songs = [*id_matches, *(song for song in official_matches if id(song) not in seen_ids)]
+            else:
+                matched_songs = id_matches or official_matches
+            match_type = 'ID匹配' if matched_songs else None
+
+        if not matched_songs:
+            matched_songs = index['by_alias'].get(search_lower, [])
+            match_type = '别名匹配' if matched_songs else None
+
+        if not matched_songs:
+            matched_songs = index['by_title'].get(search_lower, [])
+            match_type = '曲名匹配' if matched_songs else None
+
+        if not matched_songs:
+            query = _normalize_search_text(search_text)
+            if query:
+                scored_songs = []
+                global_best_score = 450
+                min_ratio = 0.549
+                for song, variant_groups in index['fuzzy_corpus']:
+                    song_best_ratio = 0.0
+                    for variants in variant_groups:
+                        ratio = _best_ratio_for_variants(query, variants, min_ratio=max(min_ratio, song_best_ratio))
+                        if ratio > song_best_ratio:
+                            song_best_ratio = ratio
+                    if song_best_ratio >= min_ratio:
+                        best_score = round((1.0 - song_best_ratio) * 1000)
+                        if best_score <= 450:
+                            scored_songs.append((best_score, song))
+                            if best_score < global_best_score:
+                                global_best_score = best_score
+                                limit = min(450, global_best_score + 150)
+                                min_ratio = max(0.549, (1000 - limit - 1) / 1000.0)
+                scored_songs.sort(key=lambda item: item[0])
+                if scored_songs:
+                    score_limit = min(450, scored_songs[0][0] + 150)
+                    matched_songs = [song for score, song in scored_songs if score <= score_limit]
+                    match_type = '打分制模糊搜索' if matched_songs else None
+
+        total_count = len(matched_songs)
+        return list(matched_songs[:max_display]), match_type, total_count
+
+    matched_songs = [song for song in song_data if str(song.get('chapter', '')).lower() == search_lower]
     match_type = '章节号匹配' if matched_songs else None
 
     if not matched_songs:
         matched_songs = [
             song
             for song in song_data
-            if search_text.casefold()
+            if search_casefold
             in {
                 str(song.get('id', '')).casefold(),
                 str(song.get('official_songid', '')).casefold(),
@@ -436,49 +743,55 @@ def find_song_by_search_term(
         alias_matches = []
         for song in song_data:
             aliases = alias_data.get(str(song.get('title')), [])
-            if search_text.lower() in [str(alias).lower() for alias in aliases]:
+            if any(search_lower == str(alias).lower() for alias in aliases):
                 alias_matches.append(song)
         matched_songs = alias_matches
         match_type = '别名匹配' if matched_songs else None
 
     if not matched_songs:
-        matched_songs = [song for song in song_data if str(song.get('title', '')).lower() == search_text.lower()]
+        matched_songs = [song for song in song_data if str(song.get('title', '')).lower() == search_lower]
         match_type = '曲名匹配' if matched_songs else None
 
     if not matched_songs:
-        # 改进：使用打分制的模糊搜索，而不是简单的字符串包含
-        scored_songs = []
+        query = _normalize_search_text(search_text)
+        if query:
+            scored_songs = []
+            global_best_score = 450
+            min_ratio = 0.549
+            for song in song_data:
+                song_best_ratio = 0.0
+                title = str(song.get('title', '')).strip()
+                if title:
+                    title_variants = _normalize_search_variants(title)
+                    if title_variants:
+                        ratio = _best_ratio_for_variants(
+                            query, title_variants, min_ratio=max(min_ratio, song_best_ratio),
+                        )
+                        if ratio > song_best_ratio:
+                            song_best_ratio = ratio
+                aliases = alias_data.get(str(song.get('title')), [])
+                for alias in aliases:
+                    alias_variants = _normalize_search_variants(str(alias).strip())
+                    if alias_variants:
+                        ratio = _best_ratio_for_variants(
+                            query, alias_variants, min_ratio=max(min_ratio, song_best_ratio),
+                        )
+                        if ratio > song_best_ratio:
+                            song_best_ratio = ratio
+                if song_best_ratio >= min_ratio:
+                    best_score = round((1.0 - song_best_ratio) * 1000)
+                    if best_score <= 450:
+                        scored_songs.append((best_score, song))
+                        if best_score < global_best_score:
+                            global_best_score = best_score
+                            limit = min(450, global_best_score + 150)
+                            min_ratio = max(0.549, (1000 - limit - 1) / 1000.0)
 
-        # 为每首歌计算标题和别名的最佳匹配分数
-        for song in song_data:
-            best_score = 10001
-            search_source = None
-
-            # 检查标题匹配
-            title = str(song.get('title', '')).strip()
-            if title:
-                title_score = calculate_search_score(search_text, title)
-                if title_score < best_score:
-                    best_score = title_score
-                    search_source = f'曲名({title})'
-
-            # 检查别名匹配
-            aliases = alias_data.get(str(song.get('title')), [])
-            for alias in aliases:
-                alias_score = calculate_search_score(search_text, str(alias).strip())
-                if alias_score < best_score:
-                    best_score = alias_score
-                    search_source = f'别名({alias})'
-
-            if best_score <= 450:
-                scored_songs.append((best_score, song, search_source))
-
-        scored_songs.sort(key=lambda x: x[0])
-        if scored_songs:
-            score_limit = min(450, scored_songs[0][0] + 150)
-            scored_songs = [item for item in scored_songs if item[0] <= score_limit]
-        matched_songs = [song for _, song, _ in scored_songs]
-        match_type = '打分制模糊搜索' if matched_songs else None
+            scored_songs.sort(key=lambda item: item[0])
+            if scored_songs:
+                score_limit = min(450, scored_songs[0][0] + 150)
+                matched_songs = [song for score, song in scored_songs if score <= score_limit]
+                match_type = '打分制模糊搜索' if matched_songs else None
 
     total_count = len(matched_songs)
     return matched_songs[:max_display], match_type, total_count
@@ -503,36 +816,39 @@ def find_artist_by_search_term(search_term: str, song_data: list[dict[str, Any]]
 
     # 如果精确匹配失败，使用打分制模糊搜索
     if not matched:
-        scored_artists = []
-        for artist in artists:
-            score = calculate_search_score(search_term, artist)
-            if score <= 450:
-                scored_artists.append((score, artist))
+        query = _normalize_search_text(search_term)
+        if query:
+            scored_artists = []
+            global_best_score = 450
+            min_ratio = 0.549
+            for artist in artists:
+                variants = _normalize_search_variants(artist)
+                if not variants:
+                    continue
+                ratio = _best_ratio_for_variants(query, variants, min_ratio=min_ratio)
+                if ratio >= min_ratio:
+                    score = round((1.0 - ratio) * 1000)
+                    if score <= 450:
+                        scored_artists.append((score, artist))
+                        if score < global_best_score:
+                            global_best_score = score
+                            limit = min(450, global_best_score + 150)
+                            min_ratio = max(0.549, (1000 - limit - 1) / 1000.0)
 
-        scored_artists.sort(key=lambda x: x[0])
-        if scored_artists:
-            score_limit = min(450, scored_artists[0][0] + 150)
-            scored_artists = [item for item in scored_artists if item[0] <= score_limit]
-        matched = [artist for _, artist in scored_artists]
-        match_type = '曲师打分制模糊匹配' if matched else None
+            scored_artists.sort(key=lambda x: x[0])
+            if scored_artists:
+                score_limit = min(450, scored_artists[0][0] + 150)
+                scored_artists = [item for item in scored_artists if item[0] <= score_limit]
+            matched = [artist for _, artist in scored_artists]
+            match_type = '曲师打分制模糊匹配' if matched else None
 
     return matched[:max_display], match_type, len(matched)
 
 
 def random_index(max_index: int) -> int:
-    try:
-        import requests
-
-        url = (
-            'https://www.random.org/integers/'
-            f'?num=1&min=0&max={max_index}&col=1&base=10&format=plain&rnd=new'
-        )
-        response = requests.get(url, timeout=5)
-        if response.status_code == 200:
-            return int(response.text.strip())
-    except Exception:
-        pass
-    return random.randint(0, max_index)
+    if max_index <= 0:
+        return 0
+    return secrets.randbelow(max_index + 1)
 
 
 def parse_color(value: str):
@@ -543,7 +859,7 @@ def parse_color(value: str):
 
 
 def get_user_bg_color(user_id: str, bot_hash: Any = None):
-    user_info = load_user_data(bot_hash).get(str(user_id), {})
+    user_info = load_user_data_readonly(bot_hash).get(str(user_id), {})
     color = parse_color(user_info.get('bg_color', ''))
     return color or DEFAULT_BG_COLOR
 
@@ -552,28 +868,35 @@ def is_dark_color(color) -> bool:
     return (0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]) < 128
 
 
-def get_font():
+def get_font(size: int = FONT_SIZE):
     if not PIL_AVAILABLE:
         return None
     font_path = utils.get_font_path()
+    norm_path = utils._normalize_path_key(font_path)
+    stamp = utils.get_file_stamp(font_path)
+    mtime_ns = stamp[0] if stamp is not None else None
+    cache_key = (norm_path, mtime_ns, int(size))
+    with _font_cache_lock:
+        cached = _font_cache.get(cache_key)
+        if cached is not None:
+            return cached
+    loaded_font = None
     try:
-        if Path(font_path).exists():
-            return ImageFont.truetype(font_path, FONT_SIZE)
+        if stamp is not None:
+            loaded_font = ImageFont.truetype(font_path, int(size))
     except Exception:
-        pass
-    return ImageFont.load_default()
+        loaded_font = None
+    if loaded_font is None:
+        loaded_font = ImageFont.load_default()
+    with _font_cache_lock:
+        if len(_font_cache) >= 16:
+            _font_cache.pop(next(iter(_font_cache)), None)
+        _font_cache[cache_key] = loaded_font
+    return loaded_font
 
 
 def wrap_text(text: str, max_chars: int = 20) -> list[str]:
     lines = []
-    token_pattern = re.compile(
-        r'(\d+[\+\-\*/=]+\d+|'
-        r"[a-zA-Z_]+(?:'[a-zA-Z_]+)*|"
-        r'\d+|'
-        r'[^\w\s\u4e00-\u9fff]|'
-        r'[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]|'
-        r'\s)'
-    )
 
     for paragraph in str(text).split('\n'):
         if not paragraph.strip():
@@ -582,7 +905,7 @@ def wrap_text(text: str, max_chars: int = 20) -> list[str]:
 
         token_list = []
         last_end = 0
-        for match in token_pattern.finditer(paragraph):
+        for match in _WRAP_TOKEN_PATTERN.finditer(paragraph):
             if match.start() > last_end:
                 token_list.extend(list(paragraph[last_end:match.start()]))
             token_list.append(match.group())
@@ -706,19 +1029,36 @@ def get_line_size(draw, line: str, font) -> tuple[int, int]:
 
 
 def cleanup_image_cache() -> None:
+    if not _image_cache_lock.acquire(blocking=False):
+        return
     try:
-        files = sorted(
-            (
-                item
-                for item in Path(utils.get_generate_image_dir()).glob('lanota_*')
-                if item.suffix.casefold() in {'.png', '.webp'}
-            ),
-            key=lambda item: item.stat().st_mtime,
-        )
-        for file_path in files[:-config.image_cache_limit]:
-            file_path.unlink()
+        limit = max(0, int(getattr(config, 'image_cache_limit', 0) or 0))
+        now_time = time.time()
+        candidates = []
+        for item in Path(utils.get_generate_image_dir()).glob('lanota_*'):
+            if item.suffix.casefold() not in {'.png', '.webp'}:
+                continue
+            try:
+                mtime = item.stat().st_mtime
+            except OSError:
+                continue
+            candidates.append((mtime, item))
+        candidates.sort(key=lambda pair: pair[0])
+        excess = len(candidates) - limit
+        if excess <= 0:
+            return
+        for mtime, file_path in candidates[:excess]:
+            # 保护 60 秒内刚生成的图片，防止并发上传时被提前删除。
+            if now_time - mtime < IMAGE_CACHE_PROTECT_SECONDS:
+                continue
+            try:
+                file_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     except Exception:
         pass
+    finally:
+        _image_cache_lock.release()
 
 
 def _layout_basic_row(line, y, font, glyphs, kerning):

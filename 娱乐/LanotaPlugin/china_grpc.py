@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import struct
 import threading
+import time
 from typing import Any, Iterator
 
 try:
@@ -163,6 +164,34 @@ def _parse_record_response(data: bytes) -> list[dict[str, Any]]:
     return result
 
 
+def close_channel() -> None:
+    """主动关闭并释放复用的国服备用 gRPC 通道。"""
+    global community_channel
+    with channel_lock:
+        channel = community_channel
+        community_channel = None
+    if channel is not None:
+        try:
+            channel.close()
+        except Exception:
+            pass
+
+
+def _should_reset_channel(exception_object: Exception) -> bool:
+    """仅在传输层异常时重建通道；NOT_FOUND / INVALID_ARGUMENT 等业务错误保留连接。"""
+    if grpc is not None and isinstance(exception_object, grpc.RpcError):
+        try:
+            code = exception_object.code()
+        except Exception:
+            return True
+        return code in {
+            grpc.StatusCode.UNAVAILABLE,
+            grpc.StatusCode.DEADLINE_EXCEEDED,
+            grpc.StatusCode.INTERNAL,
+        }
+    return True
+
+
 def _call(method: str, payload: bytes, timeout: float) -> bytes:
     global community_channel
     if not GRPC_AVAILABLE or grpc is None:
@@ -171,22 +200,28 @@ def _call(method: str, payload: bytes, timeout: float) -> bytes:
         if community_channel is None:
             community_channel = grpc.secure_channel(GRPC_HOST, grpc.ssl_channel_credentials())
         channel = community_channel
+    total_timeout = max(1.0, float(timeout))
+    deadline = time.monotonic() + total_timeout
     try:
-        grpc.channel_ready_future(channel).result(timeout=max(1.0, float(timeout)))
+        grpc.channel_ready_future(channel).result(timeout=total_timeout)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('gRPC 通道就绪后已超出共享超时时间。')
         rpc = channel.unary_unary(
             f'/lanota_services.Community/{method}',
             request_serializer=lambda value: value,
             response_deserializer=lambda value: value,
         )
-        return rpc(payload, timeout=max(1.0, float(timeout)))
+        return rpc(payload, timeout=remaining)
     except Exception as exception_object:
-        with channel_lock:
-            if community_channel is channel:
-                community_channel = None
-                try:
-                    channel.close()
-                except Exception:
-                    pass
+        if _should_reset_channel(exception_object):
+            with channel_lock:
+                if community_channel is channel:
+                    community_channel = None
+                    try:
+                        channel.close()
+                    except Exception:
+                        pass
         if isinstance(exception_object, grpc.RpcError) and exception_object.code() == grpc.StatusCode.NOT_FOUND:
             raise ChinaPlayerNotFoundError('备用 API 没有找到对应的国服玩家。') from exception_object
         raise ChinaGrpcError(f'国服备用 API 请求失败：{exception_object}') from exception_object
@@ -363,6 +398,7 @@ __all__ = [
     'ChinaPlayerNotFoundError',
     'GRPC_AVAILABLE',
     'UNKNOWN',
+    'close_channel',
     'get_compare',
     'get_player',
     'rank_from_score',

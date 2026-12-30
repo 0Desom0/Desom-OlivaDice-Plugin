@@ -762,11 +762,11 @@
       if (hasRuntimeData && !overflowEntries.length) {
         overflow.classList.add('hidden');
       } else {
-      overflowEntries.forEach(entry => document.getElementById('overflow-grid').appendChild(buildCard(entry)));
+        overflowEntries.forEach(entry => document.getElementById('overflow-grid').appendChild(buildCard(entry)));
+      }
       document.fonts.ready.then(() => {
         document.querySelectorAll('.song-title').forEach(fitSongTitle);
       });
-      }
     })();
   </script>
 </body>

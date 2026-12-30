@@ -115,6 +115,17 @@ class MediaWikiClient:
         self.session = requests.Session()
         self.session.headers.update({'User-Agent': USER_AGENT, 'Accept': 'application/json'})
 
+    def close(self) -> None:
+        if self.session is not None:
+            self.session.close()
+
+    def __enter__(self) -> 'MediaWikiClient':
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        self.close()
+        return False
+
     def request(self, method: str = 'GET', **params: Any) -> dict[str, Any]:
         payload = {
             'format': 'json',
@@ -722,101 +733,104 @@ def run_sync(
     """执行一次 Songs 同步，可供 CLI 和 LanotaPlugin 骰主命令共同调用。"""
     preview_dir = Path(output_dir) if output_dir else Path(__file__).resolve().parent
     client = MediaWikiClient(timeout=timeout)
+    try:
 
-    print('正在通过 API 读取 Songs 页面……')
-    old_text, old_revid, base_timestamp, start_timestamp = client.fetch_songs_page()
-    print(f'当前 Songs 修订版本：{old_revid}')
+        print('正在通过 API 读取 Songs 页面……')
+        old_text, old_revid, base_timestamp, start_timestamp = client.fetch_songs_page()
+        print(f'当前 Songs 修订版本：{old_revid}')
 
-    print('正在通过 embeddedin 与 categorymembers API 发现歌曲页……')
-    candidate_titles = client.discover_song_titles()
-    print(f'候选页面：{len(candidate_titles)}')
+        print('正在通过 embeddedin 与 categorymembers API 发现歌曲页……')
+        candidate_titles = client.discover_song_titles()
+        print(f'候选页面：{len(candidate_titles)}')
 
-    print('正在批量读取并校验 {{Song}} 模板……')
-    records: list[SongRecord] = []
-    invalid_pages: list[tuple[str, str]] = []
-    for page in client.fetch_pages(candidate_titles):
-        record, error = parse_song_page(page)
-        if record is None:
-            invalid_pages.append((page.title, error or '未知原因'))
-        else:
-            records.append(record)
-    print(f'字段完整的歌曲页：{len(records)}')
+        print('正在批量读取并校验 {{Song}} 模板……')
+        records: list[SongRecord] = []
+        invalid_pages: list[tuple[str, str]] = []
+        for page in client.fetch_pages(candidate_titles):
+            record, error = parse_song_page(page)
+            if record is None:
+                invalid_pages.append((page.title, error or '未知原因'))
+            else:
+                records.append(record)
+        print(f'字段完整的歌曲页：{len(records)}')
 
-    _, raw_rows, _ = split_songs_table(old_text)
-    existing_rows = [parse_existing_row(row) for row in raw_rows]
-    print('正在通过 API 解析 Songs 现有链接及重定向……')
-    page_ids_by_link = client.resolve_page_ids(row.link_title for row in existing_rows)
+        _, raw_rows, _ = split_songs_table(old_text)
+        existing_rows = [parse_existing_row(row) for row in raw_rows]
+        print('正在通过 API 解析 Songs 现有链接及重定向……')
+        page_ids_by_link = client.resolve_page_ids(row.link_title for row in existing_rows)
 
-    result = build_synced_page(old_text, records, page_ids_by_link, add_only)
-    difference_text = build_difference_text(result, invalid_pages)
-    print_summary(result, invalid_pages, show_details)
-    preview_path, diff_path = write_preview(preview_dir, old_text, result.wikitext)
-    print(f'\n完整预览：{preview_path}')
-    print(f'差异预览：{diff_path}')
+        result = build_synced_page(old_text, records, page_ids_by_link, add_only)
+        difference_text = build_difference_text(result, invalid_pages)
+        print_summary(result, invalid_pages, show_details)
+        preview_path, diff_path = write_preview(preview_dir, old_text, result.wikitext)
+        print(f'\n完整预览：{preview_path}')
+        print(f'差异预览：{diff_path}')
 
-    if result.wikitext == old_text:
-        print('Songs 页面已经与歌曲详情同步，无需编辑。')
-        return {
-            'changed': 0,
-            'added': 0,
-            'invalid': len(invalid_pages),
-            'edited': False,
-            'old_revid': old_revid,
-            'new_revid': old_revid,
-            'preview_path': str(preview_path),
-            'diff_path': str(diff_path),
-            'difference_text': difference_text,
-        }
-    if not apply:
-        print('\n当前是预览模式，没有修改 Wiki。确认差异后使用 --apply。')
+        if result.wikitext == old_text:
+            print('Songs 页面已经与歌曲详情同步，无需编辑。')
+            return {
+                'changed': 0,
+                'added': 0,
+                'invalid': len(invalid_pages),
+                'edited': False,
+                'old_revid': old_revid,
+                'new_revid': old_revid,
+                'preview_path': str(preview_path),
+                'diff_path': str(diff_path),
+                'difference_text': difference_text,
+            }
+        if not apply:
+            print('\n当前是预览模式，没有修改 Wiki。确认差异后使用 --apply。')
+            return {
+                'changed': len(result.changed),
+                'added': len(result.added),
+                'invalid': len(invalid_pages),
+                'edited': False,
+                'old_revid': old_revid,
+                'new_revid': None,
+                'preview_path': str(preview_path),
+                'diff_path': str(diff_path),
+                'difference_text': difference_text,
+            }
+
+        if not username.strip() or not password.strip():
+            raise ValueError('未配置 wiki_sync_username 或 wiki_sync_bot_password')
+        if callable(confirm_callback) and not confirm_callback():
+            print('已取消，没有修改 Wiki。')
+            return {
+                'changed': len(result.changed),
+                'added': len(result.added),
+                'invalid': len(invalid_pages),
+                'edited': False,
+                'cancelled': True,
+                'old_revid': old_revid,
+                'new_revid': None,
+                'preview_path': str(preview_path),
+                'diff_path': str(diff_path),
+                'difference_text': difference_text,
+            }
+
+        client.login(username, password)
+        new_revid = client.edit_songs_page(
+            result.wikitext,
+            summary,
+            base_timestamp,
+            start_timestamp,
+        )
+        print(f'编辑成功，新修订版本：{new_revid}')
         return {
             'changed': len(result.changed),
             'added': len(result.added),
             'invalid': len(invalid_pages),
-            'edited': False,
+            'edited': True,
             'old_revid': old_revid,
-            'new_revid': None,
+            'new_revid': new_revid,
             'preview_path': str(preview_path),
             'diff_path': str(diff_path),
             'difference_text': difference_text,
         }
-
-    if not username.strip() or not password.strip():
-        raise ValueError('未配置 wiki_sync_username 或 wiki_sync_bot_password')
-    if callable(confirm_callback) and not confirm_callback():
-        print('已取消，没有修改 Wiki。')
-        return {
-            'changed': len(result.changed),
-            'added': len(result.added),
-            'invalid': len(invalid_pages),
-            'edited': False,
-            'cancelled': True,
-            'old_revid': old_revid,
-            'new_revid': None,
-            'preview_path': str(preview_path),
-            'diff_path': str(diff_path),
-            'difference_text': difference_text,
-        }
-
-    client.login(username, password)
-    new_revid = client.edit_songs_page(
-        result.wikitext,
-        summary,
-        base_timestamp,
-        start_timestamp,
-    )
-    print(f'编辑成功，新修订版本：{new_revid}')
-    return {
-        'changed': len(result.changed),
-        'added': len(result.added),
-        'invalid': len(invalid_pages),
-        'edited': True,
-        'old_revid': old_revid,
-        'new_revid': new_revid,
-        'preview_path': str(preview_path),
-        'diff_path': str(diff_path),
-        'difference_text': difference_text,
-    }
+    finally:
+        client.close()
 
 
 def load_cli_wiki_config() -> dict[str, Any]:

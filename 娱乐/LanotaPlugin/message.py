@@ -1,13 +1,16 @@
 ﻿# -*- encoding: utf-8 -*-
 """LanotaPlugin 消息解析与命令处理。"""
 
+import functools
 import math
 import re
 import threading
 import time
+from contextlib import contextmanager
 from typing import Any
 
 from . import b30
+from . import china_grpc
 from . import config
 from . import crawler
 from . import function
@@ -25,6 +28,9 @@ except ImportError:
 # 全局搜索结果会话管理（用于分页和序号选择）
 search_session_dict = {}
 selection_cards = {}
+_session_lock = threading.RLock()
+_MAX_SEARCH_SESSIONS = 500
+_admin_job_lock = threading.RLock()
 
 management_command_name_set = {'laglobal', 'labot', 'lagroup', 'sync', 'cover'}
 b30_cooldown_lock = threading.RLock()
@@ -152,6 +158,22 @@ def build_session_key(plugin_event) -> str:
     return f'{bot_hash}|private|{user_id}'
 
 
+def has_search_session(plugin_event) -> bool:
+    """纯内存快速判断当前用户是否有未过期的搜索会话（供非命令消息零磁盘开销早退）。"""
+    if not search_session_dict:
+        return False
+    session_key = build_session_key(plugin_event)
+    now_time = time.time()
+    with _session_lock:
+        session = search_session_dict.get(session_key)
+        if not isinstance(session, dict):
+            return False
+        if now_time - session.get('updated_at', 0) > config.selection_timeout_seconds:
+            search_session_dict.pop(session_key, None)
+            return False
+        return True
+
+
 def save_search_session(
     plugin_event,
     results: list[dict[str, Any]],
@@ -159,39 +181,87 @@ def save_search_session(
     view_mode: str = 'song',
     region: str | None = None,
 ) -> None:
-    """保存搜索结果为会话。"""
+    """保存搜索结果为会话，并限制全局会话总数防止内存无界增长。"""
     session_key = build_session_key(plugin_event)
-    search_session_dict[session_key] = {
-        'results': results,
-        'match_type': match_type,
-        'view_mode': view_mode,
-        'region': region,
-        'page_index': 0,
-        'updated_at': time.time(),
-    }
+    now_time = time.time()
+    with _session_lock:
+        search_session_dict[session_key] = {
+            'results': results,
+            'match_type': match_type,
+            'view_mode': view_mode,
+            'region': region,
+            'page_index': 0,
+            'updated_at': now_time,
+        }
+        if len(search_session_dict) > _MAX_SEARCH_SESSIONS:
+            expired_before = now_time - config.selection_timeout_seconds
+            for key in list(search_session_dict):
+                if search_session_dict[key].get('updated_at', 0) < expired_before:
+                    search_session_dict.pop(key, None)
+            if len(search_session_dict) > _MAX_SEARCH_SESSIONS:
+                ordered = sorted(
+                    search_session_dict.items(),
+                    key=lambda item: item[1].get('updated_at', 0),
+                )
+                for key, _ in ordered[:len(search_session_dict) - _MAX_SEARCH_SESSIONS]:
+                    search_session_dict.pop(key, None)
 
 
 def get_search_session(plugin_event) -> dict[str, Any]:
     """获取有效的搜索会话。"""
-    clear_expired_sessions()
     session_key = build_session_key(plugin_event)
-    return search_session_dict.get(session_key, {})
+    now_time = time.time()
+    with _session_lock:
+        session = search_session_dict.get(session_key)
+        if not isinstance(session, dict):
+            return {}
+        if now_time - session.get('updated_at', 0) > config.selection_timeout_seconds:
+            search_session_dict.pop(session_key, None)
+            return {}
+        return session
 
 
 def clear_search_session(plugin_event) -> None:
     """清除搜索会话。"""
     session_key = build_session_key(plugin_event)
-    search_session_dict.pop(session_key, None)
+    with _session_lock:
+        search_session_dict.pop(session_key, None)
 
 
 def clear_expired_sessions(force: bool = False) -> None:
     """清除过期的会话。"""
     now_time = time.time()
     timeout_seconds = config.selection_timeout_seconds
-    for sessions in (search_session_dict, selection_cards):
-        for key, session in sessions.copy().items():
-            if force or now_time - session['updated_at'] > timeout_seconds:
-                sessions.pop(key, None)
+    with _session_lock:
+        for sessions in (search_session_dict, selection_cards):
+            for key, session in list(sessions.items()):
+                if force or now_time - session.get('updated_at', 0) > timeout_seconds:
+                    sessions.pop(key, None)
+
+
+@contextmanager
+def _admin_job_guard(plugin_event, label: str):
+    """非阻塞单飞保护：已有维护任务运行时立即提示并跳过，绝不阻塞消息线程等锁。"""
+    if not _admin_job_lock.acquire(blocking=False):
+        reply_text(plugin_event, f'已有曲库维护任务正在执行中，本次「{label}」已忽略，请稍候再试。')
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        _admin_job_lock.release()
+
+
+def _admin_single_flight(label: str):
+    def decorator(handler):
+        @functools.wraps(handler)
+        def wrapper(plugin_event, argument: str = ''):
+            with _admin_job_guard(plugin_event, label) as acquired:
+                if not acquired:
+                    return None
+                return handler(plugin_event, argument)
+        return wrapper
+    return decorator
 
 
 def get_current_page_range(session_data: dict[str, Any]) -> range:
@@ -245,7 +315,8 @@ def handle_search_session_input(plugin_event, input_text: str) -> bool:
                 return True
             target = int(page) - 1
     if target is not None:
-        session_data.update(page_index=target, updated_at=time.time())
+        with _session_lock:
+            session_data.update(page_index=target, updated_at=time.time())
         reply_search_page(plugin_event, results, target, notice=notice)
         return True
 
@@ -297,16 +368,19 @@ def handle_button_click(plugin_event, Proc) -> None:
     clear_expired_sessions()
     session_key = build_session_key(plugin_event)
     card_id = getattr(data, 'button_id', None)
-    if card_id:
-        selected = selection_cards.get((session_key, action, card_id))
-    else:
-        # QQ 可能不回传按钮 ID；只在该会话内能唯一确定原曲时打开。
-        matches = [item for (key, route, _), item in selection_cards.copy().items()
-                   if key == session_key and route == action]
-        if len(matches) > 1:
+    with _session_lock:
+        if card_id:
+            selected = selection_cards.get((session_key, action, card_id))
+        else:
+            # QQ 可能不回传按钮 ID；只在该会话内能唯一确定原曲时打开。
+            matches = [item for (key, route, _), item in selection_cards.items()
+                       if key == session_key and route == action]
+            selected = matches
+    if not card_id and isinstance(selected, list):
+        if len(selected) > 1:
             reply_text(plugin_event, '未收到原卡片标识，请发送 .la info 曲目ID 查看详情。')
             return
-        selected = matches[0] if matches else None
+        selected = selected[0] if selected else None
     if selected:
         _open_search_result(plugin_event, selected['song'], 'info', selected.get('region'))
     else:
@@ -333,6 +407,19 @@ def handle_group_message(plugin_event, Proc) -> None:
 
 def handle_save(plugin_event, Proc) -> None:
     clear_expired_sessions(force=True)
+    with _session_lock:
+        search_session_dict.clear()
+        selection_cards.clear()
+    with b30_cooldown_lock:
+        b30_last_used.clear()
+    try:
+        china_grpc.close_channel()
+    except Exception as exception_object:
+        utils.debug_log(Proc, f'关闭国服 gRPC 连接异常：{type(exception_object).__name__}')
+    try:
+        portal.close()
+    except Exception as exception_object:
+        utils.debug_log(Proc, f'关闭 Portal 连接池异常：{type(exception_object).__name__}')
     utils.debug_log(Proc, 'LanotaPlugin save 已执行。')
 
 
@@ -393,12 +480,14 @@ def reply_song_detail(plugin_event, header: str, song: dict[str, Any], *, entry:
                 clear_expired_sessions()
                 key = build_session_key(plugin_event)
                 action = f'la:{entry}:detail'
-                for region in bound_regions:
-                    selection_cards[key, action, f'{action}:{song["id"]}:{region}'] = {
-                        'song': song,
-                        'region': region,
-                        'updated_at': time.time(),
-                    }
+                now_time = time.time()
+                with _session_lock:
+                    for region in bound_regions:
+                        selection_cards[key, action, f'{action}:{song["id"]}:{region}'] = {
+                            'song': song,
+                            'region': region,
+                            'updated_at': now_time,
+                        }
             return
     if not cover_paths:
         _reply_legacy_text(plugin_event, message_text, config.image_max_chars, mode)
@@ -580,12 +669,14 @@ def reply_song_card(
             clear_expired_sessions()
             key = build_session_key(plugin_event)
             action = f'la:{entry}:detail'
-            for region in bound_regions:
-                selection_cards[key, action, f'{action}:{song.get('id')}:{region}'] = {
-                    'song': song,
-                    'region': region,
-                    'updated_at': time.time(),
-                }
+            now_time = time.time()
+            with _session_lock:
+                for region in bound_regions:
+                    selection_cards[key, action, f'{action}:{song.get("id")}:{region}'] = {
+                        'song': song,
+                        'region': region,
+                        'updated_at': now_time,
+                    }
 
     global_config = utils.load_global_config()
     cover_paths = []
@@ -706,8 +797,8 @@ def _prepare_song_for_query(song: dict[str, Any]) -> tuple[dict[str, Any], str]:
 
 
 def _bound_regions(plugin_event) -> list[str]:
-    """已绑定的区域列表，按国际服、国服的顺序。"""
-    return [region for region in ('global', 'china') if portal.get_bound_nano_id(plugin_event, region)]
+    """已绑定的区域列表，按国际服、国服的顺序（单次读取 UserData）。"""
+    return portal.get_bound_regions(plugin_event)
 
 
 def _has_info_binding(plugin_event, region: str | None) -> bool:
@@ -1022,6 +1113,7 @@ def handle_lagroup(plugin_event, argument: str) -> None:
     reply_text(plugin_event, '用法：/la on 或 /la off')
 
 
+@_admin_single_flight('全量检测')
 def handle_fullcheck(plugin_event, argument: str = '') -> None:
     """对本地曲库做包含新增歌曲在内的全量检测；仅 apply 时实际写入。"""
     if not utils.sender_has_master_permission(plugin_event):
@@ -1063,6 +1155,7 @@ def _reply_report(event, caption, title, rows, started, errors, text):
     pages.send(event, 'report', caption, [(data, text)])
 
 
+@_admin_single_flight('更新曲库')
 def handle_update(plugin_event, argument: str = '') -> None:
     if not utils.sender_has_master_permission(plugin_event):
         reply_text(plugin_event, '权限不足，只有 OlivaDiceCore 骰主或本插件配置管理员可以更新曲库。')
@@ -1083,6 +1176,7 @@ def handle_update(plugin_event, argument: str = '') -> None:
         reply_text(plugin_event, f'更新过程中发生错误：{type(exception_object).__name__}: {exception_object}')
 
 
+@_admin_single_flight('Wiki 同步')
 def handle_sync(plugin_event, argument: str) -> None:
     """由骰主预览或执行 Wiki Songs 页面同步。"""
     if not utils.sender_has_master_permission(plugin_event):
@@ -1162,57 +1256,63 @@ def handle_cover(plugin_event, argument: str) -> None:
         if not utils.sender_is_core_master(plugin_event):
             reply_text(plugin_event, '权限不足，只有 OlivaDiceCore 骰主可以批量校正曲绘。')
             return
-        reply_text(plugin_event, '开始校正本地曲绘，已有校正缓存会自动跳过，请稍候……')
+        with _admin_job_guard(plugin_event, '曲绘校正') as acquired:
+            if not acquired:
+                return
+            reply_text(plugin_event, '开始校正本地曲绘，已有校正缓存会自动跳过，请稍候……')
 
-        def report_adjustment_progress(current: int, total: int, result: dict[str, Any]) -> None:
-            if current == total or current % 25 == 0:
-                utils.info_log(
-                    getattr(utils, 'runtime_proc', None),
-                    f'曲绘校正进度 {current}/{total}，新增 {result["adjusted"]}，失败 {result["failed"]}',
+            def report_adjustment_progress(current: int, total: int, result: dict[str, Any]) -> None:
+                if current == total or current % 25 == 0:
+                    utils.info_log(
+                        getattr(utils, 'runtime_proc', None),
+                        f'曲绘校正进度 {current}/{total}，新增 {result["adjusted"]}，失败 {result["failed"]}',
+                    )
+
+            try:
+                result = crawler.run_cover_adjustment(progress_callback=report_adjustment_progress)
+                reply_text(
+                    plugin_event,
+                    f'曲绘校正完成！\n'
+                    f'扫描原图：{result.get("total", 0)}\n'
+                    f'本次校正：{result.get("adjusted", 0)}\n'
+                    f'已有缓存：{result.get("cached", 0)}\n'
+                    f'非 2:1 原图：{result.get("unchanged", 0)}\n'
+                    f'失败：{result.get("failed", 0)}\n'
+                    f'目录：{result.get("cover_dir", "")}',
                 )
-
-        try:
-            result = crawler.run_cover_adjustment(progress_callback=report_adjustment_progress)
-            reply_text(
-                plugin_event,
-                f'曲绘校正完成！\n'
-                f'扫描原图：{result.get("total", 0)}\n'
-                f'本次校正：{result.get("adjusted", 0)}\n'
-                f'已有缓存：{result.get("cached", 0)}\n'
-                f'非 2:1 原图：{result.get("unchanged", 0)}\n'
-                f'失败：{result.get("failed", 0)}\n'
-                f'目录：{result.get("cover_dir", "")}',
-            )
-        except Exception as exception_object:
-            reply_text(plugin_event, f'曲绘校正失败：{type(exception_object).__name__}: {exception_object}')
+            except Exception as exception_object:
+                reply_text(plugin_event, f'曲绘校正失败：{type(exception_object).__name__}: {exception_object}')
         return
     if action_text not in {'update', '更新', 'download', '下载', 'force', '强制'}:
         reply_text(plugin_event, '用法：/la cover status、/la cover update、/la cover resize、/la cover force')
         return
 
     force = action_text in {'force', '强制'}
-    reply_text(plugin_event, '开始下载曲绘。首次下载可能耗时较长，请稍候……')
+    with _admin_job_guard(plugin_event, '曲绘下载') as acquired:
+        if not acquired:
+            return
+        reply_text(plugin_event, '开始下载曲绘。首次下载可能耗时较长，请稍候……')
 
-    def report_progress(current: int, total: int, downloaded: int, failed: int) -> None:
-        if current == total or current % 25 == 0:
-            utils.info_log(
-                getattr(utils, 'runtime_proc', None),
-                f'曲绘下载进度 {current}/{total}，本次下载 {downloaded}，失败 {failed}',
+        def report_progress(current: int, total: int, downloaded: int, failed: int) -> None:
+            if current == total or current % 25 == 0:
+                utils.info_log(
+                    getattr(utils, 'runtime_proc', None),
+                    f'曲绘下载进度 {current}/{total}，本次下载 {downloaded}，失败 {failed}',
+                )
+
+        try:
+            result = crawler.run_cover_update(force=force, progress_callback=report_progress)
+            reply_text(
+                plugin_event,
+                f'曲绘缓存更新完成！\n'
+                f'曲库歌曲：{result.get("total", 0)}\n'
+                f'本次下载：{result.get("downloaded", 0)}\n'
+                f'已有缓存：{result.get("cached", 0)}\n'
+                f'失败：{result.get("failed", 0)}\n'
+                f'目录：{result.get("cover_dir", "")}',
             )
-
-    try:
-        result = crawler.run_cover_update(force=force, progress_callback=report_progress)
-        reply_text(
-            plugin_event,
-            f'曲绘缓存更新完成！\n'
-            f'曲库歌曲：{result.get("total", 0)}\n'
-            f'本次下载：{result.get("downloaded", 0)}\n'
-            f'已有缓存：{result.get("cached", 0)}\n'
-            f'失败：{result.get("failed", 0)}\n'
-            f'目录：{result.get("cover_dir", "")}',
-        )
-    except Exception as exception_object:
-        reply_text(plugin_event, f'曲绘下载失败：{type(exception_object).__name__}: {exception_object}')
+        except Exception as exception_object:
+            reply_text(plugin_event, f'曲绘下载失败：{type(exception_object).__name__}: {exception_object}')
 
 
 def handle_today(plugin_event) -> None:
@@ -2388,25 +2488,37 @@ def handle_ritmo(plugin_event) -> None:
 
 
 def handle_color(plugin_event, argument: str) -> None:
-    user_id = utils.get_sender_id_from_event(plugin_event)
+    user_id = str(utils.get_sender_id_from_event(plugin_event))
     linked_bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
-    user_data = function.load_user_data(linked_bot_hash)
-    user_info = user_data.setdefault(user_id, {})
-    if argument.strip().lower() == 'default':
-        user_info['event'] = 'changing_bgcolor'
-        user_info['temp_bgcolor'] = 'default'
-        function.save_user_data(user_data, linked_bot_hash)
+    arg_text = argument.strip()
+    if arg_text.lower() == 'default':
+        def _set_default(data: dict[str, Any]) -> None:
+            user_info = data.setdefault(user_id, {})
+            if not isinstance(user_info, dict):
+                user_info = {}
+                data[user_id] = user_info
+            user_info['event'] = 'changing_bgcolor'
+            user_info['temp_bgcolor'] = 'default'
+
+        function.update_user_data(linked_bot_hash, _set_default)
         reply_text(plugin_event, '你确定要将背景色重置为默认颜色吗？请输入 /la confirm 确认或 /la deny 取消。')
         return
-    if not re.match(r'^#?[0-9a-fA-F]{6}$', argument.strip()):
+    if not re.match(r'^#?[0-9a-fA-F]{6}$', arg_text):
         reply_text(plugin_event, '请输入正确的色号格式，例如 #1f1e33；或使用 /la color default 重置。')
         return
-    color_code = argument.strip().lstrip('#').lower()
-    user_info['event'] = 'changing_bgcolor'
-    user_info['temp_bgcolor'] = color_code
-    user_info.setdefault('previous_bgcolor', user_info.get('bg_color', 'f7dbff'))
-    user_info['bg_color'] = color_code
-    function.save_user_data(user_data, linked_bot_hash)
+    color_code = arg_text.lstrip('#').lower()
+
+    def _set_color(data: dict[str, Any]) -> None:
+        user_info = data.setdefault(user_id, {})
+        if not isinstance(user_info, dict):
+            user_info = {}
+            data[user_id] = user_info
+        user_info['event'] = 'changing_bgcolor'
+        user_info['temp_bgcolor'] = color_code
+        user_info.setdefault('previous_bgcolor', user_info.get('bg_color', 'f7dbff'))
+        user_info['bg_color'] = color_code
+
+    function.update_user_data(linked_bot_hash, _set_color)
     reply_text(
         plugin_event,
         f'当前预览背景色: #{color_code}，可以随便输入命令预览背景色。'
@@ -2415,31 +2527,36 @@ def handle_color(plugin_event, argument: str) -> None:
 
 
 def handle_confirm_or_deny(plugin_event, confirm: bool) -> None:
-    user_id = utils.get_sender_id_from_event(plugin_event)
+    user_id = str(utils.get_sender_id_from_event(plugin_event))
     linked_bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
-    user_data = function.load_user_data(linked_bot_hash)
-    user_info = user_data.setdefault(user_id, {})
-    if user_info.get('event') != 'changing_bgcolor':
+
+    def _apply(data: dict[str, Any]):
+        user_info = data.setdefault(user_id, {})
+        if not isinstance(user_info, dict) or user_info.get('event') != 'changing_bgcolor':
+            return False, None
+        if confirm:
+            if user_info.get('temp_bgcolor') == 'default':
+                user_info.pop('bg_color', None)
+                msg = '背景色已重置为默认颜色。'
+            else:
+                user_info['bg_color'] = user_info.get('temp_bgcolor', user_info.get('bg_color', 'f7dbff'))
+                msg = f'更改背景色成功！\n当前背景色号为：#{user_info["bg_color"]}'
+        else:
+            if 'previous_bgcolor' in user_info:
+                user_info['bg_color'] = user_info['previous_bgcolor']
+                msg = '已恢复之前的背景色设置。'
+            else:
+                msg = '你取消了更改背景色。'
+        for key in ['temp_bgcolor', 'previous_bgcolor']:
+            user_info.pop(key, None)
+        user_info['event'] = 'nothing'
+        return True, msg
+
+    _saved, message = function.update_user_data(linked_bot_hash, _apply)
+    if message is None:
         reply_text(plugin_event, '你现在似乎没有需要确定的事情。')
-        return
-    if confirm:
-        if user_info.get('temp_bgcolor') == 'default':
-            user_info.pop('bg_color', None)
-            message = '背景色已重置为默认颜色。'
-        else:
-            user_info['bg_color'] = user_info.get('temp_bgcolor', user_info.get('bg_color', 'f7dbff'))
-            message = f'更改背景色成功！\n当前背景色号为：#{user_info["bg_color"]}'
     else:
-        if 'previous_bgcolor' in user_info:
-            user_info['bg_color'] = user_info['previous_bgcolor']
-            message = '已恢复之前的背景色设置。'
-        else:
-            message = '你取消了更改背景色。'
-    for key in ['temp_bgcolor', 'previous_bgcolor']:
-        user_info.pop(key, None)
-    user_info['event'] = 'nothing'
-    function.save_user_data(user_data, linked_bot_hash)
-    reply_text(plugin_event, message)
+        reply_text(plugin_event, message)
 
 
 command_handler_dict = {
@@ -2482,15 +2599,20 @@ command_handler_dict = {
 
 @utils.log_exception('handle_message')
 def handle_message(plugin_event, Proc) -> None:
-    if not utils.initialized:
-        utils.initialize_plugin(Proc)
-    if not utils.check_core_group_enable(plugin_event):
-        return
     message_text = utils.strip_reply_segment(utils.get_message_text_from_event(plugin_event))
     at_list, remaining_after_at = utils.parse_at_segments(message_text)
     if at_list and not utils.is_force_reply_to_current_bot(at_list, plugin_event):
         return
     prefix, remaining_text = utils.parse_prefix(remaining_after_at)
+
+    # 普通闲聊且无活跃搜索会话：纯内存立即返回，零磁盘读写与配置加载。
+    if not prefix and not has_search_session(plugin_event):
+        return
+
+    if not utils.initialized:
+        utils.initialize_plugin(Proc)
+    if not utils.check_core_group_enable(plugin_event):
+        return
 
     # 如果没有前缀，先尝试处理搜索会话的输入
     if not prefix:

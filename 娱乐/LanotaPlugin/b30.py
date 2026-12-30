@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import math
 import struct
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,13 @@ DIFFICULTY_NAMES = ('whisper', 'acoustic', 'ultra', 'master')
 DIFFICULTY_DISPLAY_NAMES = ('Whisper', 'Acoustic', 'Ultra', 'Master')
 B30_ENTRY_COUNT = 30
 OVERFLOW_ENTRY_COUNT = 3
+
+_catalog_cache_lock = threading.RLock()
+_catalog_cache: dict[str, Any] = {
+    'key': None,
+    'catalog': None,
+    'by_chapter': None,
+}
 
 
 def _safe_int(value: Any) -> int | None:
@@ -73,10 +81,9 @@ def recover_ex_score(score: int, total: int) -> int | None:
     return None
 
 
-def _calculate_ex_rating(ex_score: int, total: int, chart_constant: float) -> dict[str, float | int]:
-    max_ex_score = 2 * total
+def _single_rating_exact(ex_score: int, max_ex_score: int, base_rating: float) -> float:
+    """标量单曲 Rating 分段公式；在 [0, max_ex_score] 上连续且严格单调递增。"""
     accuracy = ex_score / max_ex_score
-    base_rating, max_single_rating = get_rating_constants(chart_constant)
     if accuracy < 0.90:
         single_rating = (base_rating + 1) * accuracy
     elif accuracy < 0.95:
@@ -87,7 +94,14 @@ def _calculate_ex_rating(ex_score: int, total: int, chart_constant: float) -> di
         single_rating = (base_rating + 6) * accuracy - 4.51
     else:
         single_rating = (base_rating + 7) * accuracy - 5.50
-    single_rating = max(0.0, single_rating)
+    return max(0.0, single_rating)
+
+
+def _calculate_ex_rating(ex_score: int, total: int, chart_constant: float) -> dict[str, float | int]:
+    max_ex_score = 2 * total
+    accuracy = ex_score / max_ex_score
+    base_rating, max_single_rating = get_rating_constants(chart_constant)
+    single_rating = _single_rating_exact(ex_score, max_ex_score, base_rating)
     rating_percent = single_rating / max_single_rating * 100
     return {
         'exScore': ex_score,
@@ -147,19 +161,50 @@ def infer_score_from_single_rating(
     ):
         return None
 
+    max_ex_score = 2 * total_value
+    base_rating, _max_single_rating = get_rating_constants(constant_value)
     target_hundredths = math.floor(rating_value * 100 + 1e-7)
-    candidate_ex_scores = []
-    for ex_score in range(2 * total_value + 1):
-        candidate = _calculate_ex_rating(ex_score, total_value, constant_value)
-        candidate_hundredths = math.floor(float(candidate['singleRatingExact']) * 100 + 1e-9)
-        if candidate_hundredths == target_hundredths:
-            candidate_ex_scores.append(ex_score)
 
-    if not candidate_ex_scores:
+    # 利用 _single_rating_exact 在 [0, max_ex_score] 上的单调性做 O(log N) 二分查找。
+    max_hundredths = math.floor(_single_rating_exact(max_ex_score, max_ex_score, base_rating) * 100 + 1e-9)
+    if target_hundredths > max_hundredths:
         return None
 
-    first_ex_score = candidate_ex_scores[0]
-    last_ex_score = candidate_ex_scores[-1]
+    lo = 0
+    hi = max_ex_score + 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if math.floor(_single_rating_exact(mid, max_ex_score, base_rating) * 100 + 1e-9) < target_hundredths:
+            lo = mid + 1
+        else:
+            hi = mid
+    first_ex_score = lo
+    if (
+        first_ex_score > max_ex_score
+        or math.floor(_single_rating_exact(first_ex_score, max_ex_score, base_rating) * 100 + 1e-9)
+        != target_hundredths
+    ):
+        return None
+
+    # 匹配区间通常极窄，先倍增确定上界再二分收紧。
+    lo = first_ex_score
+    step = 1
+    hi = min(max_ex_score + 1, first_ex_score + step)
+    while (
+        hi <= max_ex_score
+        and math.floor(_single_rating_exact(hi, max_ex_score, base_rating) * 100 + 1e-9) <= target_hundredths
+    ):
+        lo = hi
+        step <<= 1
+        hi = min(max_ex_score + 1, first_ex_score + step)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if math.floor(_single_rating_exact(mid, max_ex_score, base_rating) * 100 + 1e-9) <= target_hundredths:
+            lo = mid + 1
+        else:
+            hi = mid
+    last_ex_score = lo - 1
+
     inferred_ex_score = (first_ex_score + last_ex_score) // 2
     result = _calculate_ex_rating(inferred_ex_score, total_value, constant_value)
     first_result = _calculate_ex_rating(first_ex_score, total_value, constant_value)
@@ -266,6 +311,48 @@ def _chart_from_song(
     }
 
 
+def _build_chapter_index(
+    catalog: dict[tuple[str, int], dict[str, Any]],
+) -> dict[tuple[str, int], dict[str, Any]]:
+    by_chapter: dict[tuple[str, int], dict[str, Any]] = {}
+    for chart in catalog.values():
+        chapter = str(chart.get('chapter') or '').strip().casefold()
+        difficulty = _safe_int(chart.get('difficulty'))
+        if not chapter or difficulty is None:
+            continue
+        key = (chapter, difficulty)
+        existing = by_chapter.get(key)
+        if existing is None or (
+            str(existing.get('chartSet')) != 'current' and str(chart.get('chartSet')) == 'current'
+        ):
+            by_chapter[key] = chart
+    return by_chapter
+
+
+def find_chart_by_chapter(
+    catalog: dict[tuple[str, int], dict[str, Any]],
+    chapter: str,
+    difficulty: int,
+) -> dict[str, Any] | None:
+    """按 (chapter, difficulty) O(1) 查询缓存目录；合成测试目录自动回落扫描。"""
+    chapter_key = str(chapter or '').strip().casefold()
+    if not chapter_key:
+        return None
+    with _catalog_cache_lock:
+        if catalog is _catalog_cache['catalog'] and isinstance(_catalog_cache['by_chapter'], dict):
+            return _catalog_cache['by_chapter'].get((chapter_key, difficulty))
+    candidates = [
+        chart
+        for chart in catalog.values()
+        if int(chart.get('difficulty', -1)) == difficulty
+        and str(chart.get('chapter') or '').strip().casefold() == chapter_key
+    ]
+    return next(
+        (chart for chart in candidates if str(chart.get('chartSet')) == 'current'),
+        candidates[0] if candidates else None,
+    )
+
+
 def build_chart_catalog(
     song_data: list[dict[str, Any]] | None = None,
     table_data: dict[str, Any] | None = None,
@@ -273,6 +360,21 @@ def build_chart_catalog(
     """把当前谱面和 Legacy 谱面整理成可按官方 songId 查询的表。"""
     songs = song_data if isinstance(song_data, list) else function.load_song_data()
     constants = table_data if isinstance(table_data, dict) else function.load_table_data()
+
+    song_key, cached_songs = function.get_song_data_cache_state()
+    table_key, cached_table = function.get_table_data_cache_state()
+    cache_key = None
+    if song_key is not None and songs is cached_songs:
+        if constants is cached_table:
+            cache_key = (song_key, table_key)
+        elif not constants:
+            cache_key = (song_key, 'empty')
+
+    if cache_key is not None:
+        with _catalog_cache_lock:
+            if _catalog_cache['key'] == cache_key and isinstance(_catalog_cache['catalog'], dict):
+                return _catalog_cache['catalog']
+
     result: dict[tuple[str, int], dict[str, Any]] = {}
     for song in songs:
         if not isinstance(song, dict):
@@ -289,6 +391,13 @@ def build_chart_catalog(
                     continue
                 key = (str(chart['songId']).casefold(), difficulty_index)
                 result.setdefault(key, chart)
+
+    if cache_key is not None:
+        by_chapter = _build_chapter_index(result)
+        with _catalog_cache_lock:
+            _catalog_cache['key'] = cache_key
+            _catalog_cache['catalog'] = result
+            _catalog_cache['by_chapter'] = by_chapter
     return result
 
 
@@ -714,8 +823,13 @@ def build_inferred_card_data(
     }
 
 
+def ensure_b30_cover_thumbnail(cover_path: str | Path) -> str:
+    """透传生成/读取 B30 专用的 332x332 WebP 缩略图。"""
+    return crawler.ensure_b30_cover_thumbnail(cover_path)
+
+
 def attach_cover_urls(card_data: dict[str, Any], max_workers: int = 6) -> dict[str, Any]:
-    """按 /la song 相同方式获取第一张曲绘，并转换为浏览器可读 URI。"""
+    """按 /la song 相同方式获取第一张曲绘，使用 332x332 WebP 缩略图降低浏览器解码开销。"""
     entries = card_data.get('entries', [])
     source_map: dict[str, dict[str, Any]] = {}
     for item in entries:
@@ -731,7 +845,9 @@ def attach_cover_urls(card_data: dict[str, Any], max_workers: int = 6) -> dict[s
         try:
             cover_path = crawler.ensure_song_cover(song)
             if cover_path and Path(cover_path).is_file():
-                return source_key, Path(cover_path).resolve().as_uri()
+                thumb_path = ensure_b30_cover_thumbnail(cover_path)
+                final_path = thumb_path if thumb_path and Path(thumb_path).is_file() else cover_path
+                return source_key, Path(final_path).resolve().as_uri()
         except Exception as exception_object:
             utils.debug_log(None, f'B30 曲绘获取失败：{type(exception_object).__name__}: {exception_object}')
         return source_key, ''

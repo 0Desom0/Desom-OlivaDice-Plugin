@@ -7,11 +7,14 @@
 - 不包含网页 HTML 获取、cookies、浏览器或 Selenium 兜底。
 """
 
+import copy
+import hashlib
 import os
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse, urlunparse
 
@@ -32,6 +35,12 @@ except Exception:
 
 cover_index_lock = threading.RLock()
 cover_adjustment_lock = threading.RLock()
+cover_thumb_lock = threading.RLock()
+_official_sync_cooldown_lock = threading.Lock()
+_official_sync_cooldown_state: dict[str, Any] = {'signature': None, 'until': 0.0}
+_OFFICIAL_SYNC_COOLDOWN_SECONDS = 900.0
+_COVER_INDEX_BATCH_SIZE = 20
+_B30_THUMB_SIZE = 332
 
 
 def clean_ref(text: str) -> str:
@@ -104,48 +113,12 @@ def fetch_wikitext(session, page_name: str) -> str:
     if not page_name:
         return ''
 
-    params = {
-        'action': 'query',
-        'prop': 'revisions',
-        'titles': page_name,
-        'rvprop': 'content',
-        'rvslots': 'main',
-        'redirects': 1,
-        'format': 'json',
-        'formatversion': 2,
-    }
-    response = session.get(config.api_url, params=params, timeout=config.api_timeout_seconds)
-    if response.status_code == 200:
-        data = response.json()
-        pages = (data.get('query') or {}).get('pages') or []
-        for page in pages:
-            revisions = page.get('revisions') or []
-            if not revisions:
-                continue
-            slots = revisions[0].get('slots') or {}
-            main_slot = slots.get('main') or {}
-            content = main_slot.get('content') or revisions[0].get('content') or ''
-            if content:
-                return str(content)
     candidates = [page_name]
     if re.search(r'[\[\]|{}]', page_name):
         cleaned = re.sub(r'\s+', ' ', re.sub(r'[\[\]|{}]', '', page_name)).strip()
         if cleaned and cleaned not in candidates:
             candidates.append(cleaned)
 
-    parse_params = {
-        'action': 'parse',
-        'page': page_name,
-        'prop': 'wikitext',
-        'redirects': 1,
-        'format': 'json',
-    }
-    response = session.get(config.api_url, params=parse_params, timeout=config.api_timeout_seconds)
-    if response.status_code != 200:
-        return ''
-    data = response.json()
-    wikitext = ((data.get('parse') or {}).get('wikitext') or {}).get('*', '')
-    return str(wikitext or '')
     for target_title in candidates:
         params = {
             'action': 'query',
@@ -406,13 +379,22 @@ def has_missing_official_fields(song: dict[str, Any]) -> bool:
     return False
 
 
+def reset_official_sync_cooldown() -> None:
+    """重置按需补全官方目录的冷却计时。"""
+    with _official_sync_cooldown_lock:
+        _official_sync_cooldown_state['signature'] = None
+        _official_sync_cooldown_state['until'] = 0.0
+
+
 def ensure_official_catalog_fields(
     data: list[dict[str, Any]],
     *,
     persist: bool = True,
+    force: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """查询前按需从官方 /songs 目录补全 ID、标级和定数。"""
-    if not any(has_missing_official_fields(song) for song in data if isinstance(song, dict)):
+    """查询前按需从官方 /songs 目录补全 ID、标级和定数；无变化或失败后冷却 15 分钟。"""
+    missing_songs = [song for song in data if isinstance(song, dict) and has_missing_official_fields(song)]
+    if not missing_songs:
         return data, {
             'attempted': False,
             'changed': False,
@@ -421,6 +403,32 @@ def ensure_official_catalog_fields(
             'error': '',
         }
 
+    missing_signature = tuple(
+        sorted(
+            (
+                str(song.get('chapter', '') or ''),
+                str(song.get('id', '') or ''),
+                str(song.get('title', '') or ''),
+            )
+            for song in missing_songs
+        )
+    )
+    now_mono = time.monotonic()
+    if not force:
+        with _official_sync_cooldown_lock:
+            if (
+                _official_sync_cooldown_state['signature'] == missing_signature
+                and now_mono < float(_official_sync_cooldown_state['until'])
+            ):
+                return data, {
+                    'attempted': False,
+                    'changed': False,
+                    'persisted': False,
+                    'changed_fields': {},
+                    'cooldown': True,
+                    'error': '',
+                }
+
     try:
         official_catalog, source_errors = fetch_official_song_catalog()
         updated_data, update_stats, match_result = match_and_apply_official_catalog(
@@ -428,6 +436,9 @@ def ensure_official_catalog_fields(
             official_catalog,
         )
     except Exception as exception_object:
+        with _official_sync_cooldown_lock:
+            _official_sync_cooldown_state['signature'] = missing_signature
+            _official_sync_cooldown_state['until'] = time.monotonic() + _OFFICIAL_SYNC_COOLDOWN_SECONDS
         return data, {
             'attempted': True,
             'changed': False,
@@ -437,9 +448,16 @@ def ensure_official_catalog_fields(
         }
 
     changed = bool(update_stats.get('changed_songs'))
+    with _official_sync_cooldown_lock:
+        if changed:
+            _official_sync_cooldown_state['signature'] = None
+            _official_sync_cooldown_state['until'] = 0.0
+        else:
+            _official_sync_cooldown_state['signature'] = missing_signature
+            _official_sync_cooldown_state['until'] = time.monotonic() + _OFFICIAL_SYNC_COOLDOWN_SECONDS
     persisted = False
     if changed and persist:
-        persisted = function.save_song_data(song_sync.sanitize_song_markup(updated_data))
+        persisted = function.save_song_data(updated_data)
     return updated_data, {
         'attempted': True,
         'changed': changed,
@@ -618,19 +636,25 @@ def normalize_song_lookup_name(value: Any) -> str:
     return re.sub(r'[\s_]+', '', str(value or '')).casefold()
 
 
+def load_seed_cover_index() -> dict[str, Any]:
+    """读取随插件发布的预置曲绘索引（受 (mtime_ns, size) 内存缓存）。"""
+    data = utils.read_json_file_cached(utils.get_seed_cover_index_path(), {})
+    return data if isinstance(data, dict) else {}
+
+
 def load_cover_index() -> dict[str, Any]:
     """合并随插件发布的曲绘索引与运行期缓存索引，运行期内容优先。"""
-    seed_data = utils.read_json_file(utils.get_seed_cover_index_path(), {})
-    runtime_data = utils.read_json_file(utils.get_cover_index_path(), {})
-    result = seed_data if isinstance(seed_data, dict) else {}
-    result = dict(result)
+    seed_data = load_seed_cover_index()
+    runtime_data = load_runtime_cover_index()
+    result = dict(seed_data)
     if isinstance(runtime_data, dict):
         result.update(runtime_data)
     return result
 
 
 def load_runtime_cover_index() -> dict[str, Any]:
-    data = utils.read_json_file(utils.get_cover_index_path(), {})
+    """读取运行期曲绘索引（受 (mtime_ns, size) 内存缓存，只读视图）。"""
+    data = utils.read_json_file_cached(utils.get_cover_index_path(), {})
     return data if isinstance(data, dict) else {}
 
 
@@ -662,7 +686,7 @@ def get_cached_cover_paths(song: dict[str, Any]) -> list[str]:
     """返回歌曲全部已缓存曲绘路径，顺序为上色版、全连版。"""
     index_sources = (
         (load_runtime_cover_index(), utils.get_cover_art_dir()),
-        (utils.read_json_file(utils.get_seed_cover_index_path(), {}), utils.get_seed_cover_art_dir()),
+        (load_seed_cover_index(), utils.get_seed_cover_art_dir()),
     )
     return get_cover_paths_from_sources(song, index_sources)
 
@@ -741,6 +765,73 @@ def prepare_cover_for_display(source_path: str) -> str:
 
 def prepare_cover_paths_for_display(source_paths: list[str]) -> list[str]:
     return [prepare_cover_for_display(source_path) for source_path in source_paths]
+
+
+def ensure_b30_cover_thumbnail(cover_path: str | Path) -> str:
+    """为 B30 生成并复用 332x332 WebP 缩略图 (CoverArt/Thumb332/)，不改动原始曲绘。"""
+    source_path = os.path.abspath(os.fspath(cover_path))
+    stamp = utils.get_file_stamp(source_path)
+    if stamp is None:
+        return source_path
+    mtime_ns, file_size = stamp
+    stem = Path(source_path).stem
+    safe_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', stem).strip(' ._') or 'cover'
+    digest = hashlib.blake2b(f'{stem}:{mtime_ns}:{file_size}'.encode('utf-8'), digest_size=6).hexdigest()
+    thumb_dir = utils.get_b30_cover_thumb_dir()
+    thumb_path = os.path.join(thumb_dir, f'{safe_stem}_{digest}.webp')
+    if os.path.isfile(thumb_path) and os.path.getsize(thumb_path) > 0:
+        return thumb_path
+
+    temp_path = ''
+    resized_image = None
+    try:
+        from PIL import Image
+
+        with utils._get_path_lock(thumb_path):
+            if os.path.isfile(thumb_path) and os.path.getsize(thumb_path) > 0:
+                return thumb_path
+            temp_path = f'{thumb_path}.{os.getpid()}.{threading.get_ident()}.part'
+            with Image.open(source_path) as source_image:
+                width, height = source_image.size
+                if width <= 0 or height <= 0:
+                    return source_path
+                converted = source_image.convert('RGBA' if 'A' in source_image.getbands() else 'RGB')
+                resampling = getattr(Image, 'Resampling', Image).LANCZOS
+                # 对齐 B30 CSS (background-size: auto 100%; background-position: 50% 50%)。
+                target_h = _B30_THUMB_SIZE
+                scaled_w = max(1, round(width * target_h / height))
+                if width >= height:
+                    scaled_w = max(_B30_THUMB_SIZE, scaled_w)
+                    resized_image = converted.resize((scaled_w, target_h), resampling)
+                    if scaled_w > _B30_THUMB_SIZE:
+                        left = (scaled_w - _B30_THUMB_SIZE) // 2
+                        cropped = resized_image.crop((left, 0, left + _B30_THUMB_SIZE, target_h))
+                        resized_image.close()
+                        resized_image = cropped
+                else:
+                    resized_image = converted.resize((scaled_w, target_h), resampling)
+                resized_image.save(temp_path, format='WEBP', quality=88, method=2)
+            os.replace(temp_path, thumb_path)
+            temp_path = ''
+            return thumb_path
+    except Exception as exception_object:
+        utils.debug_log(
+            None,
+            f'B30 曲绘缩略图生成失败：{os.path.basename(source_path)}：'
+            f'{type(exception_object).__name__}: {exception_object}',
+        )
+        return source_path
+    finally:
+        if resized_image is not None:
+            try:
+                resized_image.close()
+            except Exception:
+                pass
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 
 
 def list_cover_source_paths() -> list[str]:
@@ -969,7 +1060,7 @@ def get_cover_cache_status(songs: list[dict[str, Any]] | None = None) -> dict[st
     song_list = songs if isinstance(songs, list) else function.load_song_data()
     index_sources = (
         (load_runtime_cover_index(), utils.get_cover_art_dir()),
-        (utils.read_json_file(utils.get_seed_cover_index_path(), {}), utils.get_seed_cover_art_dir()),
+        (load_seed_cover_index(), utils.get_seed_cover_art_dir()),
     )
     cached_path_lists = [get_cover_paths_from_sources(song, index_sources) for song in song_list]
     cached_count = sum(1 for path_list in cached_path_lists if path_list)
@@ -995,37 +1086,37 @@ def ensure_song_covers(song: dict[str, Any], force: bool = False) -> list[str]:
         return []
     if not API_DEPENDENCIES_AVAILABLE:
         return []
-    session = requests.Session()
-    session.headers.update({'User-Agent': 'LanotaPlugin-OlivOS-Cover/1.0'})
     try:
-        sources = fetch_song_cover_sources(session, song)
-        paths = []
-        file_entries = []
-        for index, source in enumerate(sources, 1):
-            file_title = str(source.get('file_title', ''))
-            image_info = source.get('image_info') or {}
-            path = download_cover_file(session, song, file_title, image_info, index, force=force)
-            if not path:
-                return []
-            paths.append(path)
-            file_entries.append(
-                {
-                    'label': str(source.get('label', '')),
-                    'source_file': file_title,
-                    'file_name': os.path.basename(path),
-                    'url': get_original_image_url(str(image_info.get('url', ''))),
-                    'size': os.path.getsize(path),
-                }
-            )
-        if paths:
-            with cover_index_lock:
-                index_data = load_runtime_cover_index()
-                index_data[get_cover_cache_key(song)] = {
-                    'chapter': str(song.get('chapter', '')),
-                    'files': file_entries,
-                }
-                save_cover_index(index_data)
-        return prepare_cover_paths_for_display(paths)
+        with requests.Session() as session:
+            session.headers.update({'User-Agent': 'LanotaPlugin-OlivOS-Cover/1.0'})
+            sources = fetch_song_cover_sources(session, song)
+            paths = []
+            file_entries = []
+            for index, source in enumerate(sources, 1):
+                file_title = str(source.get('file_title', ''))
+                image_info = source.get('image_info') or {}
+                path = download_cover_file(session, song, file_title, image_info, index, force=force)
+                if not path:
+                    return []
+                paths.append(path)
+                file_entries.append(
+                    {
+                        'label': str(source.get('label', '')),
+                        'source_file': file_title,
+                        'file_name': os.path.basename(path),
+                        'url': get_original_image_url(str(image_info.get('url', ''))),
+                        'size': os.path.getsize(path),
+                    }
+                )
+            if paths:
+                with cover_index_lock:
+                    index_data = dict(load_runtime_cover_index())
+                    index_data[get_cover_cache_key(song)] = {
+                        'chapter': str(song.get('chapter', '')),
+                        'files': file_entries,
+                    }
+                    save_cover_index(index_data)
+            return prepare_cover_paths_for_display(paths)
     except Exception:
         return []
 
@@ -1165,8 +1256,6 @@ def run_cover_update(force: bool = False, progress_callback=None) -> dict[str, A
     if not API_DEPENDENCIES_AVAILABLE:
         raise RuntimeError('缺少依赖：requests 与 mwparserfromhell')
     songs = function.load_song_data()
-    session = requests.Session()
-    session.headers.update({'User-Agent': 'LanotaPlugin-OlivOS-Cover/1.0'})
     index_data = load_cover_index()
     cached_key_set = set()
     for cache_key, entry in index_data.items():
@@ -1178,16 +1267,31 @@ def run_cover_update(force: bool = False, progress_callback=None) -> dict[str, A
         ):
             cached_key_set.add(str(cache_key))
     pending_songs = [song for song in songs if force or get_cover_cache_key(song) not in cached_key_set]
-    cover_file_map = fetch_cover_file_map(session, pending_songs)
-    all_file_titles = [
-        str(variant.get('file_title', ''))
-        for variants in cover_file_map.values()
-        for variant in variants
-    ]
-    image_info_map = fetch_image_info(session, all_file_titles)
+    with requests.Session() as session:
+        session.headers.update({'User-Agent': 'LanotaPlugin-OlivOS-Cover/1.0'})
+        cover_file_map = fetch_cover_file_map(session, pending_songs)
+        all_file_titles = [
+            str(variant.get('file_title', ''))
+            for variants in cover_file_map.values()
+            for variant in variants
+        ]
+        image_info_map = fetch_image_info(session, all_file_titles)
     downloaded = 0
     cached = len(songs) - len(pending_songs)
     failed = []
+    worker_local = threading.local()
+    worker_sessions_lock = threading.Lock()
+    worker_sessions: list[Any] = []
+
+    def _get_worker_session():
+        worker_session = getattr(worker_local, 'session', None)
+        if worker_session is None:
+            worker_session = requests.Session()
+            worker_session.headers.update({'User-Agent': 'LanotaPlugin-OlivOS-Cover/1.0'})
+            worker_local.session = worker_session
+            with worker_sessions_lock:
+                worker_sessions.append(worker_session)
+        return worker_session
 
     def download_one(song: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         variants = cover_file_map.get(get_cover_cache_key(song), [])
@@ -1199,8 +1303,7 @@ def run_cover_update(force: bool = False, progress_callback=None) -> dict[str, A
                 sources.append({**variant, 'image_info': image_info})
         if not sources:
             return song, []
-        worker_session = requests.Session()
-        worker_session.headers.update({'User-Agent': 'LanotaPlugin-OlivOS-Cover/1.0'})
+        worker_session = _get_worker_session()
         try:
             file_entries = []
             for variant_index, source in enumerate(sources, 1):
@@ -1229,25 +1332,44 @@ def run_cover_update(force: bool = False, progress_callback=None) -> dict[str, A
         except Exception:
             return song, []
 
+    pending_index_updates: dict[str, Any] = {}
+
+    def _flush_pending_index_updates() -> None:
+        if not pending_index_updates:
+            return
+        with cover_index_lock:
+            runtime_index = dict(load_runtime_cover_index())
+            runtime_index.update(pending_index_updates)
+            save_cover_index(runtime_index)
+        pending_index_updates.clear()
+
     completed = cached
-    with ThreadPoolExecutor(max_workers=max(1, config.cover_download_workers)) as executor:
-        future_list = [executor.submit(download_one, song) for song in pending_songs]
-        for future in as_completed(future_list):
-            song, file_entries = future.result()
-            completed += 1
-            if file_entries:
-                downloaded += 1
-                with cover_index_lock:
-                    runtime_index = load_runtime_cover_index()
-                    runtime_index[get_cover_cache_key(song)] = {
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, config.cover_download_workers)) as executor:
+            future_list = [executor.submit(download_one, song) for song in pending_songs]
+            for future in as_completed(future_list):
+                song, file_entries = future.result()
+                completed += 1
+                if file_entries:
+                    downloaded += 1
+                    pending_index_updates[get_cover_cache_key(song)] = {
                         'chapter': str(song.get('chapter', '')),
                         'files': file_entries,
                     }
-                    save_cover_index(runtime_index)
-            else:
-                failed.append(str(song.get('chapter') or song.get('title') or completed))
-            if callable(progress_callback):
-                progress_callback(completed, len(songs), downloaded, len(failed))
+                    # 每 20 首批量落盘一次，避免 700+ 次全量重写 cover_index.json。
+                    if len(pending_index_updates) >= _COVER_INDEX_BATCH_SIZE:
+                        _flush_pending_index_updates()
+                else:
+                    failed.append(str(song.get('chapter') or song.get('title') or completed))
+                if callable(progress_callback):
+                    progress_callback(completed, len(songs), downloaded, len(failed))
+    finally:
+        _flush_pending_index_updates()
+        for worker_session in worker_sessions:
+            try:
+                worker_session.close()
+            except Exception:
+                pass
     return {
         'total': len(songs),
         'downloaded': downloaded,
@@ -1474,15 +1596,8 @@ def run_full_check(apply: bool = False) -> dict[str, Any]:
     if not API_DEPENDENCIES_AVAILABLE:
         raise RuntimeError('缺少依赖：requests 与 mwparserfromhell')
 
-    session = requests.Session()
-    session.headers.update(
-        {
-            'User-Agent': 'Mozilla/5.0 LanotaPlugin-OlivOS/1.0',
-            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        }
-    )
-
-    data = song_sync.sanitize_song_markup(function.load_song_data())
+    # load_song_data 返回的曲库已完成标记清理；深拷贝一份隔离写时原地修改。
+    data = copy.deepcopy(function.load_song_data())
     original_count = len(data)
     official_catalog, official_source_errors = fetch_official_song_catalog()
     official_match_result = song_sync.match_song_catalog(data, official_catalog)
@@ -1510,30 +1625,18 @@ def run_full_check(apply: bool = False) -> dict[str, Any]:
     failed = 0
     results = []
 
-    for index, song in enumerate(data):
-        checked += 1
-        title = str(song.get('title') or song.get('title_outside') or song.get('chapter') or index)
-        official_song = official_by_local_index.get(index)
-        if official_song is None:
-            failed += 1
-            results.append(
-                {
-                    'title': title,
-                    'chapter': song.get('chapter', ''),
-                    'success': False,
-                    'changed': [],
-                    'error': '没有取得唯一可信的官方 songId 匹配',
-                }
-            )
-            continue
-        try:
-            overwritten, changed_fields = overwrite_existing_song_from_wiki(
-                session,
-                song,
-                official_song,
-                legacy_official_by_local_index.get(index),
-            )
-            if overwritten is None:
+    with requests.Session() as session:
+        session.headers.update(
+            {
+                'User-Agent': 'Mozilla/5.0 LanotaPlugin-OlivOS/1.0',
+                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            }
+        )
+        for index, song in enumerate(data):
+            checked += 1
+            title = str(song.get('title') or song.get('title_outside') or song.get('chapter') or index)
+            official_song = official_by_local_index.get(index)
+            if official_song is None:
                 failed += 1
                 results.append(
                     {
@@ -1541,51 +1644,70 @@ def run_full_check(apply: bool = False) -> dict[str, Any]:
                         'chapter': song.get('chapter', ''),
                         'success': False,
                         'changed': [],
-                        'error': 'wiki 页面解析失败或无 source_url/标题',
+                        'error': '没有取得唯一可信的官方 songId 匹配',
                     }
                 )
-            elif changed_fields:
-                if apply:
-                    data[index] = overwritten
-                updated += 1
+                continue
+            try:
+                overwritten, changed_fields = overwrite_existing_song_from_wiki(
+                    session,
+                    song,
+                    official_song,
+                    legacy_official_by_local_index.get(index),
+                )
+                if overwritten is None:
+                    failed += 1
+                    results.append(
+                        {
+                            'title': title,
+                            'chapter': song.get('chapter', ''),
+                            'success': False,
+                            'changed': [],
+                            'error': 'wiki 页面解析失败或无 source_url/标题',
+                        }
+                    )
+                elif changed_fields:
+                    if apply:
+                        data[index] = overwritten
+                    updated += 1
+                    results.append(
+                        {
+                            'title': title,
+                            'chapter': song.get('chapter', ''),
+                            'success': True,
+                            'changed': changed_fields,
+                        }
+                    )
+                else:
+                    unchanged += 1
+                    results.append(
+                        {
+                            'title': title,
+                            'chapter': song.get('chapter', ''),
+                            'success': True,
+                            'changed': [],
+                        }
+                    )
+            except Exception as exception_object:
+                failed += 1
                 results.append(
                     {
                         'title': title,
                         'chapter': song.get('chapter', ''),
-                        'success': True,
-                        'changed': changed_fields,
-                    }
-                )
-            else:
-                unchanged += 1
-                results.append(
-                    {
-                        'title': title,
-                        'chapter': song.get('chapter', ''),
-                        'success': True,
+                        'success': False,
                         'changed': [],
+                        'error': f'{type(exception_object).__name__}: {exception_object}',
                     }
                 )
-        except Exception as exception_object:
-            failed += 1
-            results.append(
-                {
-                    'title': title,
-                    'chapter': song.get('chapter', ''),
-                    'success': False,
-                    'changed': [],
-                    'error': f'{type(exception_object).__name__}: {exception_object}',
-                }
-            )
-        time.sleep(0.15)
+            time.sleep(0.15)
 
-    new_song_result = sync_new_songs_from_wiki(
-        session,
-        data,
-        official_catalog,
-        matched_official_ids=matched_official_ids,
-        apply=apply,
-    )
+        new_song_result = sync_new_songs_from_wiki(
+            session,
+            data,
+            official_catalog,
+            matched_official_ids=matched_official_ids,
+            apply=apply,
+        )
     added_songs = new_song_result.get('added_songs', [])
     title_outside_updates = new_song_result.get('title_outside_updates', [])
     official_pending = [
@@ -1608,7 +1730,6 @@ def run_full_check(apply: bool = False) -> dict[str, Any]:
     official_pending.extend(new_song_result.get('official_pending', []))
 
     if apply:
-        data = song_sync.sanitize_song_markup(data)
         if not function.save_song_data(data):
             raise RuntimeError('写入 song_list.json 失败，请检查插件数据目录权限。')
     return {
@@ -1638,15 +1759,8 @@ def run_update() -> dict[str, Any]:
     if not API_DEPENDENCIES_AVAILABLE:
         raise RuntimeError('缺少依赖：requests 与 mwparserfromhell')
 
-    session = requests.Session()
-    session.headers.update(
-        {
-            'User-Agent': 'Mozilla/5.0 LanotaPlugin-OlivOS/1.0',
-            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        }
-    )
-
-    data = song_sync.sanitize_song_markup(function.load_song_data())
+    # load_song_data 返回的曲库已完成标记清理；深拷贝一份隔离写时原地修改。
+    data = copy.deepcopy(function.load_song_data())
     original_count = len(data)
     official_catalog, official_source_errors = fetch_official_song_catalog()
     data, official_update_stats, official_match_result = match_and_apply_official_catalog(
@@ -1658,90 +1772,96 @@ def run_update() -> dict[str, Any]:
         for item in official_match_result.get('matched', [])
         if item.get('song_id')
     }
-    new_song_result = sync_new_songs_from_wiki(
-        session,
-        data,
-        official_catalog,
-        matched_official_ids=matched_official_ids,
-        apply=True,
-    )
-    new_songs = [song for song in new_song_result.get('added_songs', []) if isinstance(song, dict)]
-    new_titles = [str(song.get('title', '')) for song in new_songs]
-
-    # Wiki 新曲是在首次匹配之后才加入的；同一轮更新必须用国际服目录再次匹配，
-    # 否则新曲会被保存为没有 official_songid，直到下一次手动更新才会补齐。
-    data, rematch_stats, official_match_result = match_and_apply_official_catalog(
-        data,
-        official_catalog,
-    )
-    official_update_stats = {
-        'matched': rematch_stats.get('matched', official_update_stats.get('matched', 0)),
-        'legacy_matched': rematch_stats.get(
-            'legacy_matched', official_update_stats.get('legacy_matched', 0)
-        ),
-        'changed_songs': official_update_stats.get('changed_songs', 0)
-        + rematch_stats.get('changed_songs', 0),
-        'changed_fields': dict(official_update_stats.get('changed_fields', {})),
-    }
-    for field, count in rematch_stats.get('changed_fields', {}).items():
-        official_update_stats['changed_fields'][field] = (
-            official_update_stats['changed_fields'].get(field, 0) + count
+    with requests.Session() as session:
+        session.headers.update(
+            {
+                'User-Agent': 'Mozilla/5.0 LanotaPlugin-OlivOS/1.0',
+                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            }
         )
+        new_song_result = sync_new_songs_from_wiki(
+            session,
+            data,
+            official_catalog,
+            matched_official_ids=matched_official_ids,
+            apply=True,
+        )
+        new_songs = [song for song in new_song_result.get('added_songs', []) if isinstance(song, dict)]
+        new_titles = [str(song.get('title', '')) for song in new_songs]
 
-    # 新曲二次匹配完成后再检查缺失字段，确保新增曲也会进入本轮 Wiki/API 补全。
-    official_by_id = {str(song.get('songId', '')): song for song in official_catalog}
-    songs_with_missing = []
-    for song in data:
-        missing = check_missing_fields(song)
-        if missing:
-            songs_with_missing.append({'song': song, 'missing': missing})
+        # Wiki 新曲是在首次匹配之后才加入的；同一轮更新必须用国际服目录再次匹配，
+        # 否则新曲会被保存为没有 official_songid，直到下一次手动更新才会补齐。
+        data, rematch_stats, official_match_result = match_and_apply_official_catalog(
+            data,
+            official_catalog,
+        )
+        official_update_stats = {
+            'matched': rematch_stats.get('matched', official_update_stats.get('matched', 0)),
+            'legacy_matched': rematch_stats.get(
+                'legacy_matched', official_update_stats.get('legacy_matched', 0)
+            ),
+            'changed_songs': official_update_stats.get('changed_songs', 0)
+            + rematch_stats.get('changed_songs', 0),
+            'changed_fields': dict(official_update_stats.get('changed_fields', {})),
+        }
+        for field, count in rematch_stats.get('changed_fields', {}).items():
+            official_update_stats['changed_fields'][field] = (
+                official_update_stats['changed_fields'].get(field, 0) + count
+            )
 
-    update_results = []
-    for item in songs_with_missing:
-        song = item['song']
-        official_song = official_by_id.get(str(song.get(song_sync.OFFICIAL_SONG_ID_FIELD, '')))
-        if official_song is None:
+        # 新曲二次匹配完成后再检查缺失字段，确保新增曲也会进入本轮 Wiki/API 补全。
+        official_by_id = {str(song.get('songId', '')): song for song in official_catalog}
+        songs_with_missing = []
+        for song in data:
+            missing = check_missing_fields(song)
+            if missing:
+                songs_with_missing.append({'song': song, 'missing': missing})
+
+        update_results = []
+        for item in songs_with_missing:
+            song = item['song']
+            official_song = official_by_id.get(str(song.get(song_sync.OFFICIAL_SONG_ID_FIELD, '')))
+            if official_song is None:
+                update_results.append(
+                    {
+                        'title': song.get('title', ''),
+                        'chapter': song.get('chapter', ''),
+                        'missing': item['missing'],
+                        'updated': [],
+                        'success': False,
+                        'error': '国际服 API 未找到对应曲目，无法进行官方数据补全',
+                    }
+                )
+                continue
+            legacy_data = song.get('Legacy', {})
+            legacy_song_id = (
+                str(legacy_data.get(song_sync.OFFICIAL_SONG_ID_FIELD, '') or '')
+                if isinstance(legacy_data, dict)
+                else ''
+            )
+            updated_song, updated_fields = update_existing_song_from_wiki(
+                session,
+                song,
+                official_song,
+                official_by_id.get(legacy_song_id),
+            )
+            success = bool(updated_song and updated_fields)
+            if updated_song:
+                for index, old_song in enumerate(data):
+                    if old_song.get('chapter') == song.get('chapter'):
+                        data[index] = updated_song
+                        break
             update_results.append(
                 {
                     'title': song.get('title', ''),
                     'chapter': song.get('chapter', ''),
                     'missing': item['missing'],
-                    'updated': [],
-                    'success': False,
-                    'error': '国际服 API 未找到对应曲目，无法进行官方数据补全',
+                    'updated': updated_fields,
+                    'success': success,
                 }
             )
-            continue
-        legacy_data = song.get('Legacy', {})
-        legacy_song_id = (
-            str(legacy_data.get(song_sync.OFFICIAL_SONG_ID_FIELD, '') or '')
-            if isinstance(legacy_data, dict)
-            else ''
-        )
-        updated_song, updated_fields = update_existing_song_from_wiki(
-            session,
-            song,
-            official_song,
-            official_by_id.get(legacy_song_id),
-        )
-        success = bool(updated_song and updated_fields)
-        if updated_song:
-            for index, old_song in enumerate(data):
-                if old_song.get('chapter') == song.get('chapter'):
-                    data[index] = updated_song
-                    break
-        update_results.append(
-            {
-                'title': song.get('title', ''),
-                'chapter': song.get('chapter', ''),
-                'missing': item['missing'],
-                'updated': updated_fields,
-                'success': success,
-            }
-        )
-        time.sleep(0.2)
+            time.sleep(0.2)
 
-    data = song_sync.sanitize_song_markup(data)
     if not function.save_song_data(data):
         raise RuntimeError('写入 song_list.json 失败，请检查插件数据目录权限。')
     try:

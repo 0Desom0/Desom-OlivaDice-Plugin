@@ -42,18 +42,35 @@ REGION_ALIASES = {
 }
 
 
+_ocr_spec_lock = threading.Lock()
+_paddle_spec_available: bool | None = None
+_rapid_spec_available: bool | None = None
+
+
 def paddleocr_available() -> bool:
-    return bool(
-        importlib.util.find_spec('paddleocr')
-        and importlib.util.find_spec('paddle')
-    )
+    global _paddle_spec_available
+    if _paddle_spec_available is not None:
+        return _paddle_spec_available
+    with _ocr_spec_lock:
+        if _paddle_spec_available is None:
+            _paddle_spec_available = bool(
+                importlib.util.find_spec('paddleocr')
+                and importlib.util.find_spec('paddle')
+            )
+    return _paddle_spec_available
 
 
 def rapidocr_available() -> bool:
-    return bool(
-        importlib.util.find_spec('rapidocr_onnxruntime')
-        and importlib.util.find_spec('onnxruntime')
-    )
+    global _rapid_spec_available
+    if _rapid_spec_available is not None:
+        return _rapid_spec_available
+    with _ocr_spec_lock:
+        if _rapid_spec_available is None:
+            _rapid_spec_available = bool(
+                importlib.util.find_spec('rapidocr_onnxruntime')
+                and importlib.util.find_spec('onnxruntime')
+            )
+    return _rapid_spec_available
 
 
 def ocr_available() -> bool:
@@ -100,19 +117,29 @@ def load_overrides(plugin_event, region: str | None = None) -> list[dict[str, An
 
 def save_overrides(plugin_event, rows: list[dict[str, Any]]) -> bool:
     try:
-        data, user_id, bot_hash = _user_bucket(plugin_event)
-        storage: dict[str, dict[str, dict[str, Any]]] = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            region = normalize_region(row.get('region'))
-            chapter = str(row.get('chapter') or '').strip()
-            difficulty = _difficulty(row.get('difficulty'))
-            if not chapter or difficulty is None:
-                continue
-            storage.setdefault(region, {}).setdefault(chapter, {})[str(difficulty)] = row
-        data[user_id]['lanota_score_overrides'] = storage
-        return function.save_user_data(data, bot_hash)
+        bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
+        user_id = str(utils.get_sender_id_from_event(plugin_event))
+
+        def _mutate(data: dict[str, Any]) -> bool:
+            storage: dict[str, dict[str, dict[str, Any]]] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                region = normalize_region(row.get('region'))
+                chapter = str(row.get('chapter') or '').strip()
+                difficulty = _difficulty(row.get('difficulty'))
+                if not chapter or difficulty is None:
+                    continue
+                storage.setdefault(region, {}).setdefault(chapter, {})[str(difficulty)] = row
+            bucket = data.setdefault(user_id, {})
+            if not isinstance(bucket, dict):
+                bucket = {}
+                data[user_id] = bucket
+            bucket['lanota_score_overrides'] = storage
+            return True
+
+        saved, _ = function.update_user_data(bot_hash, _mutate)
+        return bool(saved)
     except Exception:
         return False
 
@@ -389,9 +416,13 @@ def _read_image(ref: str) -> Path | None:
             if len(encoded) > config.ocr_image_max_bytes * 4 // 3 + 16:
                 return None
             decoded = base64.b64decode(encoded, validate=True)
+            if len(decoded) > config.ocr_image_max_bytes:
+                return None
             temp = tempfile.NamedTemporaryFile(delete=False, suffix='.png')
-            temp.write(decoded)
-            temp.close()
+            try:
+                temp.write(decoded)
+            finally:
+                temp.close()
             return Path(temp.name)
         if ref.startswith('file://'):
             raw_path = urllib.parse.urlparse(ref).path
@@ -413,14 +444,37 @@ def _read_image(ref: str) -> Path | None:
         ):
             return olivos_file_path
         if ref.startswith(('http://', 'https://')) and requests is not None:
-            response = requests.get(ref, timeout=20)
-            response.raise_for_status()
-            if len(response.content) > config.ocr_image_max_bytes:
-                return None
-            temp = tempfile.NamedTemporaryFile(delete=False, suffix='.png')
-            temp.write(response.content)
-            temp.close()
-            return Path(temp.name)
+            max_bytes = config.ocr_image_max_bytes
+            response = requests.get(ref, timeout=20, stream=True)
+            try:
+                response.raise_for_status()
+                headers = getattr(response, 'headers', None) or {}
+                content_length = headers.get('Content-Length') if hasattr(headers, 'get') else None
+                if content_length and str(content_length).isdigit() and int(content_length) > max_bytes:
+                    return None
+                chunks = []
+                total_bytes = 0
+                for chunk in response.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    total_bytes += len(chunk)
+                    if total_bytes > max_bytes:
+                        return None
+                    chunks.append(chunk)
+                temp = tempfile.NamedTemporaryFile(delete=False, suffix='.png')
+                temp_path = temp.name
+                try:
+                    temp.write(b''.join(chunks))
+                except Exception:
+                    temp.close()
+                    Path(temp_path).unlink(missing_ok=True)
+                    raise
+                temp.close()
+                return Path(temp_path)
+            finally:
+                close_resp = getattr(response, 'close', None)
+                if callable(close_resp):
+                    close_resp()
     except Exception:
         return None
     return None
@@ -822,6 +876,8 @@ def _ocr_text(path: Path, force_full_image: bool = False) -> str:
 
 def _paddle_ocr_text(path: Path, force_full_image: bool = False) -> str:
     """使用 PaddleOCR 对 RapidOCR 失败结果进行二次识别。"""
+    if not paddleocr_available():
+        return ''
     return _ocr_text_with_predictor(path, force_full_image, _predict_paddle_ocr_text)
 
 
@@ -861,9 +917,11 @@ def _parse_game_result_ocr(
     text: str,
     songs: list[dict[str, Any]],
     region: str,
+    aliases: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
     from . import b30
 
+    aliases = aliases if isinstance(aliases, dict) else function.load_alias_data()
     sections = _split_ocr_sections(text)
     full_lines = sections.get('full', [])
     meta_lines = sections.get('meta', [])
@@ -888,7 +946,7 @@ def _parse_game_result_ocr(
     confidence = 0.0
     best_match_score = 0.0
     for candidate in title_candidates:
-        matched_song, matched_confidence = _match_song(candidate, songs)
+        matched_song, matched_confidence = _match_song(candidate, songs, aliases)
         if matched_song is None:
             continue
         matched_notes = matched_song.get('notes', {}) if isinstance(matched_song.get('notes'), dict) else {}
@@ -1104,9 +1162,10 @@ def _parse_portal_rating_list_ocr(
     text: str,
     songs: list[dict[str, Any]],
     region: str,
+    aliases: dict[str, list[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], dict[str, int | str]]:
     lines = [re.sub(r'\s+', ' ', line).strip() for line in str(text).splitlines() if line.strip()]
-    aliases = function.load_alias_data()
+    aliases = aliases if isinstance(aliases, dict) else function.load_alias_data()
     matched_rows = []
     row_starts = []
     errors = []
@@ -1228,9 +1287,15 @@ def _parse_portal_rating_list_ocr(
     return records, errors, stats
 
 
-def _parse_ocr(text: str, songs: list[dict[str, Any]], region: str) -> tuple[dict[str, Any] | None, str]:
+def _parse_ocr(
+    text: str,
+    songs: list[dict[str, Any]],
+    region: str,
+    aliases: dict[str, list[str]] | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    aliases = aliases if isinstance(aliases, dict) else function.load_alias_data()
     if _looks_like_game_result(text) or '[[LANOTA_OCR_' in str(text):
-        return _parse_game_result_ocr(text, songs, region)
+        return _parse_game_result_ocr(text, songs, region, aliases)
 
     lines = [re.sub(r'\s+', ' ', line).strip() for line in str(text).splitlines() if line.strip()]
     difficulty = None
@@ -1299,7 +1364,7 @@ def _parse_ocr(text: str, songs: list[dict[str, Any]], region: str) -> tuple[dic
     best = None
     best_conf = 0.0
     for candidate in title_candidates:
-        song, confidence = _match_song(candidate, songs)
+        song, confidence = _match_song(candidate, songs, aliases)
         if confidence > best_conf:
             best, best_conf = song, confidence
     if best is None:
@@ -1340,10 +1405,11 @@ def _parse_ocr_records(
     text: str,
     songs: list[dict[str, Any]],
     region: str,
+    aliases: dict[str, list[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], dict[str, int | str]]:
     if _looks_like_portal_rating_list(text):
-        return _parse_portal_rating_list_ocr(text, songs, region)
-    record, error = _parse_ocr(text, songs, region)
+        return _parse_portal_rating_list_ocr(text, songs, region, aliases)
+    record, error = _parse_ocr(text, songs, region, aliases)
     return (
         [record] if record is not None else [],
         [error] if error else [],
@@ -1433,6 +1499,7 @@ def process_images(plugin_event, message_text: str, region: str = 'global') -> t
     ignored_count = max(0, len(refs) - config.ocr_max_images_per_message)
     refs = refs[:config.ocr_max_images_per_message]
     songs = function.load_song_data()
+    aliases = function.load_alias_data()
     rows = load_overrides(plugin_event)
     messages = []
     added = 0
@@ -1444,10 +1511,12 @@ def process_images(plugin_event, message_text: str, region: str = 'global') -> t
         is_downloaded_temp = ref.startswith(('http://', 'https://', 'base64://'))
         try:
             text = _ocr_text(path)
-            records, errors, parse_stats = _parse_ocr_records(text, songs, region)
+            records, errors, parse_stats = _parse_ocr_records(text, songs, region, aliases=aliases)
             if rapidocr_available() and _ocr_parse_needs_fallback(records, errors, parse_stats):
                 paddle_text = _paddle_ocr_text(path)
-                paddle_records, paddle_errors, paddle_stats = _parse_ocr_records(paddle_text, songs, region)
+                paddle_records, paddle_errors, paddle_stats = _parse_ocr_records(
+                    paddle_text, songs, region, aliases=aliases,
+                )
                 if _ocr_parse_quality(paddle_records, paddle_errors, paddle_stats) > _ocr_parse_quality(
                     records,
                     errors,
@@ -1456,7 +1525,7 @@ def process_images(plugin_event, message_text: str, region: str = 'global') -> t
                     records, errors, parse_stats = paddle_records, paddle_errors, paddle_stats
             if not records and _is_portrait_ocr_candidate(path):
                 text = _paddle_ocr_text(path, force_full_image=True)
-                records, errors, parse_stats = _parse_ocr_records(text, songs, region)
+                records, errors, parse_stats = _parse_ocr_records(text, songs, region, aliases=aliases)
         except Exception as exception_object:
             records = []
             errors = [f'图片识别失败：{type(exception_object).__name__}: {exception_object}']
@@ -1563,9 +1632,10 @@ def list_text(plugin_event, region: str | None = None) -> str:
     except Exception:
         catalog = {}
     lines = [f'已录入成绩（{portal.region_display_name(region) if region else "全部区服"}）：']
+    chapter_index = _override_chapter_index(catalog)
     for index, raw_row in enumerate(rows, 1):
         row = dict(raw_row)
-        chart = _find_override_chart(catalog, row)
+        chart = _find_override_chart(catalog, row, chapter_index)
         if (
             chart is not None
             and chart.get('total') is not None
@@ -1688,9 +1758,26 @@ def delete(plugin_event, argument: str) -> str:
     )
 
 
+def _override_chapter_index(
+    catalog: dict[tuple[str, int], dict[str, Any]],
+) -> dict[tuple[str, int], list[dict[str, Any]]]:
+    """按 (chapter, difficulty) 预分组曲谱，避免每条覆盖成绩全量扫描目录。"""
+    index: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for chart in catalog.values():
+        try:
+            diff = int(chart.get('difficulty', -1))
+        except (TypeError, ValueError):
+            continue
+        chapter = str(chart.get('chapter') or '').strip().casefold()
+        if chapter:
+            index.setdefault((chapter, diff), []).append(chart)
+    return index
+
+
 def _find_override_chart(
     catalog: dict[tuple[str, int], dict[str, Any]],
     override: dict[str, Any],
+    chapter_index: dict[tuple[str, int], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any] | None:
     difficulty = _difficulty(override.get('difficulty'))
     if difficulty is None:
@@ -1701,12 +1788,15 @@ def _find_override_chart(
         if exact is not None:
             return exact
     chapter = str(override.get('chapter') or '').strip().casefold()
-    candidates = [
-        chart
-        for chart in catalog.values()
-        if int(chart.get('difficulty', -1)) == difficulty
-        and str(chart.get('chapter') or '').strip().casefold() == chapter
-    ]
+    if chapter_index is not None:
+        candidates = chapter_index.get((chapter, difficulty), [])
+    else:
+        candidates = [
+            chart
+            for chart in catalog.values()
+            if int(chart.get('difficulty', -1)) == difficulty
+            and str(chart.get('chapter') or '').strip().casefold() == chapter
+        ]
     return next(
         (chart for chart in candidates if str(chart.get('chartSet')) == 'current'),
         candidates[0] if candidates else None,
@@ -1727,12 +1817,13 @@ def merge_into_entries(
     remaining = []
     used = 0
     removed = 0
+    chapter_index = _override_chapter_index(catalog)
     for override in overrides:
         if normalize_region(override.get('region')) != normalized_region:
             remaining.append(override)
             continue
         difficulty = _difficulty(override.get('difficulty'))
-        chart = _find_override_chart(catalog, override)
+        chart = _find_override_chart(catalog, override, chapter_index)
         if chart is None:
             remaining.append(override)
             continue
@@ -1844,6 +1935,7 @@ def apply_to_song_scores(
     remaining = []
     used = 0
     removed = 0
+    chapter_index = _override_chapter_index(catalog)
     for override in all_overrides:
         override_region = normalize_region(override.get('region'))
         song_id = str(override.get('song_id') or '').strip()
@@ -1862,7 +1954,7 @@ def apply_to_song_scores(
             continue
         key = (chart_set, difficulty)
         official = by_key.get(key)
-        chart = _find_override_chart(catalog, override)
+        chart = _find_override_chart(catalog, override, chapter_index)
         official_rating = None
         if official is not None and chart is not None:
             official_rating = b30.calculate_score_rating(
@@ -1950,11 +2042,12 @@ def reconcile_official_scores(
     overrides = load_overrides(plugin_event)
     remaining = []
     removed = 0
+    chapter_index = _override_chapter_index(catalog)
     for override in overrides:
         if normalize_region(override.get('region')) != normalized_region:
             remaining.append(override)
             continue
-        chart = _find_override_chart(catalog, override)
+        chart = _find_override_chart(catalog, override, chapter_index)
         single_rating = _clean_single_rating(override.get('single_rating'))
         if chart is None or single_rating is None:
             remaining.append(override)

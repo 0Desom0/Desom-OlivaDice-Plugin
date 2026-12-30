@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import threading
 import traceback
+import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,18 @@ from . import config
 
 runtime_proc = None
 initialized = False
+# 保留旧导出符号 file_lock 以兼容外部调用，内部优先使用按路径细粒度锁。
 file_lock = threading.RLock()
+_path_locks_guard = threading.Lock()
+_path_locks: dict[str, threading.RLock] = {}
+_json_cache_lock = threading.RLock()
+_json_cache: dict[str, tuple[tuple[int, int], Any]] = {}
+_config_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+_JSON_CACHE_MAX_ENTRIES = 128
+_JSON_CACHE_INLINE_PARSE_LIMIT = 131072
+_BINARY_SEED_EXTENSIONS = frozenset({
+    '.ttf', '.otf', '.ttc', '.png', '.webp', '.jpg', '.jpeg', '.gif', '.ico',
+})
 reply_segment_pattern = re.compile(r'^\[(?:OP|CQ):reply(?:,[^\]]*)?\]', re.IGNORECASE)
 at_segment_pattern = re.compile(r'^\[(?P<mode>OP|CQ):at,(?P<params>[^\]]*)\]', re.IGNORECASE)
 
@@ -97,26 +109,125 @@ def ensure_folder(path: str | Path) -> str:
     return str(path)
 
 
-def read_json_file(file_path: str | Path, default_value: Any) -> Any:
+def _normalize_path_key(file_path: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(os.fspath(file_path)))
+
+
+def _get_path_lock(file_path: str | Path) -> threading.RLock:
+    """按规范化路径返回可重入锁，避免无关文件互相阻塞。"""
+    key = _normalize_path_key(file_path)
+    with _path_locks_guard:
+        lock = _path_locks.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _path_locks[key] = lock
+        return lock
+
+
+def get_file_stamp(file_path: str | Path) -> tuple[int, int] | None:
+    """返回文件的 (st_mtime_ns, st_size) 指纹；文件不存在时返回 None。"""
     try:
-        if not os.path.exists(file_path):
+        st = os.stat(file_path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def invalidate_json_cache(file_path: str | Path | None = None) -> None:
+    """清理指定文件或全部 JSON 内存缓存。"""
+    with _json_cache_lock:
+        if file_path is None:
+            _json_cache.clear()
+            _config_cache.clear()
+            return
+        norm_key = _normalize_path_key(file_path)
+        _json_cache.pop(norm_key, None)
+        _config_cache.pop(norm_key, None)
+
+
+def _store_json_cache(norm_key: str, stamp: tuple[int, int], data: Any) -> None:
+    with _json_cache_lock:
+        if norm_key not in _json_cache and len(_json_cache) >= _JSON_CACHE_MAX_ENTRIES:
+            oldest_key = next(iter(_json_cache))
+            _json_cache.pop(oldest_key, None)
+            _config_cache.pop(oldest_key, None)
+        _json_cache[norm_key] = (stamp, data)
+
+
+def _clone_flat_config(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: list(value) if isinstance(value, list) else (dict(value) if isinstance(value, dict) else value)
+        for key, value in data.items()
+    }
+
+
+def read_json_file(file_path: str | Path, default_value: Any, *, copy_data: bool = True) -> Any:
+    try:
+        target_path = os.fspath(file_path)
+        norm_key = _normalize_path_key(target_path)
+        stamp = get_file_stamp(target_path)
+        if stamp is None:
+            invalidate_json_cache(target_path)
             return copy.deepcopy(default_value)
-        with file_lock:
-            with open(file_path, 'r', encoding='utf-8') as file_object:
-                return json.load(file_object)
+        with _json_cache_lock:
+            cached = _json_cache.get(norm_key)
+            if cached is not None and cached[0] == stamp:
+                return copy.deepcopy(cached[1]) if copy_data else cached[1]
+        with _get_path_lock(target_path):
+            stamp = get_file_stamp(target_path)
+            if stamp is None:
+                invalidate_json_cache(target_path)
+                return copy.deepcopy(default_value)
+            with _json_cache_lock:
+                cached = _json_cache.get(norm_key)
+                if cached is not None and cached[0] == stamp:
+                    return copy.deepcopy(cached[1]) if copy_data else cached[1]
+            with open(target_path, 'r', encoding='utf-8') as file_object:
+                parsed = json.load(file_object)
+            _store_json_cache(norm_key, stamp, parsed)
+            return copy.deepcopy(parsed) if copy_data else parsed
     except Exception:
         return copy.deepcopy(default_value)
 
 
+def read_json_file_cached(file_path: str | Path, default_value: Any) -> Any:
+    """内部只读接口：直接返回受 (mtime_ns, size) 校验的缓存视图，避免无谓深拷贝。"""
+    return read_json_file(file_path, default_value, copy_data=False)
+
+
 def save_json_file(file_path: str | Path, data: Any) -> bool:
+    target_path = os.fspath(file_path)
+    norm_key = _normalize_path_key(target_path)
+    temp_path = ''
     try:
-        with file_lock:
-            ensure_folder(Path(file_path).parent)
-            with open(file_path, 'w', encoding='utf-8') as file_object:
-                json.dump(data, file_object, ensure_ascii=False, indent=2)
+        serialized = json.dumps(data, ensure_ascii=False, indent=2)
+        with _get_path_lock(target_path):
+            ensure_folder(Path(target_path).parent)
+            temp_path = (
+                f'{target_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp'
+            )
+            with open(temp_path, 'w', encoding='utf-8') as file_object:
+                file_object.write(serialized)
+            os.replace(temp_path, target_path)
+            temp_path = ''
+            stamp = get_file_stamp(target_path)
+            with _json_cache_lock:
+                _config_cache.pop(norm_key, None)
+                if stamp is not None and len(serialized) <= _JSON_CACHE_INLINE_PARSE_LIMIT:
+                    # 直接用刚序列化的文本反序列化为独立缓存副本，隔离调用方后续原地修改。
+                    _store_json_cache(norm_key, stamp, json.loads(serialized))
+                else:
+                    _json_cache.pop(norm_key, None)
         return True
     except Exception:
+        invalidate_json_cache(target_path)
         return False
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 
 
 def merge_dict_with_default(source: Any, default: dict[str, Any]) -> dict[str, Any]:
@@ -177,12 +288,23 @@ def get_bot_config_path(bot_hash: Any) -> str:
 
 def load_global_config() -> dict[str, Any]:
     file_path = get_global_config_path()
-    file_exists = os.path.exists(file_path)
-    file_data = read_json_file(file_path, config.default_global_config)
+    norm_key = _normalize_path_key(file_path)
+    stamp = get_file_stamp(file_path)
+    if stamp is not None:
+        with _json_cache_lock:
+            cached = _config_cache.get(norm_key)
+            if cached is not None and cached[0] == stamp:
+                return _clone_flat_config(cached[1])
+    file_exists = stamp is not None
+    file_data = read_json_file(file_path, config.default_global_config, copy_data=False)
     data = merge_dict_with_default(file_data, config.default_global_config)
     data['configured_master_list'] = normalize_id_list(data.get('configured_master_list', []))
     if not file_exists or data != file_data:
         save_json_file(file_path, data)
+        stamp = get_file_stamp(file_path)
+    if stamp is not None:
+        with _json_cache_lock:
+            _config_cache[norm_key] = (stamp, _clone_flat_config(data))
     return data
 
 
@@ -210,16 +332,29 @@ def migrate_configured_master_list_to_global(master_list: Any) -> None:
 
 def load_bot_config(bot_hash: Any) -> dict[str, Any]:
     file_path = get_bot_config_path(bot_hash)
-    file_exists = os.path.exists(file_path)
-    file_data = read_json_file(file_path, config.default_bot_config)
+    norm_key = _normalize_path_key(file_path)
+    stamp = get_file_stamp(file_path)
+    if stamp is not None:
+        with _json_cache_lock:
+            cached = _config_cache.get(norm_key)
+            if cached is not None and cached[0] == stamp:
+                return _clone_flat_config(cached[1])
+    file_exists = stamp is not None
+    file_data = read_json_file(file_path, config.default_bot_config, copy_data=False)
+    migrated = False
     if isinstance(file_data, dict) and 'configured_master_list' in file_data:
         migrate_configured_master_list_to_global(file_data.get('configured_master_list', []))
         file_data = dict(file_data)
         file_data.pop('configured_master_list', None)
+        migrated = True
     data = merge_dict_with_default(file_data, config.default_bot_config)
     data['disabled_group_list'] = normalize_group_id_list(data.get('disabled_group_list', []))
-    if not file_exists or data != file_data:
+    if not file_exists or migrated or data != file_data:
         save_json_file(file_path, data)
+        stamp = get_file_stamp(file_path)
+    if stamp is not None:
+        with _json_cache_lock:
+            _config_cache[norm_key] = (stamp, _clone_flat_config(data))
     return data
 
 
@@ -250,8 +385,43 @@ def ensure_user_data_file(bot_hash: Any = None) -> str:
     user_data_path = get_user_data_path(bot_hash)
     if os.path.exists(user_data_path):
         return user_data_path
-    save_json_file(user_data_path, {})
+    with _get_path_lock(user_data_path):
+        if not os.path.exists(user_data_path):
+            save_json_file(user_data_path, {})
     return user_data_path
+
+
+def get_user_data_lock(bot_hash: Any = None) -> threading.RLock:
+    """按 linked bot 的 UserData.json 路径返回可重入 RMW 锁。"""
+    return _get_path_lock(get_user_data_path(bot_hash))
+
+
+def update_user_data(bot_hash: Any, mutator, *, loader=None, saver=None) -> tuple[bool, Any]:
+    """在按 bot 隔离的锁内原子完成 UserData.json 的读-改-写。
+
+    mutator(user_data) 可返回 (should_save: bool, result) 以按需跳过写盘，
+    或直接返回结果值（默认写盘）。
+    """
+    with get_user_data_lock(bot_hash):
+        if loader is None:
+            user_data_path = ensure_user_data_file(bot_hash)
+            raw_data = read_json_file(user_data_path, {}, copy_data=True)
+        else:
+            raw_data = loader(bot_hash)
+        user_data = raw_data if isinstance(raw_data, dict) else {}
+        outcome = mutator(user_data)
+        should_save = True
+        result = outcome
+        if isinstance(outcome, tuple) and len(outcome) == 2 and isinstance(outcome[0], bool):
+            should_save, result = outcome
+        if not should_save:
+            return True, result
+        if saver is None:
+            user_data_path = ensure_user_data_file(bot_hash)
+            saved = save_json_file(user_data_path, user_data)
+        else:
+            saved = bool(saver(user_data, bot_hash))
+        return saved, result
 
 
 def get_song_data_dir() -> str:
@@ -283,6 +453,11 @@ def get_cover_index_path() -> str:
 def get_adjusted_cover_art_dir() -> str:
     """获取纵向校正后的曲绘缓存目录。"""
     return ensure_folder(os.path.join(get_cover_art_dir(), config.adjusted_cover_art_folder_name))
+
+
+def get_b30_cover_thumb_dir() -> str:
+    """获取 B30 专用的 332x332 WebP 缩略图缓存目录。"""
+    return ensure_folder(os.path.join(get_cover_art_dir(), 'Thumb332'))
 
 
 def get_seed_cover_art_dir() -> str:
@@ -354,26 +529,84 @@ def get_b30_asset_dir() -> str:
 
 
 def sync_b30_assets() -> None:
-    """把 B30 图片资源同步到 OlivOS 运行期数据目录。"""
+    """把 B30 图片资源同步到 OlivOS 运行期数据目录；尺寸与时间戳一致时跳过复制。"""
     try:
         source_dir = config.asset_data_dir / 'B30Assets'
         if not source_dir.is_dir():
             return
         target_dir = Path(get_b30_asset_dir())
         for source_path in source_dir.iterdir():
-            if source_path.is_file():
-                shutil.copy2(source_path, target_dir / source_path.name)
+            if not source_path.is_file():
+                continue
+            target_path = target_dir / source_path.name
+            try:
+                src_stat = source_path.stat()
+                if target_path.is_file():
+                    dst_stat = target_path.stat()
+                    if dst_stat.st_size == src_stat.st_size and dst_stat.st_mtime_ns == src_stat.st_mtime_ns:
+                        continue
+            except OSError:
+                pass
+            shutil.copy2(source_path, target_path)
     except Exception as exception_object:
         error_log(None, f'B30 资源同步失败：{type(exception_object).__name__}: {exception_object}')
 
 
+def _is_binary_seed_path(seed_path: Path, target_path: str | Path) -> bool:
+    return (
+        Path(target_path).suffix.lower() in _BINARY_SEED_EXTENSIONS
+        or seed_path.suffix.lower() in _BINARY_SEED_EXTENSIONS
+    )
+
+
+def copy_binary_seed_file(seed_path: Path, target_path: str | Path, min_bytes: int = 1024) -> bool:
+    """复制字体/图片等二进制种子文件并校验大小；绝不回退写入 `{}` 破坏二进制文件。"""
+    target_str = os.fspath(target_path)
+    temp_path = ''
+    try:
+        with _get_path_lock(target_str):
+            if os.path.isfile(target_str) and os.path.getsize(target_str) > min_bytes:
+                return True
+            if not seed_path.is_file():
+                return False
+            if seed_path.stat().st_size <= min_bytes:
+                return False
+            ensure_folder(Path(target_str).parent)
+            temp_path = (
+                f'{target_str}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp'
+            )
+            shutil.copy2(seed_path, temp_path)
+            if os.path.getsize(temp_path) <= min_bytes:
+                return False
+            os.replace(temp_path, target_str)
+            temp_path = ''
+            return True
+    except Exception as exception_object:
+        debug_log(
+            None,
+            f'二进制种子文件复制失败：{seed_path} -> {target_str}：'
+            f'{type(exception_object).__name__}: {exception_object}',
+        )
+        return False
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
 def copy_seed_file(seed_path: Path, target_path: str, default_value: Any) -> None:
+    if _is_binary_seed_path(seed_path, target_path):
+        copy_binary_seed_file(seed_path, target_path)
+        return
     try:
         if os.path.exists(target_path):
             return
         ensure_folder(Path(target_path).parent)
         if seed_path.exists():
             shutil.copy2(seed_path, target_path)
+            invalidate_json_cache(target_path)
         else:
             save_json_file(target_path, default_value)
     except Exception:
@@ -402,19 +635,19 @@ def initialize_plugin(Proc=None) -> None:
         ensure_folder(get_adjusted_cover_art_dir())
         ensure_folder(get_excel_table_dir())
         ensure_folder(get_generate_image_dir())
-        save_global_config(load_global_config())
+        # load_global_config 在文件缺失或结构需补全时才落盘，避免每次 init 无条件重写。
+        load_global_config()
         ensure_runtime_bot_config_files(Proc)
 
         copy_seed_file(config.asset_data_dir / 'SongList' / config.song_list_file_name, get_song_list_path(), [])
         copy_seed_file(config.asset_data_dir / 'SongList' / config.song_alias_file_name, get_song_alias_path(), {})
         copy_seed_file(config.asset_data_dir / 'SongList' / config.song_table_file_name, get_song_table_path(), {})
         copy_seed_excel_table_if_empty()
-        copy_seed_file(config.asset_data_dir / config.font_file_name, get_font_path(), {})
+        copy_binary_seed_file(config.asset_data_dir / config.font_file_name, get_font_path())
         for portal_font_file_name in config.portal_font_file_name_list:
-            copy_seed_file(
+            copy_binary_seed_file(
                 config.asset_data_dir / portal_font_file_name,
                 get_portal_font_path(portal_font_file_name),
-                {},
             )
         sync_b30_assets()
         if not os.path.exists(get_user_data_path()):

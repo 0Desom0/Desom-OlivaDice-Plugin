@@ -11,19 +11,26 @@ from . import function, portal, utils
 
 DIFFICULTIES = ('whisper', 'acoustic', 'ultra', 'master')
 RITMO_START = datetime.date(2021, 9, 7)
-_RITMO_IMAGE = None
+
+
+def _load_ritmo_image() -> str:
+    """导入时即内联里莫立绘，避免 OPK 清理临时解包目录后读不到 Data/ritmo.webp。"""
+    path = Path(__file__).parent / 'Data' / 'ritmo.webp'
+    try:
+        payload = base64.b64encode(path.read_bytes()).decode('ascii')
+        return 'data:image/webp;base64,' + payload
+    except OSError:
+        return ''
+
+
+_RITMO_IMAGE = _load_ritmo_image()
 
 
 def _ritmo_image() -> str:
     """里莫立绘内联成 data URI：无头浏览器截图时不需要额外读文件。"""
     global _RITMO_IMAGE
-    if _RITMO_IMAGE is None:
-        path = Path(__file__).parent / 'Data' / 'ritmo.webp'
-        try:
-            payload = base64.b64encode(path.read_bytes()).decode('ascii')
-            _RITMO_IMAGE = 'data:image/webp;base64,' + payload
-        except OSError:
-            _RITMO_IMAGE = ''
+    if not _RITMO_IMAGE:
+        _RITMO_IMAGE = _load_ritmo_image()
     return _RITMO_IMAGE
 
 
@@ -299,6 +306,11 @@ def fullcheck_rows(result):
 
 
 def version(kind):
+    if kind == 'ritmo':
+        # 里莫昏睡计时仅随日期变化（已包含在页面数据中），不与 song_list.json 绑定。
+        return ['ritmo-v1']
+    if kind == 'report':
+        return ['report-v1']
     paths = [utils.get_song_list_path()]
     if kind == 'table':
         paths.append(utils.get_song_table_path())

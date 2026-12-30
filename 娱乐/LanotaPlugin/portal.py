@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 import hashlib
 import json
 import math
@@ -27,27 +28,46 @@ from . import utils
 
 try:
     import requests
+    from requests.adapters import HTTPAdapter
 
     REQUESTS_AVAILABLE = True
 except Exception:
     requests = None
+    HTTPAdapter = None
     REQUESTS_AVAILABLE = False
 
 
+# 国际服 Firebase 登录锁与国服 Token 锁分离，避免跨区登录互相阻塞。
 portal_lock = threading.RLock()
+china_portal_lock = threading.RLock()
 portal_token: dict[str, Any] = {}
 china_portal_token: dict[str, Any] = {}
 render_context = threading.local()
 compare_cache_lock = threading.RLock()
-compare_cache: dict[str, dict[str, Any]] = {}
+compare_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 compare_cache_ttl_seconds = 60
+_COMPARE_CACHE_MAX_SIZE = 64
+_COMPARE_CACHE_STALE_TTL_SECONDS = 1800.0
+_http_session_lock = threading.Lock()
+_http_session = None
+_me_cache_lock = threading.Lock()
+_me_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_ME_CACHE_TTL_SECONDS = 900.0
+_browser_cache_lock = threading.Lock()
+_browser_cache: dict[str, Any] = {'key': None, 'path': None, 'checked_at': 0.0}
+_render_semaphore = threading.Semaphore(2)
 _PAGE_KINDS = ('time', 'table', 'notes', 'report', 'ritmo')
 _PAGE_LIMIT = 60
+_SONG_CARD_CACHE_LIMIT = 120
 # 冷启动一次 headless 截图实测 2.5~3.4 秒、偶发尖峰超过 4 秒；预算太紧会让长页
 # 频繁回退成文字图。单页放到 9 秒，整体预算在 pages.send 里另算。
 _PAGE_TIMEOUT = 9.0
 _page_cache_lock = threading.Lock()
 _page_pending: dict[Path, Future] = {}
+_song_card_cache_lock = threading.Lock()
+_song_card_pending: dict[Path, Future] = {}
+_CROP_LUT_3 = [0] * 4 + [255] * 252
+_TRIM_LUT_8 = [0] * 9 + [255] * 247
 CHINA_FALLBACK_NOTICE = '现已切换备用 API，部分字段暂无法获取；如需查询完整信息请联系管理员更新 Token。'
 
 REGION_ALIAS_MAP = {
@@ -123,7 +143,63 @@ def _load_page_templates() -> dict[str, str]:
     return templates
 
 
+def _load_card_templates() -> dict[tuple[str, str], str]:
+    """在导入阶段预载全部 HTML 卡片模板，确保 OPK 清理临时解包目录后仍可渲染。"""
+    assets = config.asset_data_dir
+    mapping = {
+        ('global', 'user'): config.lanota_portal_template_file_name,
+        ('china', 'user'): config.lanota_portal_china_template_file_name,
+        ('global', 'song'): config.lanota_portal_song_template_file_name,
+        ('china', 'song'): config.lanota_portal_china_song_template_file_name,
+        ('global', 'b30'): config.lanota_portal_b30_template_file_name,
+        ('china', 'b30'): config.lanota_portal_b30_template_file_name,
+    }
+    loaded: dict[tuple[str, str], str] = {}
+    file_cache: dict[str, str] = {}
+    for key, file_name in mapping.items():
+        if file_name not in file_cache:
+            try:
+                file_cache[file_name] = (assets / file_name).read_text(encoding='utf-8')
+            except OSError:
+                continue
+        loaded[key] = file_cache[file_name]
+    return loaded
+
+
 _page_templates = _load_page_templates()
+_card_templates = _load_card_templates()
+
+
+def _get_http_session():
+    global _http_session
+    if not REQUESTS_AVAILABLE or requests is None:
+        raise RuntimeError('缺少 requests 依赖。')
+    with _http_session_lock:
+        if _http_session is None:
+            session = requests.Session()
+            if HTTPAdapter is not None:
+                adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+                session.mount('http://', adapter)
+                session.mount('https://', adapter)
+            _http_session = session
+        return _http_session
+
+
+def close() -> None:
+    """释放 Portal HTTP 连接池与内存缓存。"""
+    global _http_session
+    with _http_session_lock:
+        session = _http_session
+        _http_session = None
+    if session is not None:
+        try:
+            session.close()
+        except Exception:
+            pass
+    with compare_cache_lock:
+        compare_cache.clear()
+    with _me_cache_lock:
+        _me_cache.clear()
 
 
 def _request_headers(token: str) -> dict[str, str]:
@@ -131,9 +207,8 @@ def _request_headers(token: str) -> dict[str, str]:
 
 
 def _request_json(method: str, url: str, **kwargs) -> dict[str, Any]:
-    if not REQUESTS_AVAILABLE or requests is None:
-        raise RuntimeError('缺少 requests 依赖。')
-    response = requests.request(
+    session = _get_http_session()
+    response = session.request(
         method,
         url,
         timeout=(config.lanota_portal_connect_timeout_seconds, config.lanota_portal_timeout_seconds),
@@ -218,9 +293,8 @@ def _login() -> dict[str, Any]:
 
 def _refresh_token(refresh_token: str, email: str) -> dict[str, Any]:
     url = f'https://securetoken.googleapis.com/v1/token?key={_firebase_api_key()}'
-    if not REQUESTS_AVAILABLE or requests is None:
-        raise RuntimeError('缺少 requests 依赖。')
-    response = requests.post(
+    session = _get_http_session()
+    response = session.post(
         url,
         data={'grant_type': 'refresh_token', 'refresh_token': refresh_token},
         headers={'Accept': 'application/json'},
@@ -256,10 +330,10 @@ def get_id_token() -> str:
             and int(portal_token.get('expires_at', 0)) > int(time.time())
         ):
             return str(portal_token['id_token'])
-        saved = utils.read_json_file(_auth_file_path(), {})
+        saved = utils.read_json_file_cached(_auth_file_path(), {})
         saved_email = str(saved.get('email', '') or '').casefold() if isinstance(saved, dict) else ''
         if isinstance(saved, dict) and saved.get('id_token') and saved_email == email.casefold():
-            portal_token = saved
+            portal_token = dict(saved)
             if int(saved.get('expires_at', 0)) > int(time.time()):
                 return str(saved['id_token'])
             if saved.get('refresh_token'):
@@ -327,9 +401,9 @@ def _jwt_exp(token: str) -> int:
 def get_china_token() -> str:
     """读取尚未过期的国服 chinaToken；国服没有刷新接口。"""
     global china_portal_token
-    with portal_lock:
-        # 手机上传的新文件优先于内存缓存，使 Token 无需重载插件即可热更新。
-        candidates = [utils.read_json_file(_china_auth_file_path(), {}), china_portal_token]
+    with china_portal_lock:
+        # 手机上传的新文件优先于内存缓存，通过 (mtime_ns, size) 缓存避免重复读盘且支持热更新。
+        candidates = [utils.read_json_file_cached(_china_auth_file_path(), {}), china_portal_token]
         for candidate in candidates:
             if not isinstance(candidate, dict):
                 continue
@@ -357,9 +431,9 @@ def api_get(
             return _request_json('GET', url, params=params, headers=_request_headers(request_token))
         except PermissionError as exception_object:
             global china_portal_token
-            with portal_lock:
+            with china_portal_lock:
                 china_portal_token = {}
-                saved = utils.read_json_file(_china_auth_file_path(), {})
+                saved = utils.read_json_file_cached(_china_auth_file_path(), {})
                 saved_token = str(saved.get('china_token', '') or '') if isinstance(saved, dict) else ''
                 # 只清除本次请求实际使用的旧 Token，不覆盖手机刚上传的新 Token。
                 if saved_token == request_token:
@@ -392,8 +466,55 @@ def get_player(nano_id: str, region: str = 'global') -> dict[str, Any]:
     return data
 
 
+def _peek_token_fingerprint(normalized_region: str) -> str:
+    """无副作用读取当前区域 Token 的摘要，用于缓存 /me 结果。"""
+    token = ''
+    if normalized_region == 'china':
+        with china_portal_lock:
+            saved = utils.read_json_file_cached(_china_auth_file_path(), {})
+            if isinstance(saved, dict) and saved.get('china_token'):
+                token = str(saved.get('china_token', '')).strip()
+            elif china_portal_token.get('china_token'):
+                token = str(china_portal_token.get('china_token', '')).strip()
+    else:
+        with portal_lock:
+            if portal_token.get('id_token'):
+                token = str(portal_token.get('id_token', '')).strip()
+            else:
+                saved = utils.read_json_file_cached(_auth_file_path(), {})
+                if isinstance(saved, dict) and saved.get('id_token'):
+                    token = str(saved.get('id_token', '')).strip()
+    if not token:
+        return ''
+    return hashlib.blake2b(token.encode('utf-8'), digest_size=12).hexdigest()
+
+
 def get_me(region: str = 'global') -> dict[str, Any]:
-    return api_get('me', region=region)
+    normalized_region = normalize_region(region)
+    token_fp = _peek_token_fingerprint(normalized_region)
+    now_mono = time.monotonic()
+    if token_fp:
+        cache_key = (normalized_region, token_fp)
+        with _me_cache_lock:
+            cached = _me_cache.get(cache_key)
+            if cached is not None and now_mono - cached[0] < _ME_CACHE_TTL_SECONDS:
+                return dict(cached[1])
+    data = api_get('me', region=normalized_region)
+    post_fp = _peek_token_fingerprint(normalized_region) or token_fp
+    if post_fp and isinstance(data, dict):
+        with _me_cache_lock:
+            if len(_me_cache) >= 16:
+                _me_cache.pop(next(iter(_me_cache)), None)
+            _me_cache[(normalized_region, post_fp)] = (time.monotonic(), dict(data))
+    return data
+
+
+def _read_user_info(plugin_event) -> dict[str, Any]:
+    bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
+    user_id = str(utils.get_sender_id_from_event(plugin_event) or '').strip()
+    user_data = function.load_user_data_readonly(bot_hash)
+    user_info = user_data.get(user_id, {})
+    return user_info if isinstance(user_info, dict) else {}
 
 
 def _user_data_and_info(plugin_event) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
@@ -405,9 +526,12 @@ def _user_data_and_info(plugin_event) -> tuple[str, str, dict[str, Any], dict[st
 
 
 def _normalize_binds(user_info: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    binds = user_info.get('lanota_binds', {})
-    if not isinstance(binds, dict):
-        binds = {}
+    raw_binds = user_info.get('lanota_binds', {})
+    binds = {
+        region_name: dict(entry)
+        for region_name, entry in raw_binds.items()
+        if isinstance(entry, dict)
+    } if isinstance(raw_binds, dict) else {}
     legacy_id = str(user_info.get('lanota_nano_id', '') or '').strip()
     legacy_region = normalize_region(user_info.get('lanota_region', 'global'))
     if legacy_id:
@@ -417,8 +541,7 @@ def _normalize_binds(user_info: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return binds
 
 
-def get_bound_nano_id(plugin_event, region: str | None = None) -> str:
-    _bot_hash, _user_id, user_info, _user_data = _user_data_and_info(plugin_event)
+def _get_bound_nano_id_from_info(user_info: dict[str, Any], region: str | None = None) -> str:
     binds = _normalize_binds(user_info)
     if region is not None:
         normalized_region = normalize_region(region)
@@ -430,6 +553,21 @@ def get_bound_nano_id(plugin_event, region: str | None = None) -> str:
         if nano_id:
             return nano_id
     return ''
+
+
+def _default_get_bound_nano_id(plugin_event, region: str | None = None) -> str:
+    return _get_bound_nano_id_from_info(_read_user_info(plugin_event), region)
+
+
+get_bound_nano_id = _default_get_bound_nano_id
+
+
+def get_bound_regions(plugin_event) -> list[str]:
+    """单次读取返回已绑定的区域列表（按国际服、国服顺序），兼容测试对 get_bound_nano_id 的替换。"""
+    if get_bound_nano_id is not _default_get_bound_nano_id:
+        return [region for region in ('global', 'china') if get_bound_nano_id(plugin_event, region)]
+    user_info = _read_user_info(plugin_event)
+    return [region for region in ('global', 'china') if _get_bound_nano_id_from_info(user_info, region)]
 
 
 def fallback_notice(data: Any) -> str:
@@ -477,30 +615,37 @@ def _china_fallback_compare(nano_id: str, portal_error: Exception) -> dict[str, 
 
 
 def get_bound_region(plugin_event) -> str:
-    if get_bound_nano_id(plugin_event, 'global'):
-        return 'global'
-    if get_bound_nano_id(plugin_event, 'china'):
-        return 'china'
-    return ''
+    regions = get_bound_regions(plugin_event)
+    return regions[0] if regions else ''
 
 
 def _save_user_cache(plugin_event, region: str, nano_id: str, data: dict[str, Any]) -> None:
-    bot_hash, user_id, user_info, user_data = _user_data_and_info(plugin_event)
-    cache = user_info.get('lanota_cache', {})
-    if not isinstance(cache, dict):
-        cache = {}
-    cache[region] = {
-        'nano_id': nano_id,
-        'data': data,
-        'saved_at': int(time.time()),
-    }
-    user_info['lanota_cache'] = cache
-    if not function.save_user_data(user_data, bot_hash):
+    bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
+    user_id = str(utils.get_sender_id_from_event(plugin_event) or '').strip()
+
+    def _mutate(user_data: dict[str, Any]) -> bool:
+        user_info = user_data.get(user_id)
+        if not isinstance(user_info, dict):
+            user_info = {}
+            user_data[user_id] = user_info
+        cache = user_info.get('lanota_cache', {})
+        if not isinstance(cache, dict):
+            cache = {}
+        cache[region] = {
+            'nano_id': nano_id,
+            'data': data,
+            'saved_at': int(time.time()),
+        }
+        user_info['lanota_cache'] = cache
+        return True
+
+    saved, _ = function.update_user_data(bot_hash, _mutate)
+    if not saved:
         utils.debug_log(None, '玩家资料缓存保存失败，请检查插件数据目录权限。')
 
 
 def _load_user_cache(plugin_event, region: str, nano_id: str) -> dict[str, Any] | None:
-    _bot_hash, _user_id, user_info, _user_data = _user_data_and_info(plugin_event)
+    user_info = _read_user_info(plugin_event)
     cache = user_info.get('lanota_cache', {})
     if not isinstance(cache, dict):
         return None
@@ -520,25 +665,36 @@ def bind_nano_id(plugin_event, nano_id: str, region: str = 'global') -> tuple[bo
         player = data.get('player', {})
         if not isinstance(player, dict) or not player.get('nanoId'):
             raise RuntimeError('主力 API 返回的玩家资料不完整。')
-        bot_hash, user_id, user_info, user_data = _user_data_and_info(plugin_event)
+        bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
+        user_id = str(utils.get_sender_id_from_event(plugin_event) or '').strip()
         if not user_id:
             raise RuntimeError('无法取得当前消息发送者 ID。')
-        binds = _normalize_binds(user_info)
-        binds[normalized_region] = {
-            'nano_id': clean_id,
-            'username': player.get('username', ''),
-            'updated_at': int(time.time()),
-        }
-        user_info['lanota_binds'] = binds
-        user_info['lanota_nano_id'] = clean_id
-        user_info['lanota_region'] = normalized_region
-        user_info['lanota_username'] = player.get('username', '')
-        user_info['lanota_bind_updated_at'] = int(time.time())
-        cache = user_info.get('lanota_cache', {})
-        if isinstance(cache, dict):
-            cache.pop(normalized_region, None)
-            user_info['lanota_cache'] = cache
-        if not function.save_user_data(user_data, bot_hash):
+        now_ts = int(time.time())
+
+        def _mutate(user_data: dict[str, Any]) -> bool:
+            user_info = user_data.get(user_id)
+            if not isinstance(user_info, dict):
+                user_info = {}
+                user_data[user_id] = user_info
+            binds = _normalize_binds(user_info)
+            binds[normalized_region] = {
+                'nano_id': clean_id,
+                'username': player.get('username', ''),
+                'updated_at': now_ts,
+            }
+            user_info['lanota_binds'] = binds
+            user_info['lanota_nano_id'] = clean_id
+            user_info['lanota_region'] = normalized_region
+            user_info['lanota_username'] = player.get('username', '')
+            user_info['lanota_bind_updated_at'] = now_ts
+            cache = user_info.get('lanota_cache', {})
+            if isinstance(cache, dict):
+                cache.pop(normalized_region, None)
+                user_info['lanota_cache'] = cache
+            return True
+
+        saved, _ = function.update_user_data(bot_hash, _mutate)
+        if not saved:
             raise OSError('好友码验证成功，但保存绑定失败，请检查插件数据目录权限。')
     except LookupError:
         return False, '验证失败：没有找到对应玩家。'
@@ -552,28 +708,40 @@ def bind_nano_id(plugin_event, nano_id: str, region: str = 'global') -> tuple[bo
 
 def unbind_nano_id(plugin_event, region: str = 'global') -> tuple[bool, str]:
     normalized_region = normalize_region(region)
-    bot_hash, user_id, user_info, user_data = _user_data_and_info(plugin_event)
-    binds = _normalize_binds(user_info)
-    if not str(binds.get(normalized_region, {}).get('nano_id', '') or '').strip():
+    bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
+    user_id = str(utils.get_sender_id_from_event(plugin_event) or '').strip()
+
+    def _mutate(user_data: dict[str, Any]) -> tuple[bool, bool]:
+        user_info = user_data.get(user_id)
+        if not isinstance(user_info, dict):
+            user_info = {}
+            user_data[user_id] = user_info
+        binds = _normalize_binds(user_info)
+        if not str(binds.get(normalized_region, {}).get('nano_id', '') or '').strip():
+            return False, False
+        binds.pop(normalized_region, None)
+        user_info['lanota_binds'] = binds
+        cache = user_info.get('lanota_cache', {})
+        if isinstance(cache, dict):
+            cache.pop(normalized_region, None)
+            user_info['lanota_cache'] = cache
+        remaining = [(region_name, entry) for region_name, entry in binds.items() if isinstance(entry, dict)]
+        if remaining:
+            fallback_region, fallback_entry = remaining[0]
+            user_info['lanota_nano_id'] = fallback_entry.get('nano_id', '')
+            user_info['lanota_region'] = fallback_region
+            user_info['lanota_username'] = fallback_entry.get('username', '')
+        else:
+            user_info.pop('lanota_nano_id', None)
+            user_info.pop('lanota_region', None)
+            user_info.pop('lanota_username', None)
+            user_info.pop('lanota_bind_updated_at', None)
+        return True, True
+
+    saved, found = function.update_user_data(bot_hash, _mutate)
+    if not found:
         return False, f'尚未绑定 {region_display_name(normalized_region)}好友码。'
-    binds.pop(normalized_region, None)
-    user_info['lanota_binds'] = binds
-    cache = user_info.get('lanota_cache', {})
-    if isinstance(cache, dict):
-        cache.pop(normalized_region, None)
-        user_info['lanota_cache'] = cache
-    remaining = [(region_name, entry) for region_name, entry in binds.items() if isinstance(entry, dict)]
-    if remaining:
-        fallback_region, fallback_entry = remaining[0]
-        user_info['lanota_nano_id'] = fallback_entry.get('nano_id', '')
-        user_info['lanota_region'] = fallback_region
-        user_info['lanota_username'] = fallback_entry.get('username', '')
-    else:
-        user_info.pop('lanota_nano_id', None)
-        user_info.pop('lanota_region', None)
-        user_info.pop('lanota_username', None)
-        user_info.pop('lanota_bind_updated_at', None)
-    if not function.save_user_data(user_data, bot_hash):
+    if not saved:
         return False, '解除绑定失败，请检查插件数据目录权限。'
     return True, f'已解除 {region_display_name(normalized_region)}好友码绑定。'
 
@@ -631,6 +799,8 @@ def get_compare_data_cached(
         cached_data = cached_entry.get('data') if isinstance(cached_entry, dict) else None
         saved_at = float(cached_entry.get('saved_at', 0) or 0) if isinstance(cached_entry, dict) else 0
         if isinstance(cached_data, dict) and now_time - saved_at <= compare_cache_ttl_seconds:
+            if isinstance(compare_cache, OrderedDict):
+                compare_cache.move_to_end(cache_key)
             return cached_data, nano_id, None
 
     try:
@@ -642,7 +812,23 @@ def get_compare_data_cached(
             data = _china_fallback_compare(nano_id, portal_error)
         data['_portal_region'] = selected_region
         with compare_cache_lock:
+            # 清理超过陈旧保留期的条目并按 LRU 限制总容量，防止内存无限增长。
+            stale_keys = [
+                key
+                for key, entry in list(compare_cache.items())
+                if not isinstance(entry, dict)
+                or now_time - float(entry.get('saved_at', 0) or 0) > _COMPARE_CACHE_STALE_TTL_SECONDS
+            ]
+            for stale_key in stale_keys:
+                compare_cache.pop(stale_key, None)
             compare_cache[cache_key] = {'data': data, 'saved_at': now_time}
+            if isinstance(compare_cache, OrderedDict):
+                compare_cache.move_to_end(cache_key)
+            while len(compare_cache) > _COMPARE_CACHE_MAX_SIZE:
+                if isinstance(compare_cache, OrderedDict):
+                    compare_cache.popitem(last=False)
+                else:
+                    compare_cache.pop(next(iter(compare_cache)), None)
         return data, nano_id, None
     except Exception as exception_object:
         if isinstance(cached_data, dict):
@@ -862,11 +1048,33 @@ def _browser_candidates() -> list[str]:
 
 
 def _find_browser() -> str | None:
+    global_config = utils.load_global_config()
+    cache_key = (
+        str(global_config.get('lanota_portal_browser_path', '') or '').strip(),
+        os.environ.get('LANOTA_BROWSER_PATH', ''),
+        os.environ.get('EDGE_PATH', ''),
+        os.environ.get('CHROME_PATH', ''),
+    )
+    now_mono = time.monotonic()
+    with _browser_cache_lock:
+        if _browser_cache['key'] == cache_key:
+            cached_path = _browser_cache['path']
+            if cached_path and os.path.isfile(cached_path):
+                return cached_path
+            if cached_path is None and now_mono - float(_browser_cache['checked_at']) < 60.0:
+                return None
+
+    found = None
     candidates = _browser_candidates()
     for candidate in candidates:
         if candidate and os.path.isfile(candidate):
-            return os.path.abspath(candidate)
-    return None
+            found = os.path.abspath(candidate)
+            break
+    with _browser_cache_lock:
+        _browser_cache['key'] = cache_key
+        _browser_cache['path'] = found
+        _browser_cache['checked_at'] = time.monotonic()
+    return found
 
 
 def browser_status_text() -> str:
@@ -921,47 +1129,79 @@ def _b30_screenshot_height(data: dict[str, Any]) -> int:
     return max(600, min(maximum_height, content_height))
 
 
+def _crop_song_image(image, scale_factor: float):
+    """按页面实际内容裁掉歌曲卡片底部空白，并返回 RGB 图像对象。"""
+    from PIL import Image, ImageChops
+
+    background = Image.new('RGB', image.size, image.getpixel((0, image.height - 1)))
+    difference = ImageChops.difference(image, background).convert('L')
+    bounding_box = difference.point(_CROP_LUT_3).getbbox()
+    if not bounding_box:
+        return image, False
+    bottom_padding = max(48, int(round(52 * scale_factor)))
+    target_bottom = min(image.height, bounding_box[3] + bottom_padding)
+    if target_bottom < image.height - 4:
+        return image.crop((0, 0, image.width, target_bottom)), True
+    return image, False
+
+
 def _crop_song_card(path: Path, scale_factor: float) -> None:
     """按页面实际内容裁掉歌曲卡片底部空白，并保留稳定外边距。"""
-    try:
-        from PIL import Image, ImageChops
-
-        with Image.open(path) as source_image:
-            image = source_image.convert('RGB')
-        background = Image.new('RGB', image.size, image.getpixel((0, image.height - 1)))
-        difference = ImageChops.difference(image, background).convert('L')
-        visible = difference.point(lambda value: 255 if value > 3 else 0)
-        bounding_box = visible.getbbox()
-        if not bounding_box:
-            return
-        bottom_padding = max(48, int(round(52 * scale_factor)))
-        target_bottom = min(image.height, bounding_box[3] + bottom_padding)
-        if target_bottom < image.height - 4:
-            image.crop((0, 0, image.width, target_bottom)).save(path)
-    except Exception as exception_object:
-        utils.debug_log(None, f'歌曲卡片自适应裁切失败：{type(exception_object).__name__}: {exception_object}')
-
-
-def _compress_rendered_card(path: Path) -> Path:
-    """保持截图像素尺寸不变，以高质量 WebP 缩小 Portal 卡片体积。"""
-    output_path = path.with_suffix('.webp')
     try:
         from PIL import Image
 
         with Image.open(path) as source_image:
-            source_image.convert('RGB').save(
-                output_path,
-                format='WEBP',
-                quality=95,
-                method=6,
-            )
-        if output_path.stat().st_size >= path.stat().st_size:
+            image = source_image.convert('RGB')
+        cropped, did_crop = _crop_song_image(image, scale_factor)
+        if did_crop:
+            cropped.save(path, format='PNG', compress_level=1)
+    except Exception as exception_object:
+        utils.debug_log(None, f'歌曲卡片自适应裁切失败：{type(exception_object).__name__}: {exception_object}')
+
+
+def _compress_rendered_card(
+    path: Path,
+    *,
+    crop_song: bool = False,
+    scale_factor: float = 2.0,
+) -> Path:
+    """保持截图像素尺寸不变，以 WebP (quality=85, method=2) 单遍压缩；歌曲卡片同步裁切避免二次 PNG 读写。"""
+    output_path = path.with_suffix('.webp')
+    cropped_image = None
+    did_crop = False
+    try:
+        from PIL import Image
+
+        with Image.open(path) as source_image:
+            image = source_image.convert('RGB')
+        if crop_song:
+            try:
+                image, did_crop = _crop_song_image(image, scale_factor)
+                if did_crop:
+                    cropped_image = image
+            except Exception as exception_object:
+                utils.debug_log(
+                    None,
+                    f'歌曲卡片自适应裁切失败：{type(exception_object).__name__}: {exception_object}',
+                )
+        image.save(
+            output_path,
+            format='WEBP',
+            quality=85,
+            method=2,
+        )
+        if not did_crop and output_path.stat().st_size >= path.stat().st_size:
             output_path.unlink(missing_ok=True)
             return path
         path.unlink(missing_ok=True)
         return output_path
     except Exception as exception_object:
         output_path.unlink(missing_ok=True)
+        if cropped_image is not None:
+            try:
+                cropped_image.save(path, format='PNG', compress_level=1)
+            except Exception:
+                pass
         utils.debug_log(None, f'HTML 卡片图片压缩失败：{type(exception_object).__name__}: {exception_object}')
         return path
 
@@ -973,7 +1213,9 @@ def _template_html(data: dict[str, Any], card_type: str = 'user') -> str:
             raise FileNotFoundError(f'缺少 lanota_portal_{card_type}.html 或共用页面资源。')
         template = _page_templates[card_type]
     else:
-        template = _template_path(normalized_region, card_type).read_text(encoding='utf-8')
+        template = _card_templates.get((normalized_region, card_type))
+        if template is None:
+            template = _template_path(normalized_region, card_type).read_text(encoding='utf-8')
     placeholder = '/*__LANOTA_DATA__*/'
     if placeholder not in template:
         raise RuntimeError('Lanota HTML 卡片模板缺少数据占位符。')
@@ -1009,6 +1251,64 @@ def _template_html(data: dict[str, Any], card_type: str = 'user') -> str:
     return template.replace(placeholder, f'window.__LANOTA_DATA__ = {_escape_json(template_data)};', 1)
 
 
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """终止超时浏览器及其全部子进程，避免 Windows 残留孤儿 Chromium 进程。"""
+    if os.name == 'nt':
+        try:
+            subprocess.run(
+                ['taskkill', '/F', '/T', '/PID', str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+
+
+def _run_browser_screenshot(
+    command: list[str],
+    timeout: float,
+    stderr_log_path: Path | None,
+) -> tuple[int, str]:
+    """用 DEVNULL 或临时日志文件运行无头浏览器，避免 Windows PIPE 继承导致超时挂起。"""
+    stderr_handle = None
+    try:
+        if stderr_log_path is not None:
+            stderr_handle = open(stderr_log_path, 'wb')
+        proc = subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_handle if stderr_handle is not None else subprocess.DEVNULL,
+        )
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_process_tree(proc)
+            raise
+    finally:
+        if stderr_handle is not None:
+            try:
+                stderr_handle.close()
+            except Exception:
+                pass
+    detail = ''
+    if stderr_log_path is not None and stderr_log_path.is_file():
+        try:
+            detail = stderr_log_path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            detail = ''
+    return returncode, detail
+
+
 def _render_card(
     data: dict[str, Any], card_type: str, output_prefix: str, *, page_path: Path | None = None,
     deadline: float | None = None,
@@ -1028,7 +1328,17 @@ def _render_card(
         output_path = page_path
     html_path = Path(tempfile.gettempdir()) / f'lanota_portal_{uuid.uuid4().hex[:12]}.html'
     browser_data_dir = Path(tempfile.gettempdir()) / f'lanota_portal_browser_{uuid.uuid4().hex[:12]}'
+    acquired = False
+    succeeded = False
     try:
+        if deadline is not None:
+            wait_budget = deadline - time.monotonic() - 0.12
+            if wait_budget <= 0 or not _render_semaphore.acquire(timeout=wait_budget):
+                raise TimeoutError('等待浏览器渲染槽位超时。')
+        else:
+            _render_semaphore.acquire()
+        acquired = True
+
         html_path.write_text(_template_html(data, card_type), encoding='utf-8')
         browser_data_dir.mkdir(parents=True, exist_ok=True)
         # 长页用原生像素并直接保留 PNG，避免对几百万像素的文字图做高成本 WebP 编码。
@@ -1051,11 +1361,12 @@ def _render_card(
                 else config.lanota_portal_screenshot_width
             )
         last_error = ''
+        stderr_log_path = None if deadline is not None else browser_data_dir / 'stderr.log'
         for headless_mode in ['--headless=new', '--headless']:
             output_path.unlink(missing_ok=True)
             timeout = 45.0 if deadline is None else deadline - time.monotonic() - 0.12
             if timeout <= 0:
-                raise TimeoutError('页面渲染超过 4 秒预算。')
+                raise TimeoutError('页面渲染超过预算时间。')
             command = [
                 browser,
                 headless_mode,
@@ -1081,35 +1392,31 @@ def _render_card(
                 command[2:2] = ['--disable-component-update', '--disable-sync', '--disable-crash-reporter',
                                 '--disable-features=msEdgeOnRampFRE,msEdgeFirstRunExperience,Translate']
             try:
-                result = subprocess.run(
-                    command,
-                    # Windows 超时后 communicate() 会等持有继承管道的 Chromium 子进程，可能多等十几秒。
-                    stdout=subprocess.DEVNULL if deadline is not None else subprocess.PIPE,
-                    stderr=subprocess.DEVNULL if deadline is not None else subprocess.PIPE,
-                    text=True,
-                    errors='replace',
-                    timeout=timeout,
-                    check=False,
-                )
+                returncode, stderr_text = _run_browser_screenshot(command, timeout, stderr_log_path)
             except subprocess.TimeoutExpired:
                 if deadline is not None:
-                    raise TimeoutError(f'{headless_mode} 截图未能在 4 秒预算内完成。') from None
+                    raise TimeoutError(f'{headless_mode} 截图未能在预算时间内完成。') from None
                 last_error = f'{headless_mode} 启动超过 45 秒，已终止。'
                 continue
             except Exception as exception_object:
                 last_error = f'{headless_mode} 启动异常：{type(exception_object).__name__}: {exception_object}'
                 continue
-            if result.returncode == 0 and output_path.exists() and output_path.stat().st_size >= 1000:
+            if returncode == 0 and output_path.exists() and output_path.stat().st_size >= 1000:
                 if page_path is not None:
                     _trim_page_bottom(output_path)
+                    succeeded = True
                     return str(page_path)
-                if card_type == 'song':
-                    _crop_song_card(output_path, scale_factor)
-                return str(_compress_rendered_card(output_path))
-            detail = (result.stderr or result.stdout or '').strip().replace('\r', ' ').replace('\n', ' ')
+                final_path = _compress_rendered_card(
+                    output_path,
+                    crop_song=(card_type == 'song'),
+                    scale_factor=scale_factor,
+                )
+                succeeded = True
+                return str(final_path)
+            detail = stderr_text.strip().replace('\r', ' ').replace('\n', ' ')
             if not detail:
                 detail = '浏览器未生成有效 PNG 文件。'
-            last_error = f'{headless_mode} 退出码 {result.returncode}：{detail[-800:]}'
+            last_error = f'{headless_mode} 退出码 {returncode}：{detail[-800:]}'
         _set_render_error(last_error)
         utils.debug_log(None, f'HTML 卡片浏览器截图失败：{last_error}')
         return None
@@ -1119,6 +1426,13 @@ def _render_card(
         utils.debug_log(None, f'HTML 卡片渲染失败：{error_text}')
         return None
     finally:
+        if not succeeded:
+            try:
+                output_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if acquired:
+            _render_semaphore.release()
         try:
             html_path.unlink(missing_ok=True)
         except Exception:
@@ -1130,9 +1444,9 @@ def _render_card(
 
 
 def _trim_page_bottom(path: Path, padding: int = 24) -> None:
-    """截掉底部整片背景色：高度是估算出来的，内容短就会留下一大段空白。"""
+    """用 C 层 ImageChops 截掉底部整片背景色，并用快速 PNG 压缩级别落盘。"""
     try:
-        from PIL import Image
+        from PIL import Image, ImageChops
     except Exception:
         return
     try:
@@ -1141,24 +1455,16 @@ def _trim_page_bottom(path: Path, padding: int = 24) -> None:
             width, height = rgb.size
             if width < 8 or height < 8:
                 return
-            background = rgb.getpixel((width - 4, height - 4))
-            step = max(1, width // 64)
-            last = height - 1
-            while last > 0:
-                row_has_content = False
-                for x in range(0, width, step):
-                    pixel = rgb.getpixel((x, last))
-                    if (abs(pixel[0] - background[0]) > 8
-                            or abs(pixel[1] - background[1]) > 8
-                            or abs(pixel[2] - background[2]) > 8):
-                        row_has_content = True
-                        break
-                if row_has_content:
-                    break
-                last -= 1
-            bottom = min(height, last + 1 + padding)
+            background = Image.new('RGB', (width, height), rgb.getpixel((width - 4, height - 4)))
+            diff = ImageChops.difference(rgb, background)
+            r_band, g_band, b_band = diff.split()
+            max_diff = ImageChops.lighter(ImageChops.lighter(r_band, g_band), b_band)
+            bbox = max_diff.point(_TRIM_LUT_8).getbbox()
+            if not bbox:
+                return
+            bottom = min(height, bbox[3] + padding)
             if bottom < height - 4:
-                rgb.crop((0, 0, width, bottom)).save(path, format='PNG', optimize=True)
+                rgb.crop((0, 0, width, bottom)).save(path, format='PNG', compress_level=1)
     except Exception:
         return
 
@@ -1215,6 +1521,25 @@ def _page_height(kind: str, data: dict[str, Any]) -> int:
     return max(320, min(12000, height))
 
 
+def _safe_lru_evict(directory: Path, pattern: str, limit: int, reserve: int = 1) -> None:
+    """安全淘汰最旧缓存文件，容忍并发删改导致的 FileNotFoundError。"""
+    entries: list[tuple[int, Path]] = []
+    for path in directory.glob(pattern):
+        try:
+            entries.append((path.stat().st_mtime_ns, path))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0])
+    excess = len(entries) + reserve - limit
+    if excess <= 0:
+        return
+    for _mtime_ns, oldest in entries[:excess]:
+        try:
+            oldest.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def render_page(kind: str, data: dict[str, Any], data_mtime: Any) -> str | None:
     """返回已完整写入的 PNG 绝对路径；失败返回 None，由调用方生成原文字图。"""
     deadline = time.monotonic() + _PAGE_TIMEOUT
@@ -1223,8 +1548,14 @@ def render_page(kind: str, data: dict[str, Any], data_mtime: Any) -> str | None:
     try:
         key = json.dumps([kind, data, data_mtime], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
         digest = hashlib.blake2b(key.encode('utf-8'), digest_size=20).hexdigest()
-        directory = Path(utils.get_plugin_data_dir()).resolve() / 'portal_cache'
-        target = directory / f'{kind}_{digest}.png'
+        is_report = kind == 'report'
+        if is_report:
+            # 一次性报告写到 generate_image/，不污染或淘汰 portal_cache/ 中可复用的长页。
+            directory = Path(utils.get_generate_image_dir()).resolve()
+            target = directory / f'lanota_report_{digest}.png'
+        else:
+            directory = Path(utils.get_plugin_data_dir()).resolve() / 'portal_cache'
+            target = directory / f'{kind}_{digest}.png'
         with _page_cache_lock:
             try:
                 os.utime(target, None)  # mtime 记录最近使用时间，进程重启后仍可按 LRU 淘汰。
@@ -1239,6 +1570,8 @@ def render_page(kind: str, data: dict[str, Any], data_mtime: Any) -> str | None:
         result = None
         try:
             directory.mkdir(parents=True, exist_ok=True)
+            if is_report:
+                function.cleanup_image_cache()
             with tempfile.TemporaryDirectory(dir=directory) as staging:
                 pending = Path(staging) / 'page.png'
                 if not _render_card(data, kind, kind, page_path=pending, deadline=deadline):
@@ -1246,9 +1579,8 @@ def render_page(kind: str, data: dict[str, Any], data_mtime: Any) -> str | None:
                 if time.monotonic() >= deadline:
                     raise TimeoutError('页面渲染超过 %g 秒预算。' % _PAGE_TIMEOUT)
                 with _page_cache_lock:
-                    cached = sorted(directory.glob('*.png'), key=lambda path: path.stat().st_mtime_ns)
-                    for oldest in cached[:max(0, len(cached) + 1 - _PAGE_LIMIT)]:
-                        oldest.unlink()
+                    if not is_report:
+                        _safe_lru_evict(directory, '*.png', _PAGE_LIMIT)
                     os.utime(pending, None)
                     pending.replace(target)
                     result = str(target)
@@ -1268,9 +1600,77 @@ def render_player_card(data: dict[str, Any]) -> str | None:
     return _render_card(data, 'user', 'lanota_portal_user')
 
 
+def _song_card_cover_stamp(song: dict[str, Any]) -> Any:
+    try:
+        from . import crawler
+
+        paths = crawler.get_cached_cover_paths(song)
+        return [utils.get_file_stamp(path) for path in paths]
+    except Exception:
+        return None
+
+
 def render_song_card(data: dict[str, Any]) -> str | None:
-    """使用歌曲/查分 HTML 模板截图。"""
-    return _render_card(data, 'song', 'lanota_portal_song')
+    """使用歌曲/查分 HTML 模板截图；静态歌曲卡 (infoMode=False) 在 portal_cache/ 复用。"""
+    is_static = (
+        isinstance(data, dict)
+        and not data.get('infoMode')
+        and not data.get('player')
+        and not data.get('scores')
+        and not str(data.get('notice', '') or '').strip()
+    )
+    if not is_static:
+        return _render_card(data, 'song', 'lanota_portal_song')
+
+    song = data.get('song') if isinstance(data.get('song'), dict) else {}
+    song_id = str(song.get('id') or song.get('chapter') or song.get('official_songid') or '')
+    region = normalize_region(data.get('_portal_region', 'global'))
+    cache_payload = [
+        'song_card',
+        song_id,
+        region,
+        utils.get_file_stamp(utils.get_song_list_path()),
+        utils.get_file_stamp(utils.get_song_table_path()),
+        _song_card_cover_stamp(song),
+        song,
+    ]
+    key = json.dumps(cache_payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    digest = hashlib.blake2b(key.encode('utf-8'), digest_size=20).hexdigest()
+    directory = Path(utils.get_plugin_data_dir()).resolve() / 'portal_cache'
+    target = directory / f'song_{digest}.webp'
+
+    with _song_card_cache_lock:
+        try:
+            os.utime(target, None)
+            return str(target)
+        except FileNotFoundError:
+            pass
+        flight = _song_card_pending.get(target)
+        if flight is None:
+            _song_card_pending[target] = Future()
+    if flight is not None:
+        return flight.result(timeout=60.0)
+
+    result = None
+    try:
+        rendered = _render_card(data, 'song', 'lanota_portal_song')
+        if not rendered:
+            return None
+        rendered_path = Path(rendered)
+        if rendered_path.suffix.lower() != '.webp':
+            # WebP 回退 PNG 时直接返回原路径，不混入 portal_cache/*.png 的长页 LRU。
+            result = str(rendered_path)
+            return result
+        directory.mkdir(parents=True, exist_ok=True)
+        with _song_card_cache_lock:
+            _safe_lru_evict(directory, 'song_*.webp', _SONG_CARD_CACHE_LIMIT)
+            os.utime(rendered_path, None)
+            shutil.move(str(rendered_path), str(target))
+            result = str(target)
+        return result
+    finally:
+        with _song_card_cache_lock:
+            _song_card_pending.pop(target).set_result(result)
 
 
 def render_b30_card(data: dict[str, Any]) -> str | None:

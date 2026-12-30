@@ -18,6 +18,7 @@ OFFICIAL_SONG_ID_FIELD = "official_songid"
 MEDIAWIKI_TAG_PATTERN = re.compile(r"<[^>]+>")
 NOWIKI_TAG_PATTERN = re.compile(r"</?nowiki\b[^>]*>", flags=re.I)
 HTML_MARKUP_PATTERN = re.compile(r"<!--[\s\S]*?-->|</?[a-zA-Z][^>]*>")
+_WHITESPACE_PATTERN = re.compile(r"\s+")
 NON_ALNUM_PATTERN = re.compile(r"[^\w]+", flags=re.UNICODE)
 CHARACTER_FOLD_MAP = str.maketrans(
     {
@@ -58,6 +59,8 @@ def strip_nowiki_markup(value: Any) -> Any:
     if isinstance(value, list):
         return [strip_nowiki_markup(item) for item in value]
     if isinstance(value, str):
+        if "<" not in value:
+            return value
         return NOWIKI_TAG_PATTERN.sub("", value)
     return value
 
@@ -93,6 +96,15 @@ def unescape_html_entities(text: str) -> str:
     return current.replace("\xa0", " ")
 
 
+def _sanitize_html_string(text: str) -> str:
+    if "<" in text and HTML_MARKUP_PATTERN.search(text):
+        parser = _VisibleHtmlTextParser()
+        parser.feed(text)
+        parser.close()
+        text = _WHITESPACE_PATTERN.sub(" ", "".join(parser.parts)).strip()
+    return unescape_html_entities(text)
+
+
 def strip_html_markup(value: Any) -> Any:
     """递归移除 HTML 标签、注释并解码 HTML 实体，保留标签内可见文字。"""
     if isinstance(value, dict):
@@ -101,18 +113,50 @@ def strip_html_markup(value: Any) -> Any:
         return [strip_html_markup(item) for item in value]
     if not isinstance(value, str):
         return value
-    text = value
-    if HTML_MARKUP_PATTERN.search(text):
-        parser = _VisibleHtmlTextParser()
-        parser.feed(text)
-        parser.close()
-        text = re.sub(r"\s+", " ", "".join(parser.parts)).strip()
-    return unescape_html_entities(text)
+    if "<" not in value and "&" not in value and "\xa0" not in value:
+        return value
+    return _sanitize_html_string(value)
+
+
+def _sanitize_song_markup_node(value: Any) -> tuple[Any, bool]:
+    """单遍写时复制清理 nowiki/HTML 标记与实体；未变更的节点零分配直接复用。"""
+    if isinstance(value, str):
+        if "<" not in value and "&" not in value and "\xa0" not in value:
+            return value, False
+        text = NOWIKI_TAG_PATTERN.sub("", value) if "<" in value else value
+        text = _sanitize_html_string(text)
+        return text, text != value
+    if isinstance(value, list):
+        result_list: list[Any] | None = None
+        for index, item in enumerate(value):
+            new_item, item_changed = _sanitize_song_markup_node(item)
+            if item_changed:
+                if result_list is None:
+                    result_list = list(value[:index])
+                result_list.append(new_item)
+            elif result_list is not None:
+                result_list.append(item)
+        if result_list is None:
+            return value, False
+        return result_list, True
+    if isinstance(value, dict):
+        result_dict: dict[Any, Any] | None = None
+        for key, item in value.items():
+            new_item, item_changed = _sanitize_song_markup_node(item)
+            if item_changed:
+                if result_dict is None:
+                    result_dict = dict(value)
+                result_dict[key] = new_item
+        if result_dict is None:
+            return value, False
+        return result_dict, True
+    return value, False
 
 
 def sanitize_song_markup(value: Any) -> Any:
     """清理曲库中历史 nowiki/HTML 标记与实体，供读取和落盘前统一调用。"""
-    return strip_html_markup(strip_nowiki_markup(value))
+    sanitized, _changed = _sanitize_song_markup_node(value)
+    return sanitized
 
 
 def clean_title_text(value: Any) -> str:
