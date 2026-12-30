@@ -1,31 +1,26 @@
 - **名称**：`QQ 官方机器人反查 (QQOfficialLookup)`
 - **作者**：`Desom-fu`
 - **版本**：`1.0.0`
-- **OlivOS 兼容版本**：`1.0.0 妖刀村正及以上（compatible_svn ≥ 190，推荐 OlivOS 1.1.0+，需支持插件 WebUI 消息桥与 scheduleAPI；Python 3.10+）`
-- **平台**：`主要面向 QQ 官方机器人（qqGuildv2_link）；人物卡反查可切换排查全部平台记录`
-- **适用场景**：`旧官 Bot 被封禁/更换新官 Bot 后的人物卡归属核对、OpenID / union_openid 双向反查、QQ 头像比对与只读生成引继码`
-- **操作系统**：`理论全平台（Windows / macOS / Linux；页面已适配桌面双栏与手机端全屏抽屉）`
+- **OlivOS 兼容版本**：`1.1.0 肃正协议及以上`
+- **平台**：`主要面向 QQ 官方机器人（QQ 民间机器人也行）人物卡反查可切换排查全部平台记录`
+- **适用场景**：`旧官 Bot 被封禁/更换新官 Bot 后的人物卡归属核对、OpenID / union_openid 双向反查`
+- **操作系统**：`理论全平台`
 - **前置插件**：`可选：OlivaDiceCore（3.5.34+ 支持页内一键生成 .port 同骰引继码与跨骰 ODC 数据码，并复用模板技能同义词；未安装仍可反查、头像核对与导出 .st）、OlivaDiceMaster（自动联动每晚备份锁与备份窗口）`
-- **打开方式**：`OlivOS WebUI → 侧栏「插件页面」→ QQ官方反查`
 - **开源协议**：`AGPL-3.0`
 
 ---
 
 ## 注意
 
-**先看这五条，能省掉大部分提问：**
-
-1. **没有聊天命令，也绝不会向群聊或私聊发消息。** 全部功能都在 OlivOS WebUI 的插件页面内完成；对群聊 / 私聊 / 入群事件的监听仅用于纯旁路记录 `union_openid` 映射。
-2. **必须从宿主的侧栏打开，并妥善保护 WebUI 权限。** 直接访问 HTML 文件拿不到宿主消息桥，页面无法使用；插件复用 OlivOS WebUI 登录会话，可查阅全量人物卡、OpenID 与挂载服务器本地备份目录，**切勿把未受保护的 WebUI 暴露到公网**。将反查结果或 `.txt` 导入指引交给玩家前，请注意只发本人数据。
-3. **严格只读，绝不代改业务数据，也不打穿懒加载。** 插件不会写入、覆盖或删除 `OlivaDiceCore` 磁盘上的任何人物卡与 `userConfig` 文件；冷盘建索引直接读磁盘 JSON，详情与导出遇到冷卡直读磁盘、仅在 `isLoaded` 为真时读取内存热副本，不会触发 `OlivaDiceCore 3.5.35+` 的 `LazyStore` 冷加载。唯一涉及 Core 的写入动作是生成同骰 6 位引继码时，在**内存** `dictPortCode` 中登记一次性引继码（不改卡、不落盘，重启即失效）。
-4. **`union_openid` 与头像核对都有客观边界。** `union_openid` 仅在同一腾讯开放平台主体 / 互联应用下一致，跨主体不共享；头像核对采用精确 40px 字节流 MD5，玩家换头像或旧官 Bot 被封后回落默认企鹅图都无法判一致（插件已自动拦截默认占位图防止误判）。
-5. **控制台日志里出现 `事件 [menu] 被插件 [QQ 官方机器人反查] 拦截` 是正常隔离行为。** 插件仅在校验 `namespace == 'QQOfficialLookup'` 后调用 `set_block(True)` 再交后台线程池，避免宿主继续传递导致异步回包丢失，绝不影响其他插件。
+1. **严格只读，绝不改数据。** 插件不会写入、覆盖或删除 `OlivaDiceCore` 磁盘上的任何人物卡与 `userConfig` 文件；冷盘建索引直接读磁盘 JSON，详情与导出遇到冷卡直读磁盘、仅在 `isLoaded` 为真时读取内存热副本。唯一涉及 Core 的写入动作是生成同骰 6 位引继码时，在**内存** `dictPortCode` 中登记一次性引继码（不改卡、不落盘，重启即失效）。
+2. **`union_openid` 与头像核对都有客观边界。** `union_openid` 仅在同一腾讯开放平台主体 / 互联应用下一致，跨主体不共享；头像核对采用精确 40px 字节流 MD5，玩家换头像或旧官 Bot 被封后回落默认企鹅图都无法判一致（插件已自动拦截默认占位图防止误判）。
+3. **控制台日志里出现 `事件 [menu] 被插件 [QQ 官方机器人反查] 拦截` 是正常隔离行为。** 插件仅在校验 `namespace == 'QQOfficialLookup'` 后调用 `set_block(True)` 再交后台线程池，避免宿主继续传递导致异步回包丢失，不影响其他插件。
 
 ---
 
 ## 简介
 
-QQ 官方机器人一旦被封禁或更换新 Bot，玩家在新官 Bot 里的 `openid` 会完全改变；有些旧号目录还可能早就删掉了，硬盘里只剩下以 `pcHash` 命名的孤立人物卡。光靠人工翻 JSON 核对哪张卡属于谁、再想办法把卡安全还给玩家，既容易看花眼又怕误改业务文件。
+QQ 官方机器人一旦被封禁或更换新 Bot，玩家在新官 Bot 里的 `openid` 会完全改变，硬盘里只剩下以 `pcHash` 命名的孤立人物卡。因此用此插件辅助反查原先的 Openid 进行人物卡导出。
 
 **QQOfficialLookup 是在 OlivOS WebUI 里做的纯只读反查后台**：通过多维人物卡特征、`union_openid`（`union_id`）双向串联与 QQ 头像 MD5 交叉验证，帮骰主准确核对旧账号归属，再只读生成引继码交还给玩家自行用原版 `.port` 迁移。
 
@@ -34,31 +29,22 @@ QQ 官方机器人一旦被封禁或更换新 Bot，玩家在新官 Bot 里的 `
 - **多维人物卡反查**：支持多卡名组合（AND / OR / 精确）、规则模板、最多 12 条属性/技能数值条件（内置 21 组跑团常用同义词并叠加 Core 模板 `synonyms`）、备注/映射、锁卡群号或群名、历史昵称/群名片、`OpenID` / `pcHash` / `union_openid` 直查，并支持无明文 ID 的历史孤立卡查看。
 - **冷盘增量索引与高性能查询**：索引库独立落在 `plugin/cache/` 下（不进每晚备份），后台线程增量扫描并主动让出 GIL；采用覆盖索引、统计缓存、批量 `openid` 联查与分页缓存，日常检索毫秒级响应。
 - **`union_openid` 双向互查**：后台纯旁路记录群聊、单聊（C2C）、`@mentions` 与入群事件中携带非空 `union_openid` 的映射，查询时联合插件留档库（含待刷缓冲）、`qqguildv2.sqlite3` 与运行期 `sdkUserInfo` 缓存，一键串联同一主体下的新旧官 Bot 与名下人物卡。
-- **QQ 头像 MD5 比对**：支持用玩家真实 QQ 号或新官 Bot `openid` 与候选旧号做 40px 头像字节流 MD5 精确比对，并排展示预览图；支持单条核对与当页前 10 条候选串行批量核对（命中高亮置顶），自动动态探测并拦截腾讯默认占位头像。
+- **QQ 头像 MD5 比对**：支持用玩家真实 QQ 号或新官 Bot `openid` 与候选旧号做 40px 头像字节流 MD5 精确比对，并排展示预览图。
 - **只读生成引继码**：详情页支持一键生成 **同骰 6 位引继码（`.port pull`）**、**跨骰 ODC 数据码（`.port in`，支持全卡 / 单卡与 `.txt` 导入指引下载）**、快捷复制原版 `.port` 命令与单卡 `.st` 文本。
 - **挂载外部只读备份目录**：无需把旧官 Bot 备份混入当前运行目录，解压后在设置页挂载（最多 20 个）即可直接反查并导出跨骰 ODC 码。
-- **每晚自动备份零锁冲突**：自动联动 `OlivaDiceMaster` 的备份锁与备份时间窗口，备份期间暂停写盘并将新采集记录暂留内存缓冲，避免锁死每晚压缩备份。
 
 ---
 
 ## 下载
 
-- ### 插件包
-
 ---
 
 ## 安装
 
-1. 确认 OlivOS 支持插件 WebUI 消息桥与 `scheduleAPI`（`compatible_svn ≥ 190`，推荐 OlivOS 1.1.0+），运行环境为 **Python 3.10+**。
-2. 将 `QQOfficialLookup.opk` 放入 OlivOS 的 `plugin/app/` 目录；使用源码部署时，请将包含 `app.json` 的内层 `QQOfficialLookup/` 文件夹放入 `plugin/app/`（注意不要套外层说明与 `tests/` 目录）。
+1. 确认 `OlivOS 为 1.1.0 肃正协议` 及以上版本
+2. 将 `QQOfficialLookup.opk` 放入 OlivOS 的 `plugin/app/` 目录
 3. **重载插件**。
 4. 登录 OlivOS WebUI，在左侧栏「插件页面」点开 **QQ官方反查**。
-
-**Python 依赖说明：**
-
-- **无任何必装第三方依赖**（核心全部使用 Python 标准库，不依赖 Pillow 或 httpx）。
-- **`requests`（可选）**：头像核对优先使用 `requests`（可复用 `OlivaDiceCore.webTool.get_system_proxy()` 系统代理）；未安装时自动回退标准库 `urllib.request`，但回退分支不会应用 Core 系统代理。
-- **无须安装 `OlivaDiceWebUI`**：页面为单文件自包含 HTML，直接走 OlivOS 原生插件页面，自动跟随系统浅色 / 深色主题（也可顶栏手动切换）。
 
 ---
 
@@ -66,10 +52,9 @@ QQ 官方机器人一旦被封禁或更换新 Bot，玩家在新官 Bot 里的 `
 
 ### 推荐核对与迁移工作流
 
-1. **收集线索**：让来找卡的玩家报出 1–2 张旧卡名、几个关键技能/属性数值、曾在哪个群锁过卡、历史昵称，或直接提供真实 QQ 号 / 新官 Bot 的 `openid`。
+1. **收集线索**：让来找卡的玩家报出 1–2 张旧卡名、几个关键技能/属性数值、曾在哪个群锁过卡、历史昵称，或直接提供新官 Bot 的 `openid`。
 2. **多维反查缩小范围**：在 **「人物卡反查」** 填入条件检索；通常 2 张卡名或 1 张卡名 + 1–2 条技能值即可锁到唯一候选。
-3. **二次交叉核验本人身份**：同开发主体优先点详情里的 **「查此 union」** 或去 **「`union_openid` 互查」**；同名卡或跨主体则用 **「QQ 头像核对」** 做辅助比对。
-4. **只读出码交还玩家**：核对无误后，生成同骰引继码、跨骰 ODC 数据码（可下载 `.txt` 指引）或 `.st` 文本交给玩家自行导入。
+3. **只读出码交还玩家**：核对无误后，生成同骰引继码、跨骰 ODC 数据码（可下载 `.txt` 指引）或 `.st` 文本交给玩家自行导入。
 
 ---
 
@@ -116,6 +101,8 @@ QQ 官方机器人一旦被封禁或更换新 Bot，玩家在新官 Bot 里的 `
 
 ### 三、`union_openid` 互查
 
+**注意！确保你申请开通了 QQ 官方机器人的 union_openid，否则无视即可。**
+
 - 支持 3 种模式：**自动识别（`auto`）**、**按 `union_openid` 查**、**按 `openid` 查**。
 - 实时源查询会自动合并三处数据：① 本插件留档库（含单聊 C2C 与内存待刷缓冲）② `data/qqGuildv2/qqguildv2.sqlite3`（成员表 + 群主字段）③ 运行期 `sdkUserInfo` 内存缓存；外部只读源则联合外部 `union_map.sqlite3` 与外部 `qqguildv2.sqlite3`。
 - 展示全部关联 `openid`、`union_openid`、`bot_hash`、`appid`、昵称/群名片、出现过的群与名下人物卡摘要，有卡条目可一键跳回详情页核对或出码。
@@ -158,19 +145,11 @@ plugin/cache/QQOfficialLookup/
 └── ext_<16位hash>.sqlite3                  # 各外部只读备份源的独立检索索引（不进备份）
 ```
 
-**外部只读读取的数据位置**（绝不写入）：
+**外部只读读取的数据位置**：
 
 - `OlivaDiceCore.data.dataDirRoot`（默认 `./plugin/data/OlivaDice`）下的 `unity/pcCard/{data,selection,template,hiy,mh}` 与 `<bot_hash>/user/*`
 - `data/qqGuildv2/qqguildv2.sqlite3`、`data/qqGuildv2/bot_self.json`
 - 运行期内存只读探测：`sdkUserInfo`、`OlivaDiceCore.pcCard`（仅已加载热卡）、`dictPcCardTemplateDefault`、`console`、`OlivaDiceMaster.backup`
-
-**`OlivaDiceMaster` 每晚自动备份零锁冲突设计：**
-
-- `union_map.sqlite3` 采用 **短连接用完即关 + `journal_mode=DELETE`**（不留 `-wal`/`-shm`），并通过 `scheduleAPI` 每 5 分钟自动增量刷盘、每天凌晨 `03:30` 按保留策略清理并执行 `incremental_vacuum`。
-- 每次落盘、清理或 `VACUUM` 前均检测 `OlivaDiceMaster.backup._archiveLock` 与每日备份时间窗口：
-  - 计划备份前 120 秒至前 10 秒：预刷盘窗口（尽快落盘）。
-  - 计划备份前 10 秒至后 90 秒，或 `_archiveLock` 占用期间：自动暂停写盘，新采集的 `union_openid` 暂留内存缓冲，等备份完成后再安全写入。
-- 检索索引放在 `plugin/cache/` 下，不增加每晚备份包体积；即便极端掉电损坏，直接删除或点击「全量重建索引」即可恢复，不伤业务数据。
 
 ---
 
@@ -178,7 +157,6 @@ plugin/cache/QQOfficialLookup/
 
 | 项目 | 说明与限制 |
 | --- | --- |
-| 运行环境 | 源码使用 PEP 604 语法，需要 **Python 3.10+**；`scheduleAPI` 不可用时插件仍可加载，但不会自动定时刷盘或每日清理 |
 | 访问权限 | 复用 OlivOS WebUI 会话，无独立二次鉴权；外部备份目录接受服务器本地路径，切勿暴露 WebUI 到公网 |
 | `union_openid` 边界 | 仅同开放平台开发主体 / 互联应用一致；只记录启用采集或入群记库后带非空 `union_openid` 的互动 |
 | 非 `qqGuild` 联查限制 | `union_openid` 互查、直查 `union_openid` 以及从 `qqguildv2.sqlite3` / 留档库按昵称反查卡户时，均按 `qqGuild` 平台哈希关联 |
@@ -189,7 +167,6 @@ plugin/cache/QQOfficialLookup/
 | 极端关停撞备份锁 | 重载/退出时若恰好撞上 `OlivaDiceMaster` 真实 `_archiveLock`，插件为不抢锁会跳过本次刷盘，尚未落盘的近期内存缓冲会随进程退出丢失 |
 | 非 Master 备份方案 | 自动备份避让仅联动 `OlivaDiceMaster` 与 Core 备份配置，使用其他外部脚本定时打包备份时无自动避让 |
 | `user` 目录删文件重扫 | 若检测到 `<bot_hash>/user/*` 下有文件被删，下次增量刷新会自动清空 `user_mappings` 并全量重扫 `user` 目录以保证准确 |
-| 内置帮助热改 | `help.md` 在模块导入期预加载到内存，手动修改磁盘 `help.md` 需重载插件才生效 |
 
 ---
 
@@ -206,10 +183,6 @@ plugin/cache/QQOfficialLookup/
 ### 头像核对提示「缺少旧官 Bot AppID」？
 
 说明该候选的 `bot_hash` 既不在在线账号里，也没有记录在外部 `union_map.sqlite3`、`bot_self.json` 或 `bot_registry` 中（通常是旧 Bot 曾被删掉）。可以在详情页右侧的 `旧号 AppID` 输入框临时填写，或在 **「数据源与维护 → 旧官 Bot AppID 映射补充表」** 永久添加一条 `bot_hash -> AppID` 映射。
-
-### 为什么某位玩家的 `union_openid` 查不到？
-
-通常有三种原因：① 该玩家在新旧官 Bot 启用留档或群成员库记录之后还没有过互动；② 新旧官 Bot 不属于同一腾讯开放平台主体 / 互联应用，腾讯不共享 `union_openid`；③ 设置页关闭了「启用 QQ 官方机器人 `union_openid` 旁路留档」。
 
 ### 某些记录没有明文 OpenID（只显示 `pcHash`），还能找回吗？
 
