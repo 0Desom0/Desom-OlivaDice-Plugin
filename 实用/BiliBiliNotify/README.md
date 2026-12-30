@@ -7,7 +7,7 @@ OlivOS 插件：B 站**直播开播 / 切换分区 / 下播**、**新动态**、
 - 版本：1.0.0
 - 许可：MIT
 - 依赖：OlivOS（含 `webui_config` 与 `scheduleAPI`）、`requests`；OlivaDiceCore 可选
-  动态图片用 Pillow，直播统计用 websocket-client（优先 Brotli，兼容 zlib），扫码用 qrcode；沿用 OlivOS 核心依赖。
+  动态图片用 Pillow，直播统计用 websocket-client（优先 Brotli，兼容 zlib）；扫码登录与动态卡片二维码内置纯 Python 编码，无须安装 `qrcode`；沿用 OlivOS 核心依赖。
   直播报告与词云同样使用 Pillow；词云内置分词，可选 `jieba` 增强中文分词。
 
 ## 安装

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import OlivOS
 
-from . import bili_api, capabilities, config, function, live_stats, notify, sender, store
+from . import bili_api, capabilities, config, function, live_stats, notify, qr_encoder, render_base, sender, store
 
 _GROUP_TYPES = {('onebot', 'qq'): 'group', ('qqGuildv2_link', 'qqGuild'): 'qq_group'}
 _POLL_LABELS = {
@@ -835,23 +835,15 @@ def _preview_session_image(payload, bot_hash):
 
 
 def _qr_image(url):
-    """渲染登录二维码并内联给前端。"""
-    import qrcode
-
-    buffer = io.BytesIO()
+    """渲染登录二维码并内联给前端（内置纯 Python 编码，零 qrcode 依赖）。"""
     if capabilities.can('dynamic_image'):
-        qrcode.make(url).save(buffer)
-        mime = 'image/png'
-    else:
-        from qrcode.image.svg import SvgPathFillImage
-
-        qrcode.make(url, image_factory=SvgPathFillImage).save(buffer)
-        mime = 'image/svg+xml'
-    return f'data:{mime};base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')
+        png = render_base.make_qr_png_bytes(url)
+        if png:
+            return 'data:image/png;base64,' + base64.b64encode(png).decode('ascii')
+    return qr_encoder.render_svg_data_uri(url)
 
 
 def _qr_generate():
-    _require_feature('qr_login')
     data, error = bili_api.qr_generate()
     if error:
         raise _InvalidRequest('申请二维码失败（%s）：%s' % (error[0], error[1]))
@@ -986,55 +978,56 @@ def dispatch(payload, Proc):
         if action not in _GLOBAL_ACTIONS:
             raise _InvalidRequest('请先从面板上方选择一个 Bot。')
         bot_hash = next(iter(bots), '')
-    if action == 'qr_generate':
-        return _qr_generate()
-    if action == 'qr_poll':
-        return _qr_poll(payload)
-    if action == 'account_sync':
-        return _account_sync(bots, bot_hash)
-    if action == 'sync_bot_names':
-        force = _bool(payload.get('force', False), '强制刷新昵称')
-        return _sync_bot_names(Proc, bots, force=force)
-    if action == 'switch_account':
-        _switch_account(payload)
-    elif action == 'remove_account':
-        _remove_account(payload)
-    elif action == 'save_global':
-        _save_global(payload)
-    elif action == 'save_bot':
-        _save_bot(payload, bot_hash)
-    elif action == 'save_group':
-        _save_group(payload, bot_hash, bots[bot_hash])
-    elif action in ('add_up', 'remove_up', 'toggle_up', 'save_up_log', 'add_subscriber', 'remove_subscriber', 'test_push'):
-        _up_action(action, payload, Proc, bot_hash, bots[bot_hash])
-    elif action == 'refresh_buvid':
-        _, error = bili_api.refresh_buvid()
-        if error:
-            raise _InvalidRequest(f'领取指纹失败（{error[0]}）：{error[1]}。请检查网络和代理设置。')
-    elif action == 'probe_api':
-        # 只返回请求层的安全摘要与分链状态，不返回接口响应体或任何凭据。
-        kind = _kind(payload, (*config.KINDS, 'nav'))
-        uid = _uid(payload.get('uid', '2'))
-        mode = payload.get('mode', 'cascade')
-        if mode not in ('cascade', 'full'):
-            raise _InvalidRequest('请选择级联检查（cascade）或完整检查（full）。')
-        bypass = _bool(payload.get('bypass_cooldown', True), '跳过冷却')
-        room_id = ''
-        if bot_hash:
-            room = store.rooms(bot_hash)['rooms'].get(uid)
-            if isinstance(room, dict):
-                room_id = str(room.get('room_id') or '')
-        probe = bili_api.probe(kind, uid, mode=mode, bypass_cooldown=bypass, room_id=room_id)
-        return {'ok': True, 'state': probe}
-    elif action == 'get_cover':
-        return {'ok': True, 'state': _cover(bot_hash, _uid(payload.get('uid')))}
-    elif action == 'list_sessions':
-        return {'ok': True, 'state': _list_sessions(payload, bot_hash)}
-    elif action == 'preview_session_image':
-        return {'ok': True, 'state': _preview_session_image(payload, bot_hash)}
-    elif action != 'get_state':
-        raise _InvalidRequest('请刷新页面后选择有效的面板操作。')
-    return {'ok': True, 'state': _state(bots, bot_hash)}
+    with bili_api.bot_context(bot_hash):
+        if action == 'qr_generate':
+            return _qr_generate()
+        if action == 'qr_poll':
+            return _qr_poll(payload)
+        if action == 'account_sync':
+            return _account_sync(bots, bot_hash)
+        if action == 'sync_bot_names':
+            force = _bool(payload.get('force', False), '强制刷新昵称')
+            return _sync_bot_names(Proc, bots, force=force)
+        if action == 'switch_account':
+            _switch_account(payload)
+        elif action == 'remove_account':
+            _remove_account(payload)
+        elif action == 'save_global':
+            _save_global(payload)
+        elif action == 'save_bot':
+            _save_bot(payload, bot_hash)
+        elif action == 'save_group':
+            _save_group(payload, bot_hash, bots[bot_hash])
+        elif action in ('add_up', 'remove_up', 'toggle_up', 'save_up_log', 'add_subscriber', 'remove_subscriber', 'test_push'):
+            _up_action(action, payload, Proc, bot_hash, bots[bot_hash])
+        elif action == 'refresh_buvid':
+            _, error = bili_api.refresh_buvid()
+            if error:
+                raise _InvalidRequest(f'领取指纹失败（{error[0]}）：{error[1]}。请检查网络和代理设置。')
+        elif action == 'probe_api':
+            # 只返回请求层的安全摘要与分链状态，不返回接口响应体或任何凭据。
+            kind = _kind(payload, (*config.KINDS, 'nav'))
+            uid = _uid(payload.get('uid', '2'))
+            mode = payload.get('mode', 'cascade')
+            if mode not in ('cascade', 'full'):
+                raise _InvalidRequest('请选择级联检查（cascade）或完整检查（full）。')
+            bypass = _bool(payload.get('bypass_cooldown', True), '跳过冷却')
+            room_id = ''
+            if bot_hash:
+                room = store.rooms(bot_hash)['rooms'].get(uid)
+                if isinstance(room, dict):
+                    room_id = str(room.get('room_id') or '')
+            probe = bili_api.probe(kind, uid, mode=mode, bypass_cooldown=bypass, room_id=room_id)
+            return {'ok': True, 'state': probe}
+        elif action == 'get_cover':
+            return {'ok': True, 'state': _cover(bot_hash, _uid(payload.get('uid')))}
+        elif action == 'list_sessions':
+            return {'ok': True, 'state': _list_sessions(payload, bot_hash)}
+        elif action == 'preview_session_image':
+            return {'ok': True, 'state': _preview_session_image(payload, bot_hash)}
+        elif action != 'get_state':
+            raise _InvalidRequest('请刷新页面后选择有效的面板操作。')
+        return {'ok': True, 'state': _state(bots, bot_hash)}
 
 
 def handle_menu_event(plugin_event, Proc):

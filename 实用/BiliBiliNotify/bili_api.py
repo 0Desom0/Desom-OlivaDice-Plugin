@@ -90,6 +90,28 @@ _image_leases = {}
 _avatar_lock = Lock()
 _avatar_cache = {}
 _QUIET = local()
+_BOT_CTX = local()
+
+
+@contextmanager
+def bot_context(bot_hash):
+    """绑定当前线程的 Bot 上下文，供 request_json 读取该 Bot 的 retry 配置。"""
+    prev = getattr(_BOT_CTX, 'bot_hash', '')
+    _BOT_CTX.bot_hash = str(bot_hash or '')
+    try:
+        yield
+    finally:
+        _BOT_CTX.bot_hash = prev
+
+
+def _retry_policy(settings):
+    bot_hash = getattr(_BOT_CTX, 'bot_hash', '')
+    if bot_hash:
+        bot_settings = store.bot_config(bot_hash)
+        if isinstance(bot_settings, dict) and isinstance(bot_settings.get('retry'), dict):
+            return bot_settings['retry']
+    policy = settings.get('retry') if isinstance(settings, dict) else None
+    return policy if isinstance(policy, dict) else {}
 
 
 @contextmanager
@@ -285,7 +307,7 @@ def request_json(url, *, params=None, timeout=None, retry=None, force_buvid=Fals
         settings = store.global_config()
         cache = settings['buvid_cache']
         timeout = _request_timeout(settings) if timeout is None else timeout
-        policy = settings.get('retry') if isinstance(settings.get('retry'), dict) else {}
+        policy = _retry_policy(settings)
         if retry is None:
             # _int_field(None) 是 0，这里要区分「没配」和「配成 0」。
             raw_times = policy.get('max_times')

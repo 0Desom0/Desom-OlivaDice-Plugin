@@ -466,10 +466,9 @@
                         </div>
                         <div class="row">
                             <button type="button" id="account-sync">刷新账号信息</button>
-                            <button type="button" id="qr-start" class="primary" aria-describedby="qr-hint" disabled>扫码登录 / 添加账号</button>
+                            <button type="button" id="qr-start" class="primary">扫码登录 / 添加账号</button>
                         </div>
                     </div>
-                    <small id="qr-hint" hidden></small>
                     <div id="account-current" class="account-current"></div>
                     <div id="account-list-wrap" class="stack" hidden>
                         <small class="field-label">已保存的 B站账号（点击切换即刻生效）</small>
@@ -913,12 +912,10 @@
         }
 
         function renderFeatureGates() {
-            const qr = featureHint('qr_login');
             const socket = featureHint('live_stats');
             const image = featureHint('dynamic_image');
             const report = featureHint('live_report');
             const cloud = featureHint('wordcloud');
-            gateInputs('qr-hint', qr && `${qr}。也可在下方「高级：手动 Cookie 与设备指纹」填写 Cookie。`, 'qr-start');
             gateInputs('websocket-hint', socket && `${socket}。当前使用轮询。`, 'max-sockets', 'live-relaxed');
             gateInputs('live-stats-hint', socket && `${socket}。`, 'live-stats-settings');
             gateInputs('bot-image-hint', image && `${image}。当前使用文字模式。`, 'dynamic-image', 'save-dynamic-image');
@@ -1596,9 +1593,7 @@
                 const meta = el('div', 'account-meta');
                 meta.append(
                     el('strong', '', '当前未登录 B站账号'),
-                    el('small', '', $('qr-start').disabled
-                        ? '手动填写 Cookie 或切换到已保存的账号，即可使用动态与视频的关注流。'
-                        : '扫码登录或切换到已保存的账号，即可使用动态与视频的关注流。'),
+                    el('small', '', '扫码登录或切换到已保存的账号，即可使用动态与视频的关注流。'),
                 );
                 profile.append(meta);
                 currentBox.append(profile, el('span', 'pill', '未登录'));

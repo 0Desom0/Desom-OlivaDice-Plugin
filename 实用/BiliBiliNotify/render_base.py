@@ -15,12 +15,7 @@ try:
 except ImportError:
     Image = ImageChops = ImageDraw = ImageFont = ImageOps = None
 
-try:
-    import qrcode
-except ImportError:
-    qrcode = None
-
-from . import capabilities, config, store
+from . import capabilities, config, qr_encoder, store
 
 _RESAMPLE = getattr(getattr(Image, 'Resampling', Image), 'LANCZOS', None)
 _TOKENS = re.compile(r'\r\n?|\n|[^\S\r\n]+|[!-~]+|.')
@@ -298,29 +293,56 @@ def contain_image(image, size):
     return image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), _RESAMPLE)
 
 
-def make_qr_image(url, size):
-    """按整数模块边长绘制并保留静区；缺少 qrcode 时省略。"""
-    if Image is None or qrcode is None or not url or not capabilities.can('qr_login'):
+def make_qr_image(url, size, *, dark='#172b38', ec_level='M'):
+    """按整数模块边长绘制并保留静区；仅需 Pillow，内置纯 Python QR 编码。"""
+    if Image is None or not url:
         return None
-    code = qrcode.QRCode(box_size=1, border=4)
-    try:
-        code.add_data(url)
-        code.make(fit=True)
-    except (qrcode.exceptions.DataOverflowError, UnicodeError):
-        return None
-    matrix = code.get_matrix()
-    scale = size // len(matrix)
-    if scale < 2:
+    matrix = None
+    scale = 0
+    levels = (ec_level, 'L') if str(ec_level or 'M').upper() != 'L' else ('L',)
+    for level in levels:
+        try:
+            candidate = qr_encoder.encode_matrix(url, ec_level=level, border=4)
+        except (ValueError, UnicodeError):
+            return None
+        cand_scale = size // len(candidate)
+        if cand_scale >= 2:
+            matrix = candidate
+            scale = cand_scale
+            break
+    if matrix is None:
         return None
     offset = (size - len(matrix) * scale) // 2
     image = Image.new('RGB', (size, size), 'white')
     draw = ImageDraw.Draw(image)
     for row, modules in enumerate(matrix):
-        for col, dark in enumerate(modules):
-            if dark:
+        for col, is_dark in enumerate(modules):
+            if is_dark:
                 x, y = offset + col * scale, offset + row * scale
-                draw.rectangle((x, y, x + scale - 1, y + scale - 1), fill='#172b38')
+                draw.rectangle((x, y, x + scale - 1, y + scale - 1), fill=dark)
     return image
+
+
+def make_qr_png_bytes(url, *, target_size=260, dark='#000000'):
+    """生成高对比度整数倍缩放 PNG 二维码字节，供 WebUI 扫码登录使用。"""
+    if Image is None or not url:
+        return None
+    matrix = qr_encoder.encode_matrix(url, ec_level='M', border=4)
+    side = len(matrix)
+    scale = max(4, target_size // side)
+    canvas_size = side * scale
+    image = Image.new('RGB', (canvas_size, canvas_size), 'white')
+    draw = ImageDraw.Draw(image)
+    for row, modules in enumerate(matrix):
+        for col, is_dark in enumerate(modules):
+            if is_dark:
+                x, y = col * scale, row * scale
+                draw.rectangle((x, y, x + scale - 1, y + scale - 1), fill=dark)
+    from io import BytesIO
+    buffer = BytesIO()
+    image.save(buffer, format='PNG')
+    image.close()
+    return buffer.getvalue()
 
 
 def draw_line_chart(draw, box, values, *, fill='#087dab', grid='#dce7ef', x_fractions=None):

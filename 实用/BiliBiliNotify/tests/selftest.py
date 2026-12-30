@@ -290,7 +290,7 @@ class Suite(unittest.TestCase):
         expected = (
             '__init__.py', 'main.py', 'config.py', 'message.py', 'message_custom.py', 'store.py', 'utils.py',
             'bili_api.py', 'notify.py', 'sender.py', 'function.py', 'webui.py', html,
-            'capabilities.py', 'render_base.py', 'dynamic_render.py', 'live_stats.py',
+            'capabilities.py', 'qr_encoder.py', 'render_base.py', 'dynamic_render.py', 'live_stats.py',
             'report_render.py', 'wordcloud_render.py',
             'tests/selftest.py', 'tests/fake_bili.py', 'RUN_REPORT.md', 'LICENSE',
         )
@@ -578,7 +578,7 @@ class PhaseOneSuite(Suite):
 
     def test_capabilities_and_webui(self):
         self.assertEqual(config.KINDS, ('live', 'dynamic', 'video'))
-        self.assertEqual(set(capabilities.snapshot()['deps']), {'pil', 'qrcode', 'brotli', 'websocket', 'jieba'})
+        self.assertEqual(set(capabilities.snapshot()['deps']), {'pil', 'brotli', 'websocket', 'jieba'})
         with patch.object(capabilities, 'import_module', side_effect=ImportError):
             self.assertFalse(capabilities._has_module.__wrapped__('PIL'))
 
@@ -597,16 +597,22 @@ class PhaseOneSuite(Suite):
         with patch.object(capabilities, '_has_module', side_effect=lambda name: name == 'brotli'):
             state = self.web('get_state')
             self.assertEqual(state['capabilities']['features'], dict.fromkeys(
-                ('dynamic_image', 'live_stats', 'live_report', 'wordcloud', 'qr_login'), False,
+                ('dynamic_image', 'live_stats', 'live_report', 'wordcloud'), False,
             ))
             self.assertEqual(state['capabilities']['segmenter'], 'builtin')
             self.assertIsNone(state['groups'][self.sid]['dynamic_image'])
             self.assertIs(state['bot']['dynamic_image'], True)
             self.assertIs(state['bot']['save_dynamic_image'], False)
-            with patch.object(bili_api, 'qr_generate') as request:
-                with self.assertRaisesRegex(webui._InvalidRequest, '安装 qrcode 后启用'):
-                    self.web('qr_generate')
-                request.assert_not_called()
+            # 扫码登录内置纯 Python 编码，缺少任何可选依赖（含 Pillow/qrcode）仍直接输出 SVG。
+            login = {'url': 'https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=offline-fixture',
+                     'qrcode_key': 'offline-fixture'}
+            with patch.dict(sys.modules, {'qrcode': None}), \
+                    patch.object(bili_api, 'qr_generate', return_value=(login, None)):
+                qr = self.web('qr_generate')['qr']
+                self.assertTrue(qr['image'].startswith('data:image/svg+xml;base64,'))
+                svg = base64.b64decode(qr['image'].split(',', 1)[1]).decode('utf-8')
+                self.assertIn('<svg ', svg)
+                self.assertIn('<path ', svg)
             for payload in ({'dynamic_image': True}, {'save_dynamic_image': True}):
                 with self.assertRaisesRegex(webui._InvalidRequest, '安装 Pillow 后启用'):
                     self.web('save_bot', **payload)
@@ -631,12 +637,17 @@ class PhaseOneSuite(Suite):
             self.assertIsNone(self.web('get_state')['groups'][self.sid]['dynamic_image'])
 
         login = {'url': 'https://www.bilibili.com/', 'qrcode_key': 'offline-fixture'}
-        with patch.object(bili_api, 'qr_generate', return_value=(login, None)):
-            with patch.object(capabilities, '_has_module', side_effect=lambda name: name == 'qrcode'):
+        with patch.dict(sys.modules, {'qrcode': None}), \
+                patch.object(bili_api, 'qr_generate', return_value=(login, None)):
+            with patch.object(capabilities, '_has_module', return_value=False):
                 qr = self.web('qr_generate')['qr']
                 self.assertTrue(qr['image'].startswith('data:image/svg+xml;base64,'))
             qr = self.web('qr_generate')['qr']
             self.assertTrue(qr['image'].startswith('data:image/png;base64,'))
+            footer_qr = render_base.make_qr_image('https://t.bilibili.com/1275693617225138192', 88)
+            self.assertIsNotNone(footer_qr)
+            self.assertEqual(footer_qr.size, (88, 88))
+            footer_qr.close()
         with patch.object(capabilities, '_has_module', return_value=True):
             state = self.web('save_bot', dynamic_image=True, save_dynamic_image=True)
             self.assertIs(state['bot']['dynamic_image'], True)
@@ -1298,6 +1309,70 @@ class ChainSuite(unittest.TestCase):
             ok, err = bili_api.follow_user('2394718')
             self.assertTrue(ok)
             self.assertIsNone(err)
+
+    def test_bot_retry_policy_applied(self):
+        # WebUI 保存在各 Bot config.json 中的 retry 策略，必须被 request_json / _poll / probe_api 实际读取。
+        bot_b = 'fake-bot-b'
+        with store.edit_global() as g:
+            g['buvid_cache'] = {'cookie': 'buvid3=test3; buvid4=test4', 'fetched_at': time.time()}
+        with store.edit_bot(BOT) as settings:
+            settings['retry'] = {'max_times': 1, 'interval_ms': 250}
+        with store.edit_bot(bot_b) as settings:
+            settings['retry'] = {'max_times': 0, 'interval_ms': 0}
+
+        seen = []
+
+        def fake_fetch(url, *, params, settings, headers, timeout, retry, interval=5.0, allowed_codes=()):
+            seen.append((url, retry, interval))
+            if url == bili_api._LIVE:
+                return {'2': deepcopy(fake_bili.LIVE)}, None, retry
+            if url == bili_api._NAVNUM:
+                return {'video': 1, 'opus': 1}, None, retry
+            if url in (bili_api._DYNAMIC, bili_api._OPUS):
+                return {'items': []}, None, retry
+            if url == bili_api._VIDEO:
+                return {'list': {'vlist': []}}, None, retry
+            return {'ok': True}, None, retry
+
+        with patch.object(bili_api, '_fetch_json', side_effect=fake_fetch):
+            # 1. Bot A 上下文：读 Bot A 的 1 次 / 250ms。
+            with bili_api.bot_context(BOT):
+                bili_api.request_json(bili_api._LIVE, params=[('uids[]', '2')], quiet=True)
+            # 2. Bot B 上下文：读 Bot B 的 0 次 / 0ms（验证 0 不会被当成未配置）。
+            with bili_api.bot_context(bot_b):
+                bili_api.request_json(bili_api._LIVE, params=[('uids[]', '2')], quiet=True)
+            # 3. 显式传入 retry=0 时不被 Bot A 配置覆盖。
+            with bili_api.bot_context(BOT):
+                bili_api.request_json(bili_api._RELATION_STAT, params={'vmid': '2'}, retry=0, quiet=True)
+            # 4. 脱离上下文回退默认值 3 次 / 5000ms。
+            bili_api.request_json(bili_api._LIVE, params=[('uids[]', '2')], quiet=True)
+            # 5. WebUI probe_api 按所选 bot_hash 读取对应重试策略。
+            proc = SimpleNamespace(
+                log=lambda *_: None,
+                Proc_data={'bot_info_dict': {
+                    BOT: SimpleNamespace(hash=BOT, sdk='onebot', platform='qq', id='99999'),
+                    bot_b: SimpleNamespace(hash=bot_b, sdk='onebot', platform='qq', id='88888'),
+                }},
+            )
+            webui.dispatch(
+                {'action': 'probe_api', 'bot_hash': BOT, 'kind': 'nav', 'uid': '2', 'mode': 'cascade'},
+                proc,
+            )
+            # 6. 轮询工作者 _poll 与 function.add_up 按对应 bot_hash 读取重试策略。
+            function.add_up(BOT, '2', target=GROUP)
+            room = store.rooms(BOT)['rooms']['2']
+            engine = notify._Engine(proc, {BOT: notify._Account(1)})
+            try:
+                engine._poll(notify._Job(BOT, '2', 'live', room.get('resolved_at'), time.time()))
+            finally:
+                engine.close()
+
+        self.assertEqual(seen[0], (bili_api._LIVE, 1, 0.25))
+        self.assertEqual(seen[1], (bili_api._LIVE, 0, 0.0))
+        self.assertEqual(seen[2], (bili_api._RELATION_STAT, 0, 0.25))
+        self.assertEqual(seen[3], (bili_api._LIVE, 3, 5.0))
+        self.assertIn((bili_api._NAVNUM, 1, 0.25), seen[4:])
+        self.assertIn((bili_api._LIVE, 1, 0.25), seen[4:])
 
 
 class PhaseTwoSuite(Suite):
@@ -2696,6 +2771,7 @@ CASES = (
     (PhaseThreeSuite, 'test_opk_eager_module_preload', 'OPK 生命周期：启动期预加载全部插件子模块防延迟导入失败'),
     (PhaseThreeSuite, 'test_push_newlines_and_end_duration', '推送方框换行与下播直播时长计算及缺失隐藏'),
     (PhaseThreeSuite, 'test_blocked_charging_dynamic_and_default_image_mode', '充电专属动态卡片与文本支持、竖长图放宽与默认开启卡片'),
+    (ChainSuite, 'test_bot_retry_policy_applied', '各 Bot 重试策略在请求、轮询与 WebUI 自检中生效'),
 )
 
 
@@ -2703,7 +2779,7 @@ if __name__ == '__main__':
     with offline_plugin():
         from BiliBiliNotify import (
             bili_api, capabilities, config, dynamic_render, function, live_stats, livesocket, main, message,
-            notify, report_render, sender, store, utils, webui, wordcloud_render,
+            notify, qr_encoder, render_base, report_render, sender, store, utils, webui, wordcloud_render,
         )
 
         failed = []

@@ -830,7 +830,8 @@ class _Engine:
         if not due_bots or self.closed.is_set():
             return
         # follow_max_ids 查的是全局共享 SESSDATA 的关注流，一轮最多只发一次请求。
-        ids, error = bili_api.follow_max_ids()
+        with bili_api.bot_context(due_bots[0]):
+            ids, error = bili_api.follow_max_ids()
         if error or not isinstance(ids, dict) or self.closed.is_set():
             return
         for bot in due_bots:
@@ -962,23 +963,24 @@ class _Engine:
         if not self._is_mounted(job, room):
             return None
         nav_count = None
-        if job.kind != 'live' and _risk_count(data, job.kind) >= _RISK_THRESHOLD:
-            nav, error = bili_api.navnum(job.uid)
-            if not self._is_mounted(job, store.rooms(job.bot)['rooms'].get(job.uid)):
-                return None
-            if error is None:
-                nav_count = _int(nav.get(_NAV_KEYS[job.kind]), -1)
-                if nav_count < 0:
-                    nav_count, error = None, (-1, '空间计数缺少所需字段')
-            state = _state(room, job.kind)
-            previous = state.get('nav_count')
-            changed = nav_count is not None and previous is not None and nav_count != previous
-            # 计数不变也要试探恢复；动态条数不总能反映内容变化。
-            last_detail = _int(state.get('detail_check_at'))
-            cooldown_due = not last_detail or time() - last_detail >= _DETAIL_COOLDOWN
-            if not changed and not cooldown_due:
-                return _Result(job, int(time()), error=error, detail=False, nav_count=nav_count)
-        payload, error = _request(job.uid, job.kind, room_id=str(room.get('room_id') or ''))
+        with bili_api.bot_context(job.bot):
+            if job.kind != 'live' and _risk_count(data, job.kind) >= _RISK_THRESHOLD:
+                nav, error = bili_api.navnum(job.uid)
+                if not self._is_mounted(job, store.rooms(job.bot)['rooms'].get(job.uid)):
+                    return None
+                if error is None:
+                    nav_count = _int(nav.get(_NAV_KEYS[job.kind]), -1)
+                    if nav_count < 0:
+                        nav_count, error = None, (-1, '空间计数缺少所需字段')
+                state = _state(room, job.kind)
+                previous = state.get('nav_count')
+                changed = nav_count is not None and previous is not None and nav_count != previous
+                # 计数不变也要试探恢复；动态条数不总能反映内容变化。
+                last_detail = _int(state.get('detail_check_at'))
+                cooldown_due = not last_detail or time() - last_detail >= _DETAIL_COOLDOWN
+                if not changed and not cooldown_due:
+                    return _Result(job, int(time()), error=error, detail=False, nav_count=nav_count)
+            payload, error = _request(job.uid, job.kind, room_id=str(room.get('room_id') or ''))
         return _Result(job, int(time()), payload, error, nav_count=nav_count)
 
     def _apply(self, result):
@@ -1323,25 +1325,26 @@ def test_push(Proc, bot_hash, uid, kind, targets=None):
         return 'empty'
     raw_item = None
     try:
-        payload, error = _request(uid, kind, room_id=str(room.get('room_id') or ''))
-        if error:
-            code, message = error
-            store.log(Proc, f'bot={bot_hash} uid={uid} kind={kind} 测试请求失败 code={code} {message}', 3)
-            return 'failed'
-        if kind == 'live':
-            action = 'start' if _int(payload.get('live_status')) == 1 else 'end'
-            fields = _live_fields(room, uid, {}, payload, action, int(time()))
-            image = _live_cover(payload) if action == 'start' else ''
-            nickname = str(payload.get('uname') or '')
-        else:
-            items = _ordered_entries(kind, payload or ())
-            if not items:
-                return 'empty'
-            action = kind
-            item = items[-1][2]
-            nickname, fields, image = _feed_fields(kind, item)
-            if kind == 'dynamic':
-                raw_item = item
+        with bili_api.bot_context(bot_hash):
+            payload, error = _request(uid, kind, room_id=str(room.get('room_id') or ''))
+            if error:
+                code, message = error
+                store.log(Proc, f'bot={bot_hash} uid={uid} kind={kind} 测试请求失败 code={code} {message}', 3)
+                return 'failed'
+            if kind == 'live':
+                action = 'start' if _int(payload.get('live_status')) == 1 else 'end'
+                fields = _live_fields(room, uid, {}, payload, action, int(time()))
+                image = _live_cover(payload) if action == 'start' else ''
+                nickname = str(payload.get('uname') or '')
+            else:
+                items = _ordered_entries(kind, payload or ())
+                if not items:
+                    return 'empty'
+                action = kind
+                item = items[-1][2]
+                nickname, fields, image = _feed_fields(kind, item)
+                if kind == 'dynamic':
+                    raw_item = item
     except Exception as error:
         store.log(Proc, f'bot={bot_hash} uid={uid} kind={kind} 测试请求异常：{type(error).__name__}', 3)
         return 'failed'

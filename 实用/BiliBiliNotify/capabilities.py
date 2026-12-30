@@ -4,13 +4,12 @@ from functools import lru_cache
 from importlib import import_module
 import warnings
 
-_MODULES = {'pil': 'PIL', 'websocket': 'websocket', 'brotli': 'brotli', 'qrcode': 'qrcode', 'jieba': 'jieba'}
+_MODULES = {'pil': 'PIL', 'websocket': 'websocket', 'brotli': 'brotli', 'jieba': 'jieba'}
 _FEATURES = {
     'dynamic_image': (('pil',), 'Pillow'),
     'live_stats': (('websocket',), 'websocket-client'),
     'live_report': (('pil', 'websocket'), 'Pillow 与 websocket-client'),
     'wordcloud': (('pil', 'websocket'), 'Pillow 与 websocket-client'),
-    'qr_login': (('qrcode',), 'qrcode'),
 }
 
 
