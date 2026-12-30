@@ -3,7 +3,7 @@
   "schema_version": 1,
   "namespace": "BiliBiliNotify",
   "summary": "B站直播/动态/视频订阅推送：分群开关、分主播开关、用户订阅@、@全体配额、qqGuildv2 Markdown",
-  "description": "B站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、三链条风控兜底、扫码登录、动态长图卡片、下播战报与弹幕词云。",
+  "description": "B站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、三链条风控兜底、扫码登录、动态长图卡片、下播战报与弹幕词云。详情请查看论坛发布链接：https://forum.olivos.run/d/960-b-bilibilinotify",
   "category": "utility",
   "tags": [
     "bilibili",
@@ -15,7 +15,7 @@
   "license": "MIT",
   "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
   "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
-  "docs": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://forum.olivos.run/d/960-b-bilibilinotify",
   "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
   "maintainers": [
     {
@@ -60,5 +60,6 @@
   "release": {
     "asset_name": "BiliBiliNotify.opk",
     "tag_pattern": "^BiliBiliNotify-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
-  }
+  },
+  "forum_url": "https://forum.olivos.run/d/960-b-bilibilinotify"
 }

@@ -54,9 +54,9 @@
   * `QQGroupAuthorize` -- QQ 官方机器人群授权指引，生成接收群内全部消息与主动发言的设置说明图，支持可选的机器人入群自动发图。论坛发布地址：https://forum.olivos.run/d/932-qq-bot-qqgroupauthorize
   * `QQBotMenuPanel` -- QQ 官方机器人自定义菜单与指令面板管理，支持 WebUI 编辑预览及四个场景的独立或统一配置。论坛发布地址：https://forum.olivos.run/d/933-qq-qqbotmenupanel
   * `QQOfficialConsole` -- QQ 官方机器人控制台 — 像 QQ 一样收发消息。论坛发布地址：https://forum.olivos.run/d/944-qq-qq
-  * `QQOfficialLookup` -- QQ 官方机器人纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像比对及只读生成引继码。论坛发布地址：暂未发布
-  * `OlivaDiceLogExporter` -- 面向骰主的纯 WebUI 青果日志检索、合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换工具。论坛发布地址：暂未发布
-  * `BiliBiliNotify` -- B 站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、扫码登录、动态长图卡片、下播战报与弹幕词云。论坛发布地址：暂未发布
+  * `QQOfficialLookup` -- QQ 官方机器人纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像比对及只读生成引继码。论坛发布地址：https://forum.olivos.run/d/962-qq-qqofficiallookup
+  * `OlivaDiceLogExporter` -- 面向骰主的纯 WebUI 青果日志检索、合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换工具。论坛发布地址：https://forum.olivos.run/d/961-olivadicelogexporter
+  * `BiliBiliNotify` -- B 站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、扫码登录、动态长图卡片、下播战报与弹幕词云。论坛发布地址：https://forum.olivos.run/d/960-b-bilibilinotify
 
 ### 📚示例
   * `OlivaDice插件模板` -- 一个自用的，用于规则类插件的插件模板，论坛发布地址：https://forum.olivos.run/d/833-olivadicecoregui

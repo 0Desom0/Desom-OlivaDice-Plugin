@@ -303,7 +303,8 @@
       "path": "实用/BiliBiliNotify",
       "name": "B站订阅推送",
       "category": "实用插件",
-      "description": "B站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、三链条风控兜底、扫码登录、动态长图卡片、下播战报与弹幕词云。",
+      "forum_url": "https://forum.olivos.run/d/960-b-bilibilinotify",
+      "description": "B站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、三链条风控兜底、扫码登录、动态长图卡片、下播战报与弹幕词云。详情请查看论坛发布链接：https://forum.olivos.run/d/960-b-bilibilinotify",
       "exclude": [
         "RUN_REPORT.md"
       ],
@@ -320,7 +321,8 @@
       "path": "实用/QQOfficialLookup/QQOfficialLookup",
       "name": "QQ 官方机器人反查",
       "category": "实用插件",
-      "description": "面向 QQ 官方机器人的纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像 MD5 比对及只读生成引继码。",
+      "forum_url": "https://forum.olivos.run/d/962-qq-qqofficiallookup",
+      "description": "面向 QQ 官方机器人的纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像 MD5 比对及只读生成引继码。详情请查看论坛发布链接：https://forum.olivos.run/d/962-qq-qqofficiallookup",
       "tags": [
         "qq官方机器人",
         "qqguildv2",
@@ -334,7 +336,8 @@
       "path": "实用/OlivaDiceLogExporter/OlivaDiceLogExporter",
       "name": "青果日志导出器",
       "category": "实用插件",
-      "description": "面向骰主的纯 WebUI 青果日志管理工具：支持 SQLite 秒开多维检索、工作台队列与双模式合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换。",
+      "forum_url": "https://forum.olivos.run/d/961-olivadicelogexporter",
+      "description": "面向骰主的纯 WebUI 青果日志管理工具：支持 SQLite 秒开多维检索、工作台队列与双模式合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换。详情请查看论坛发布链接：https://forum.olivos.run/d/961-olivadicelogexporter",
       "tags": [
         "olivadice",
         "跑团日志",
