@@ -362,17 +362,25 @@ class B30CommandTest(unittest.TestCase):
 
 class B30RenderTest(unittest.TestCase):
     def test_screenshot_height_tracks_entry_rows(self) -> None:
+        # 初始窗口高度为渲染上界，最终图片按书页底边精确裁切。
         expected_heights = {
-            0: 600,
-            1: 690,
-            10: 1230,
-            30: 2310,
-            33: 2558,
+            0: 948,
+            1: 844,
+            10: 1456,
+            30: 2680,
+            33: 2680,
         }
         for entry_count, expected_height in expected_heights.items():
             with self.subTest(entry_count=entry_count):
                 data = {'entries': [{} for _index in range(entry_count)]}
                 self.assertEqual(portal._b30_screenshot_height(data), expected_height)
+
+        ranked_30 = [{'rank': i + 1} for i in range(30)]
+        ranked_33 = ranked_30 + [{'rank': 31, 'overflow': True}, {'rank': 32, 'overflow': True}, {'rank': 33, 'overflow': True}]
+        self.assertGreater(
+            portal._b30_screenshot_height({'entries': ranked_33, 'player': {'username': 'p'}}),
+            portal._b30_screenshot_height({'entries': ranked_30, 'player': {'username': 'p'}}),
+        )
 
         notice_data = {
             'entries': [{} for _index in range(33)],

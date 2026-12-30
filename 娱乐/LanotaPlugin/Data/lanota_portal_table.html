@@ -1,31 +1,44 @@
 <!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>Lanota · 谱面定数表</title><style>/*__PAGE_STYLE__*/</style>
+<html lang="zh-CN" data-theme-id="lanota" data-theme="light">
+<head><meta charset="utf-8"><meta name="color-scheme" content="light"><title>Lanota · 谱面定数表</title><style>/*__LN_THEME_STYLE__*/</style><style>/*__PAGE_STYLE__*/</style>
 <style>
-  main { padding: 16px 22px 12px; }
-  .tier { margin-top: 10px; break-inside: avoid; page-break-inside: avoid; }
+  :root[data-theme-id='lanota'] main { --sheet-pad-x: 24px; }
+  .tier { margin-top: 14px; break-inside: avoid; page-break-inside: avoid; }
   .tier:first-child { margin-top: 0; }
-  .tier-head { display: flex; align-items: baseline; gap: 10px; padding: 5px 13px; border-radius: 10px;
-               border: 1px solid var(--line); border-left: 5px solid var(--accent);
-               background: linear-gradient(96deg,#332844 0%,#20192f 64%); }
-  .tier-head b { font-size: 22px; line-height: 1.15; color: var(--accent);
-                 font-family: Kawoszeh,'Segoe UI',sans-serif; font-variant-numeric: tabular-nums; }
-  .tier-head span { color: var(--muted); font-size: 13px; }
-  .rows { margin-top: 5px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); }
-  .trow { display: flex; align-items: baseline; gap: 8px; padding: 2px 11px; }
-  .trow + .trow { border-top: 1px solid #ffffff10; }
-  .trow .idx { flex: none; width: 22px; color: var(--muted); font-size: 13px;
-               font-family: Kawoszeh,'Segoe UI',sans-serif; font-variant-numeric: tabular-nums; }
-  .trow .const { flex: none; width: 62px; color: var(--gold); font-weight: 700; font-size: 15px;
-                 font-family: Kawoszeh,'Segoe UI',sans-serif; }
-  .trow .name { flex: 0 1 auto; overflow-wrap: anywhere; line-height: 20px; }
-  .trow .sid { flex: none; margin-left: 5px; color: var(--muted); font-size: 12px; }
-  .trow .badge { flex: none; margin-left: auto; padding-left: 9px; font-size: 13px; white-space: nowrap; }
+  .tier-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+    padding: 7px 13px; border: 1px solid var(--ln-border-strong); border-radius: var(--radius-control);
+    background-color: var(--sidebar-bg); background-image: var(--ln-paper-frame-img); background-size: 256px 256px;
+    box-shadow: inset 0 -2px 0 0 var(--sidebar-bg), inset 0 -3px 0 0 color-mix(in oklab, var(--ln-ink-rule) 45%, transparent);
+  }
+  .tier-head b {
+    font-size: 19px; line-height: 1.2; color: var(--brand);
+    font-family: var(--font-display); font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .tier-head span { color: var(--muted); font-size: 12px; font-family: var(--font-ui); }
+  .rows {
+    margin-top: 6px; border: 1px solid var(--ln-border-strong); border-radius: var(--radius-surface);
+    background-color: var(--panel); background-image: var(--ln-paper-card-img); background-size: 256px 256px;
+    box-shadow: var(--ln-paper-card-inset); overflow: hidden;
+  }
+  .trow { display: flex; align-items: baseline; gap: 7px; padding: 4px 11px; }
+  .trow + .trow { border-top: 1px solid color-mix(in oklab, var(--ln-ink-rule) 22%, transparent); }
+  .trow .idx {
+    flex: none; width: 23px; color: var(--muted); font-size: 12px;
+    font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  }
+  .trow .const {
+    flex: none; color: var(--brand); font-weight: 700; font-size: 13px;
+    font-family: var(--font-mono); white-space: nowrap;
+  }
+  .trow .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 20px; font-size: 14px; color: var(--text); }
+  .trow .sid { margin-left: 5px; color: var(--muted); font-size: 11.5px; font-family: var(--font-mono); white-space: nowrap; }
+  .trow .badge { flex: none; margin-left: auto; padding: 1px 6px; font-size: 11.5px; white-space: nowrap; }
   .columns { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; align-items: start; }
-  .range-chip { margin-right: 14px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px;
-                color: var(--gold); font-size: 12px; letter-spacing: .04em; }
+  .range-chip { margin-right: 2px; font-size: 11.5px; }
+  .title-span { white-space: nowrap; }
 </style></head>
-<body style="--accent:var(--master)">
+<body>
 <main>
   <header>
     <div><div class="kicker">LANOTA / CHART CONSTANTS</div><h1 id="title">谱面定数表</h1></div>
@@ -33,13 +46,17 @@
   </header>
   <div id="tiers"></div>
 </main>
-<script>/*__LANOTA_DATA__*/</script><script>/*__PAGE_SCRIPT__*/</script>
+<script>/*__LANOTA_DATA__*/</script><script>/*__LN_THEME_SCRIPT__*/</script><script>/*__PAGE_SCRIPT__*/</script>
 <script>
   const constantMode = data.groupBy !== 'level';
   const tiers = (data.tiers && data.tiers.length)
     ? data.tiers : [{level: data.level, rows: data.rows, count: data.rows.length}];
-  const columnCount = data.rows.length > 80 ? 3 : (data.rows.length > 40 ? 2 : 1);
-  byId('title').textContent = (constantMode ? '谱面定数表 · ' : '谱面定数表 · 标级 ') + (data.span || data.level);
+  const rawColumns = data.rows.length > 80 ? 3 : (data.rows.length > 40 ? 2 : 1);
+  const columnCount = Math.min(rawColumns, Math.max(1, tiers.length));
+  byId('title').replaceChildren(
+    document.createTextNode(constantMode ? '谱面定数表 · ' : '谱面定数表 · 标级 '),
+    el('span', data.span || data.level, 'title-span'),
+  );
   byId('summary').append(metric(tiers.length, constantMode ? '定数档' : '标级'),
     metric(data.rows.length, '谱面'));
   if (tiers.length > 1) {
@@ -68,10 +85,11 @@
 
   const holder = byId('tiers');
   if (columnCount > 1) {
-    // 每档高度 ≈ 行数 × 26 + 档头 46；在档位边界上穷举切分点，
-    // 让最高的那一栏尽量矮（档位仍然整档不拆）。
-    const heights = tiers.map(tier => tier.count * 26 + 46);
-    const total = heights.reduce((sum, value) => sum + value, 0);
+    // 按定数档实际折行高度在档位边界穷举切分，整档不拆并让最高一栏尽量矮。
+    const unitsOf = text => [...String(text)].reduce((sum, ch) => sum + (ch.codePointAt(0) < 768 ? 1 : 2), 0);
+    const capUnits = (constantMode ? 32 : 23) * (columnCount === 2 ? 1.05 : 1);
+    const rowHeight = row => 29 + 20 * Math.max(0, Math.ceil(unitsOf(String(row.name) + ' ' + row.id) / capUnits) - 1);
+    const heights = tiers.map(tier => 62 + tier.rows.reduce((sum, row) => sum + rowHeight(row), 0));
     const cum = [];
     let running = 0;
     for (const height of heights) { running += height; cum.push(running); }
@@ -110,6 +128,7 @@
   } else {
     tiers.forEach(tier => holder.append(renderTier(tier)));
   }
+  LnTheme.mountSheet();
   fitPage();
 </script>
 </body></html>

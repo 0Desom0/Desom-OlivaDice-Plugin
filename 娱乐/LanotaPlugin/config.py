@@ -41,9 +41,10 @@ lanota_portal_b30_template_file_name = 'lanota_portal_b30.html'
 lanota_portal_china_song_template_file_name = 'lanota_portal_song.html'
 lanota_portal_screenshot_width = 1200
 lanota_portal_b30_screenshot_width = 1320
-lanota_portal_screenshot_height = 1360
-lanota_portal_song_screenshot_height = 1600
-lanota_portal_b30_screenshot_height = 2660
+# 卡片类输出统一按书页底边裁掉多余外边距，以下初始窗口高度只需高于内容避免截断。
+lanota_portal_screenshot_height = 1750
+lanota_portal_song_screenshot_height = 2150
+lanota_portal_b30_screenshot_height = 3600
 lanota_portal_device_scale_factor = 2
 
 allowed_prefix_list = ['.', '。', '/', '／']

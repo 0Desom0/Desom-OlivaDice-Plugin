@@ -1,17 +1,17 @@
 <!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>Lanota · 曲目时长</title><style>/*__PAGE_STYLE__*/</style>
+<html lang="zh-CN" data-theme-id="lanota" data-theme="light">
+<head><meta charset="utf-8"><meta name="color-scheme" content="light"><title>Lanota · 曲目时长</title><style>/*__LN_THEME_STYLE__*/</style><style>/*__PAGE_STYLE__*/</style>
 <style>
-  main { padding: 18px 24px 14px; }
-  .register { margin-top: 10px; }
-  .track { grid-template-columns: 22px minmax(0,1fr) 50px; gap: 5px; padding: 2px 9px; }
-  .track .title { display: inline; line-height: 22px; }
-  .track .chapter { display: inline; margin-left: 7px; line-height: 22px; font-size: 13px; }
-  .track .index { font-size: 14px; }
-  footer { margin-top: 9px; }
-  .two-col { columns: 2; column-gap: 12px; }
+  .pair { margin-top: 0; }
+  #all { margin-top: 0; }
+  #lists:empty, #all:empty { display: none; }
+  .two-col { columns: 2; column-gap: 18px; column-rule: 1px solid color-mix(in oklab, var(--ln-ink-rule) 22%, transparent); }
   .two-col .track { break-inside: avoid; page-break-inside: avoid; }
-  .all-list .track { break-inside: avoid; }
+  .track { grid-template-columns: 26px minmax(0,1fr) 48px; gap: 6px; padding: 4px 2px; }
+  .track .title { display: inline; font-size: 14px; line-height: 20px; }
+  .track .chapter { display: inline; margin-left: 6px; line-height: 20px; font-size: 12px; }
+  .track .index { font-size: 12.5px; }
+  .track .number { font-size: 14px; }
 </style></head>
 <body>
 <main>
@@ -22,7 +22,7 @@
   <div class="register pair" id="lists"></div>
   <div class="register" id="all"></div>
 </main>
-<script>/*__LANOTA_DATA__*/</script><script>/*__PAGE_SCRIPT__*/</script>
+<script>/*__LANOTA_DATA__*/</script><script>/*__LN_THEME_SCRIPT__*/</script><script>/*__PAGE_SCRIPT__*/</script>
 <script>
   const track = (row, index) => {
     const node = el('div', null, 'track');
@@ -32,10 +32,8 @@
     return node;
   };
   if (data.mode === 'all') {
-    const ascending = data.panel === 'short';
     byId('title').textContent = data.panelLabel + ' · 全部';
     byId('lists').hidden = true;
-    document.body.style.setProperty('--accent', `var(--${ascending ? 'whisper' : 'gold'})`);
     byId('summary').append(metric(data.total, '本榜曲目'), metric(data.average, '平均时长'));
     const panel = el('section', null, 'panel');
     const head = el('div', null, 'section-head');
@@ -49,10 +47,9 @@
   } else {
     byId('summary').append(metric(data.total, '总曲数'), metric(data.long_count, '长曲'),
       metric(data.short_count, '短曲'), metric(data.average, '平均时长'));
-    for (const [key, title, accent] of [['long', '长于 3 分钟', 'gold'], ['short', '短于 2 分钟', 'whisper']]) {
+    for (const [key, title] of [['long', '长于 3 分钟'], ['short', '短于 2 分钟']]) {
       const count = data[key + '_count'];
       const list = el('section', null, 'panel');
-      list.style.setProperty('--accent', `var(--${accent})`);
       const head = el('div', null, 'section-head');
       head.append(el('h2', title), el('span', '共 ' + count + ' 首' + (count > 30 ? '，仅显示前 30' : ''), 'sub'));
       list.append(head);
@@ -61,6 +58,7 @@
       byId('lists').append(list);
     }
   }
+  LnTheme.mountSheet();
   fitPage();
 </script>
 </body></html>

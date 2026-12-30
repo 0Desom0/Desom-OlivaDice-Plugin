@@ -59,15 +59,15 @@ _render_semaphore = threading.Semaphore(2)
 _PAGE_KINDS = ('time', 'table', 'notes', 'report', 'ritmo')
 _PAGE_LIMIT = 60
 _SONG_CARD_CACHE_LIMIT = 120
-# 冷启动一次 headless 截图实测 2.5~3.4 秒、偶发尖峰超过 4 秒；预算太紧会让长页
-# 频繁回退成文字图。单页放到 9 秒，整体预算在 pages.send 里另算。
-_PAGE_TIMEOUT = 9.0
+# 调律诗篇长页含棉纸纹理与墨框，冷启动 headless 截图与裁底实测约 5~10 秒；
+# 单页上限放到 16 秒（完成后立即返回，不空等），多页总预算在 pages.send 里另算。
+_PAGE_TIMEOUT = 16.0
 _page_cache_lock = threading.Lock()
 _page_pending: dict[Path, Future] = {}
 _song_card_cache_lock = threading.Lock()
 _song_card_pending: dict[Path, Future] = {}
 _CROP_LUT_3 = [0] * 4 + [255] * 252
-_TRIM_LUT_8 = [0] * 9 + [255] * 247
+_TRIM_L_LUT = [0] * 7 + [255] * 249
 CHINA_FALLBACK_NOTICE = '现已切换备用 API，部分字段暂无法获取；如需查询完整信息请联系管理员更新 Token。'
 
 REGION_ALIAS_MAP = {
@@ -168,6 +168,22 @@ def _load_card_templates() -> dict[tuple[str, str], str]:
 
 _page_templates = _load_page_templates()
 _card_templates = _load_card_templates()
+
+
+def _load_ln_theme_assets() -> tuple[str, str]:
+    """预载「调律诗篇」白天模式共享样式与装饰脚本，随模板一并常驻内存。"""
+    try:
+        css = (config.asset_data_dir / 'lanota_portal_theme.css').read_text(encoding='utf-8')
+        js = (config.asset_data_dir / 'lanota_portal_theme.js').read_text(encoding='utf-8')
+        return css, js
+    except OSError as exc:
+        utils.error_log(None, f'载入 Lanota 调律诗篇主题资源失败：{exc}')
+        return '', ''
+
+
+_ln_theme_css, _ln_theme_js = _load_ln_theme_assets()
+# 主题/版式变更时递增，避免重载插件后复用旧样式的本地图片缓存。
+TEMPLATE_STYLE_STAMP = 'ln-tune-light-v1'
 
 
 def _get_http_session():
@@ -1117,28 +1133,49 @@ def _device_scale_factor() -> float:
 
 
 def _b30_screenshot_height(data: dict[str, Any]) -> int:
+    """B30 初始窗口高度上界：实际输出仍按底部书页边框精确裁切，这里只需保证不截断。"""
     entries = data.get('entries', [])
-    entry_count = len(entries) if isinstance(entries, list) else 0
-    best_rows = math.ceil(min(entry_count, 30) / 3) if entry_count else 0
-    overflow_rows = math.ceil(min(max(entry_count - 30, 0), 3) / 3)
+    entry_list = entries if isinstance(entries, list) else []
+    entry_count = len(entry_list)
+    best_count = min(entry_count, 30)
+    best_rows = math.ceil(best_count / 3) if best_count else 0
+    has_runtime_data = bool(data.get('player') or data.get('metrics') or entry_list)
+    overflow_count = 0
+    for item in entry_list:
+        if not isinstance(item, dict):
+            continue
+        try:
+            rank_value = float(item.get('rank') or 0)
+        except (TypeError, ValueError):
+            rank_value = 0
+        if item.get('overflow') or rank_value > 30:
+            overflow_count += 1
+    if has_runtime_data and overflow_count:
+        overflow_rows = math.ceil(min(overflow_count, 3) / 3)
+    elif not has_runtime_data:
+        overflow_rows = 1
+    else:
+        overflow_rows = 0
+    overflow_block = (22 + 42 + 40 + overflow_rows * 204) if overflow_rows else 0
     notice_text = str(data.get('notice', '') or '').strip()
-    notice_lines = math.ceil(len(notice_text) / 48) if notice_text else 0
-    notice_height = 24 + notice_lines * 32 if notice_lines else 0
-    content_height = 510 + notice_height + best_rows * 180 + overflow_rows * 248
+    notice_lines = math.ceil(len(notice_text) / 60) if notice_text else 0
+    notice_height = (28 + notice_lines * 22) if notice_lines else 0
+    content_height = 640 + notice_height + best_rows * 204 + overflow_block
     maximum_height = int(config.lanota_portal_b30_screenshot_height)
-    return max(600, min(maximum_height, content_height))
+    return max(700, min(maximum_height, content_height))
 
 
 def _crop_song_image(image, scale_factor: float):
-    """按页面实际内容裁掉歌曲卡片底部空白，并返回 RGB 图像对象。"""
+    """按书页底边裁掉卡片下方纯色外边距，并保留与顶部一致的边距（单通道亮度差快速计算）。"""
     from PIL import Image, ImageChops
 
-    background = Image.new('RGB', image.size, image.getpixel((0, image.height - 1)))
-    difference = ImageChops.difference(image, background).convert('L')
+    gray = image.convert('L')
+    background = Image.new('L', gray.size, gray.getpixel((0, gray.height - 1)))
+    difference = ImageChops.difference(gray, background)
     bounding_box = difference.point(_CROP_LUT_3).getbbox()
     if not bounding_box:
         return image, False
-    bottom_padding = max(48, int(round(52 * scale_factor)))
+    bottom_padding = max(8, int(round(10.5 * scale_factor)))
     target_bottom = min(image.height, bounding_box[3] + bottom_padding)
     if target_bottom < image.height - 4:
         return image.crop((0, 0, image.width, target_bottom)), True
@@ -1216,6 +1253,8 @@ def _template_html(data: dict[str, Any], card_type: str = 'user') -> str:
         template = _card_templates.get((normalized_region, card_type))
         if template is None:
             template = _template_path(normalized_region, card_type).read_text(encoding='utf-8')
+    template = template.replace('/*__LN_THEME_STYLE__*/', _ln_theme_css)
+    template = template.replace('/*__LN_THEME_SCRIPT__*/', _ln_theme_js)
     placeholder = '/*__LANOTA_DATA__*/'
     if placeholder not in template:
         raise RuntimeError('Lanota HTML 卡片模板缺少数据占位符。')
@@ -1403,12 +1442,12 @@ def _render_card(
                 continue
             if returncode == 0 and output_path.exists() and output_path.stat().st_size >= 1000:
                 if page_path is not None:
-                    _trim_page_bottom(output_path)
+                    _trim_page_bottom(output_path, padding=max(8, int(round(12.5 * scale_factor))))
                     succeeded = True
                     return str(page_path)
                 final_path = _compress_rendered_card(
                     output_path,
-                    crop_song=(card_type == 'song'),
+                    crop_song=True,
                     scale_factor=scale_factor,
                 )
                 succeeded = True
@@ -1455,11 +1494,9 @@ def _trim_page_bottom(path: Path, padding: int = 24) -> None:
             width, height = rgb.size
             if width < 8 or height < 8:
                 return
-            background = Image.new('RGB', (width, height), rgb.getpixel((width - 4, height - 4)))
-            diff = ImageChops.difference(rgb, background)
-            r_band, g_band, b_band = diff.split()
-            max_diff = ImageChops.lighter(ImageChops.lighter(r_band, g_band), b_band)
-            bbox = max_diff.point(_TRIM_LUT_8).getbbox()
+            gray = rgb.convert('L')
+            background = Image.new('L', (width, height), gray.getpixel((width - 4, height - 4)))
+            bbox = ImageChops.difference(gray, background).point(_TRIM_L_LUT).getbbox()
             if not bbox:
                 return
             bottom = min(height, bbox[3] + padding)
@@ -1469,8 +1506,8 @@ def _trim_page_bottom(path: Path, padding: int = 24) -> None:
         return
 
 
-# 长页按内容收紧画布宽度：1200 会把行拉散，看起来空。
-_PAGE_WIDTHS = {'time': 700, 'table': 560, 'notes': 760, 'ritmo': 520, 'report': 1180}
+# 调律诗篇书页内边距与墨框需要更充足的横向空间，避免窄栏折行。
+_PAGE_WIDTHS = {'time': 920, 'table': 640, 'notes': 1040, 'ritmo': 680, 'report': 1180}
 
 
 def _table_columns(row_count: int) -> int:
@@ -1481,44 +1518,105 @@ def _table_columns(row_count: int) -> int:
     return 1
 
 
+def _table_effective_columns(data: dict[str, Any]) -> int:
+    rows = data.get('rows') or []
+    tiers = data.get('tiers') or []
+    tier_count = len(tiers) if tiers else (1 if rows else 1)
+    return min(_table_columns(len(rows)), max(1, tier_count))
+
+
 def _page_width(kind: str, data: dict[str, Any]) -> int:
     if kind == 'table':
-        # 定数页按栏数加宽：一栏 560、两栏 820、三栏 1120。
-        return {1: 560, 2: 820, 3: 1120}[_table_columns(len(data.get('rows') or []))]
+        # 定数页按有效栏数加宽：一栏 640、两栏 1040、三栏 1440。
+        return {1: 640, 2: 1040, 3: 1440}[_table_effective_columns(data)]
     return int(_PAGE_WIDTHS.get(kind, config.lanota_portal_screenshot_width))
 
 
-def _page_height(kind: str, data: dict[str, Any]) -> int:
-    # 1200px 画布；长定数表分两栏，按 CSS 的行高和可能折行的文本预留空间。
-    def lines(value, width):
-        return sum(max(1, math.ceil(sum(1 if ord(char) < 768 else 2 for char in line) / (2 * width)))
-                   for line in str(value).split('\n'))
+def _table_tallest_column_estimate(tiers, constant_mode: bool, column_count: int) -> float:
+    """与 lanota_portal_table.html 完全一致的档位高度估算与切分点穷举，返回最高一栏估计高度。"""
+    tier_list = list(tiers or [])
+    if not tier_list:
+        return 0.0
 
-    rows = data.get('rows', [])
+    def units_of(text: str) -> int:
+        return sum(1 if ord(ch) < 768 else 2 for ch in text)
+
+    cap_units = (32 if constant_mode else 23) * (1.05 if column_count == 2 else 1)
+    heights = []
+    for tier in tier_list:
+        rows = tier.get('rows') or []
+        body_h = 0.0
+        for row in rows:
+            units = units_of(f"{row.get('name', '')} {row.get('id', '')}")
+            body_h += 29 + 20 * max(0, math.ceil(units / cap_units) - 1)
+        heights.append(62 + body_h)
+
+    cum = []
+    running = 0.0
+    for value in heights:
+        running += value
+        cum.append(running)
+
+    def column_height(cuts) -> float:
+        previous = 0.0
+        tallest = 0.0
+        for cut in [*cuts, len(tier_list)]:
+            tallest = max(tallest, cum[cut - 1] - previous)
+            previous = cum[cut - 1]
+        return tallest
+
+    best_cuts = []
+    count = len(tier_list)
+    if column_count == 2:
+        for a in range(1, count):
+            if not best_cuts or column_height([a]) < column_height(best_cuts):
+                best_cuts = [a]
+    elif column_count >= 3:
+        best_score = float('inf')
+        for a in range(1, count - 1):
+            for b in range(a + 1, count):
+                score = column_height([a, b])
+                if score < best_score:
+                    best_score = score
+                    best_cuts = [a, b]
+
+    return column_height(best_cuts)
+
+
+def _page_height(kind: str, data: dict[str, Any]) -> int:
+    """长页初始窗口高度上界：略高于真实排版高度，由 _trim_page_bottom 裁掉多余纯色底部。"""
+    def lines(value, width):
+        return sum(max(1, math.ceil(sum(1 if ord(ch) < 768 else 2 for ch in line) / (2 * width)))
+                   for line in str(value).splitlines())
+
+    def row_text(row) -> str:
+        return f"{row.get('name', '')} #{row.get('id', '')} {row.get('chapter') or ''}"
+
+    rows = data.get('rows', []) or []
+    chrome = 275
     if kind == 'time':
         if data.get('mode') == 'all':
-            # 单个榜单一张图，内部两栏。
-            height = 250 + 27 * ((len(rows) + 1) // 2)
+            body = sum(29 + 20 * max(0, lines(row_text(row), 16) - 1) for row in rows)
+            height = chrome + 115 + (body * 1.14) / 2 + 70
         else:
             def time_height(entries):
-                # 单行显示（曲名与章节同行），每行约 26px，长名折行再补。
-                return sum(26 + 22 * (lines(row['name'], 26) - 1) for row in entries[:30])
+                return 105 + sum(29 + 20 * max(0, lines(row_text(row), 14) - 1) for row in entries[:30]) + 30
 
-            height = 246 + max(time_height(data['long']), time_height(data['short']))
+            height = chrome + max(time_height(data.get('long') or []), time_height(data.get('short') or [])) + 30
     elif kind == 'table':
-        # 每行约 26px、每个分隔头约 46px；按栏数摊平高度。
-        body = sum(26 + 20 * (lines(row['name'], 24) - 1) for row in rows)
-        heads = 46 * max(1, len(data.get('tiers') or []))
-        height = 190 + (body + heads) // _table_columns(len(rows))
+        cols = _table_effective_columns(data)
+        tiers = data.get('tiers') or [{'rows': rows}]
+        tallest = _table_tallest_column_estimate(tiers, data.get('groupBy') != 'level', cols)
+        height = chrome + tallest * 1.18 + 80
     elif kind == 'ritmo':
-        height = 620
+        height = 660
     elif kind == 'notes':
-        # 双栏单行列表，按一半行数算高度。
-        count = len(rows[:50])
-        height = 210 + 26 * ((count + 1) // 2)
+        body = sum(29 + 20 * max(0, lines(row_text(row), 13) - 1) for row in rows[:50])
+        height = chrome + 110 + (body * 1.15) / 2 + 80
     else:
-        height = 225 + 45 * (lines(data['title'], 16) - 1) + sum(37 + 22 * (lines(row, 61) - 1) for row in rows[:40])
-    return max(320, min(12000, height))
+        height = (chrome + 130 + 40 * max(0, lines(data.get('title', ''), 22) - 1)
+                  + sum(38 + 22 * max(0, lines(row, 42) - 1) for row in rows[:40]) + 60)
+    return max(360, min(12000, int(math.ceil(height))))
 
 
 def _safe_lru_evict(directory: Path, pattern: str, limit: int, reserve: int = 1) -> None:
@@ -1627,6 +1725,7 @@ def render_song_card(data: dict[str, Any]) -> str | None:
     region = normalize_region(data.get('_portal_region', 'global'))
     cache_payload = [
         'song_card',
+        TEMPLATE_STYLE_STAMP,
         song_id,
         region,
         utils.get_file_stamp(utils.get_song_list_path()),

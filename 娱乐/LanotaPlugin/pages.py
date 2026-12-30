@@ -308,13 +308,13 @@ def fullcheck_rows(result):
 def version(kind):
     if kind == 'ritmo':
         # 里莫昏睡计时仅随日期变化（已包含在页面数据中），不与 song_list.json 绑定。
-        return ['ritmo-v1']
+        return ['ritmo-v2', portal.TEMPLATE_STYLE_STAMP]
     if kind == 'report':
-        return ['report-v1']
+        return ['report-v2', portal.TEMPLATE_STYLE_STAMP]
     paths = [utils.get_song_list_path()]
     if kind == 'table':
         paths.append(utils.get_song_table_path())
-    stamps = []
+    stamps = [portal.TEMPLATE_STYLE_STAMP]
     for path in paths:
         try:
             stamps.append(Path(path).stat().st_mtime_ns)
@@ -333,8 +333,8 @@ def send(event, kind, caption, pages):
     images = []
     started = time.monotonic()
     for data, text in pages:
-        # 一条消息最多等 12 秒：超出的页直接走文字，别让群员干等三张冷渲染。
-        if images and time.monotonic() - started > 12.0:
+        # 多页消息预留 24 秒总预算，让 time all 两张长页都有机会出 HTML 图，超出再回退文字。
+        if images and time.monotonic() - started > 24.0:
             caption += '\n\n' + text
             continue
         image = portal.render_page(kind, data, stamps)

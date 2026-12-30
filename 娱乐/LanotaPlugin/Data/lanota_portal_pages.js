@@ -28,7 +28,7 @@ function chapter(value) {
   const chapterKey = String(value || '').split('-')[0];
   let hash = 0;
   for (const c of chapterKey) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
-  const palette = ['whisper','master','gold','acoustic','ultra'];
+  const palette = ['whisper', 'master', 'gold', 'acoustic', 'ultra'];
   label.style.setProperty('--chapter', `var(--${palette[hash % palette.length]})`);
   return label;
 }
@@ -39,12 +39,25 @@ function cell(value, className) {
 }
 function fitPage() {
   const page = document.querySelector('main');
+  if (!page) return;
+  // 正常窗口高度由 Python 端预留充足上界并裁底，恒以 100% 原始字号渲染；
+  // 用不受 transform 影响的 offsetHeight 量高度，并在 resize/rAF/字体就绪后复算，
+  // 避免浏览器 resize 到最终窗口前内联脚本读到过小 innerHeight 而误缩放。
   const fit = () => {
-    // 自定义字体和超长标题可能改变行数；按最终排版缩放，不截断最后一行。
-    page.style.zoom = '1';
-    const height = page.getBoundingClientRect().height;
-    if (height > innerHeight) page.style.zoom = String((innerHeight - 2) / height);
+    page.style.transform = '';
+    const pageStyle = getComputedStyle(page);
+    const bodyStyle = getComputedStyle(document.body);
+    const outerY = (parseFloat(bodyStyle.paddingTop) || 0) + (parseFloat(bodyStyle.paddingBottom) || 0)
+      + (parseFloat(pageStyle.marginTop) || 0) + (parseFloat(pageStyle.marginBottom) || 0);
+    const needed = page.offsetHeight + outerY;
+    if (needed > innerHeight - 2) {
+      const scale = Math.max(0.2, (innerHeight - 4) / needed);
+      page.style.transformOrigin = 'top center';
+      page.style.transform = `scale(${scale})`;
+    }
   };
   fit();
-  document.fonts.ready.then(fit);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  window.addEventListener('resize', fit);
+  if (window.requestAnimationFrame) requestAnimationFrame(fit);
 }

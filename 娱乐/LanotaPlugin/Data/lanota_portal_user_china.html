@@ -1,151 +1,152 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme-id="lanota" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>Lanota China Player Card</title>
+  <style>/*__LN_THEME_STYLE__*/</style>
   <style>
-    @font-face {
-      font-family: Kawoszeh;
-      src: url('./Kawoszeh.ttf') format('truetype');
-      font-display: block;
+    html, body { margin: 0; width: 100%; min-height: 100%; }
+    :root[data-theme-id='lanota'] main.page {
+      --sheet-pad-x: 28px;
+      --sheet-pad-bottom: 28px;
+      --header-gap: 22px;
+      width: 100%;
     }
-    @font-face {
-      font-family: QianTuSnow;
-      src: url('./千图雪花体.ttf') format('truetype');
-      font-display: block;
-    }
-    * { box-sizing: border-box; }
-    :root {
-      --bg: #170707;
-      --panel: rgba(41, 21, 20, .86);
-      --panel-soft: rgba(255, 255, 255, .035);
-      --line: rgba(201, 166, 107, .22);
-      --gold: #c9a66b;
-      --gold-light: #ecd3a1;
-      --text: #edeadd;
-      --muted: #aaa29c;
-      --whisper: #5ec4d4;
-      --acoustic: #6bc66e;
-      --ultra: #e05555;
-      --master: #b06ccf;
-    }
-    html, body { margin: 0; width: 1200px; min-height: 100%; }
-    body {
-      color: var(--text);
-      font-family: Kawoszeh, QianTuSnow, sans-serif;
-      background:
-        radial-gradient(circle at 12% 8%, rgba(176, 108, 207, .17), transparent 30%),
-        radial-gradient(circle at 90% 15%, rgba(201, 166, 107, .13), transparent 27%),
-        radial-gradient(circle at 50% 100%, rgba(94, 196, 212, .08), transparent 38%),
-        linear-gradient(145deg, #150605, #200d0c 54%, #100504);
-      padding: 54px;
-    }
-    .page { width: 1092px; margin: 0 auto; }
-    .eyebrow {
-      color: var(--gold); font-size: 13px; font-weight: 700; letter-spacing: .24em;
-      text-transform: uppercase;
-    }
-    .eyebrow-row { min-height: 28px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
-    .region-tag {
-      min-width: 154px; padding: 6px 10px; border: 1px solid rgba(224,85,85,.62); border-radius: 4px;
-      color: #f0aaa5; background: rgba(224,85,85,.09); text-align: center; font-size: 10px;
-      font-weight: 800; letter-spacing: .08em;
-    }
+    :root[data-theme-id='lanota'] main > header.user-header { display: block; padding: 20px 28px 24px; }
+
+    .eyebrow-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+    .eyebrow-right { display: flex; align-items: center; gap: 10px; }
+
     .hero {
-      position: relative; overflow: hidden; display: grid;
-      grid-template-columns: 168px minmax(0, 1fr) 190px; align-items: center; gap: 32px;
-      padding: 38px 42px; border: 1px solid rgba(201, 166, 107, .30); border-radius: 26px;
-      background: linear-gradient(135deg, rgba(176,108,207,.07), rgba(201,166,107,.07) 55%, rgba(94,196,212,.025));
-      box-shadow: 0 32px 90px rgba(0, 0, 0, .40), inset 0 1px rgba(255,255,255,.035);
+      position: relative; display: grid; grid-template-columns: 152px minmax(0, 1fr) 184px;
+      align-items: center; gap: 26px; min-width: 0;
+      padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible;
     }
-    .hero::before {
-      content: "PLAYER"; position: absolute; right: 25px; top: -42px;
-      font-family: Kawoszeh, QianTuSnow, serif; font-size: 150px; color: rgba(255,255,255,.018); letter-spacing: .08em;
+    .hero::before { content: none; }
+    .avatar {
+      width: 140px; height: 140px; position: relative; border: 1.5px solid var(--ln-ink-rule); border-radius: 50%;
+      background: var(--panel); box-shadow: var(--ln-paper-card-inset), 0 3px 8px rgba(42, 22, 8, .2);
     }
-    .avatar { width: 156px; height: 156px; position: relative; display: grid; place-items: center; }
-    .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-    .avatar .avatar-outline { transform: scale(1.06); pointer-events: none; }
+    .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: 50%; }
+    .avatar .avatar-outline { transform: scale(1.06); pointer-events: none; border: 0; }
     .identity { min-width: 0; }
     .username {
-      margin: 0 0 9px; font-family: Kawoszeh, QianTuSnow, serif; font-size: 45px;
-      line-height: 1.05; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      margin: 0 0 14px; color: var(--brand); font-family: var(--font-display); font-size: 38px; font-weight: 700;
+      line-height: 1.15; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
-    .quick { display: flex; flex-wrap: wrap; gap: 14px 25px; margin-top: 25px; }
-    .quick-item .label, .section-label {
-      display: block; color: #827b76; font-size: 11px; font-weight: 700; letter-spacing: .17em;
-      text-transform: uppercase; margin-bottom: 5px;
+    .quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 0; }
+    .quick-item {
+      min-width: 0; padding: 9px 11px;
+      border: 1px solid var(--ln-border-strong); border-radius: var(--radius-control);
+      background-color: var(--ln-panel-sub); background-image: var(--ln-paper-canvas-img); background-size: 256px 256px;
+      box-shadow: var(--ln-paper-card-inset);
     }
-    .quick-item .value { font-family: Kawoszeh, QianTuSnow, sans-serif; font-size: 17px; }
-    .rating-wrap { display: flex; justify-content: center; align-items: center; min-height: 170px; }
+    .quick-item .label {
+      display: block; margin-bottom: 5px; color: var(--muted);
+      font-family: var(--font-mono-ui); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap;
+    }
+    .quick-item .value {
+      display: block; overflow: hidden; color: var(--brand);
+      font: 700 17px/1.25 var(--font-mono); font-variant-numeric: tabular-nums;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+    .rating-wrap { display: flex; justify-content: center; align-items: center; min-height: 150px; }
     .rating-badge { position: relative; width: 164px; height: 164px; display: grid; place-items: center; }
     .rating-badge img, .rating-value { position: absolute; }
     .rating-bg { width: 142px; height: 142px; border-radius: 50%; }
     .rating-frame { transform-origin: center; }
     .rating-star { width: 10px; height: 10px; }
     .rating-value {
-      font-family: Kawoszeh, QianTuSnow, serif; font-size: 45px; font-style: italic; font-weight: 800;
-      color: #f7e5a1; text-shadow: 0 2px 2px #4b2200, 0 0 13px rgba(255,219,107,.8);
+      font-family: Kawoszeh, var(--font-display); font-size: 44px; font-style: italic; font-weight: 800;
+      color: #f7e5a1; text-shadow: 0 2px 2px #4b2200, 0 0 13px rgba(255, 219, 107, .8);
       transform: translate(-2px, -4px) scale(1.05); z-index: 5;
     }
-    .section { margin-top: 25px; }
-    .section-head { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 13px; }
-    .section-title { margin: 0; font-family: Kawoszeh, QianTuSnow, serif; font-size: 25px; font-weight: 600; }
-    .section-sub { color: var(--muted); font-size: 12px; letter-spacing: .06em; }
-    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-    .stat-card, .rank-card, .diff-card {
-      border: 1px solid rgba(255,255,255,.075); border-radius: 17px;
-      background: var(--panel-soft); box-shadow: inset 0 1px rgba(255,255,255,.025);
+
+    .section { margin-top: 22px; }
+    .section-head { margin: 0 2px 14px; }
+    .section-title { margin: 0; font-size: 24px; line-height: 1.25; }
+    .section-sub { color: var(--muted); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: .06em; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .stat-card {
+      min-height: 96px; display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 14px;
+      padding: 16px; border-radius: var(--radius-surface); overflow: hidden;
     }
-    .stat-card { min-height: 110px; display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 14px; padding: 18px; }
     .stat-card img { width: 48px; height: 48px; object-fit: contain; }
-    .stat-name { color: var(--muted); font-size: 12px; margin-bottom: 7px; white-space: nowrap; }
-    .stat-value { font-family: Kawoszeh, QianTuSnow, sans-serif; font-size: 27px; font-weight: 700; }
-    .rank-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
-    .rank-card { min-height: 112px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 13px; }
-    .rank-card img { width: 46px; height: 46px; object-fit: contain; }
-    .rank-card .stat-value { font-size: 22px; }
-    .difficulty-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
-    .diff-card { padding: 20px; position: relative; overflow: hidden; }
-    .diff-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--diff-color); }
-    .diff-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 15px; }
-    .diff-name { color: var(--diff-color); font-family: Kawoszeh, QianTuSnow, serif; font-size: 20px; font-weight: 700; }
-    .diff-progress { color: var(--muted); font-family: Kawoszeh, QianTuSnow, sans-serif; font-size: 13px; }
-    .mini-label { color: #766f6b; font-size: 9px; font-weight: 800; letter-spacing: .18em; margin: 13px 0 7px; }
-    .mini-grid { display: grid; gap: 6px; }
-    .mini-grid.clear { grid-template-columns: repeat(4, 1fr); }
-    .mini-grid.rank { grid-template-columns: repeat(6, 1fr); }
-    .mini {
-      padding: 7px 4px; border-radius: 8px; text-align: center; background: rgba(255,255,255,.035);
-      border: 1px solid rgba(255,255,255,.045);
+    .stat-name { color: var(--muted); font-size: 12px; margin-bottom: 6px; white-space: nowrap; }
+    .stat-value { color: var(--brand); font-family: var(--font-display); font-size: 27px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+    .rank-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+    .rank-card {
+      min-height: 112px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 8px; padding: 16px 12px; border-radius: var(--radius-surface); overflow: hidden;
     }
-    .mini b { display: block; color: #d9d4c9; font-size: 10px; margin-bottom: 3px; }
-    .mini span { font-family: Kawoszeh, QianTuSnow, sans-serif; font-size: 13px; }
-    .footer { margin-top: 22px; display: flex; justify-content: space-between; color: #716966; font-size: 10px; letter-spacing: .12em; }
+    .rank-card img { width: 44px; height: 44px; object-fit: contain; }
+    .rank-card .stat-value { font-size: 22px; }
+
+    .difficulty-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .diff-card { padding: 18px 20px; position: relative; overflow: hidden; border-radius: var(--radius-surface); }
+    .diff-head {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+      padding-right: 44px; margin-bottom: 12px;
+    }
+    .diff-name { color: var(--diff-color); font-family: var(--font-display); font-size: 21px; font-weight: 700; line-height: 1.2; }
+    .diff-progress { color: var(--muted); font-family: var(--font-mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .mini-label { color: var(--muted); font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: .1em; margin: 11px 0 7px; }
+    .mini-grid { display: grid; gap: 6px; }
+    .mini-grid.clear { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .mini-grid.rank { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .mini {
+      min-width: 0; padding: 7px 4px;
+      border: 1px solid color-mix(in oklab, var(--ln-border-strong) 62%, transparent); border-radius: var(--radius-sm);
+      background-color: var(--ln-panel-sub); box-shadow: inset 0 1px 0 rgba(255, 250, 238, .45);
+      text-align: center;
+    }
+    .mini b {
+      display: block; overflow: hidden; margin-bottom: 3px; color: var(--muted);
+      font-family: var(--font-ui); font-weight: 600; font-size: 10px; line-height: 1.2;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+    .mini span { color: var(--text); font: 700 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    .footer {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      margin-top: 22px; padding: 12px 4px 0;
+      border-top: 1px solid color-mix(in oklab, var(--ln-ink-rule) 42%, transparent);
+      color: var(--muted); font-family: var(--font-mono); font-size: 11px;
+    }
+    .footer-motto { font-family: var(--font-display); font-size: 12px; }
   </style>
 </head>
 <body>
   <main class="page">
-    <div class="eyebrow-row">
-      <div class="eyebrow">Lanota · Player Profile</div>
-      <div class="region-tag">国服 · CHINA</div>
-    </div>
-    <section class="hero">
-      <div class="avatar">
-        <img id="avatar-image" alt="">
-        <img id="avatar-outline" class="avatar-outline" alt="">
-      </div>
-      <div class="identity">
-        <h1 class="username" id="username"></h1>
-        <div class="quick">
-          <div class="quick-item"><span class="label">Total Score</span><span class="value" id="total-score"></span></div>
-          <div class="quick-item"><span class="label">Notalium</span><span class="value" id="notalium"></span></div>
-          <div class="quick-item"><span class="label">Played Charts</span><span class="value" id="played"></span></div>
-          <div class="quick-item"><span class="label">All Charts</span><span class="value" id="total-charts"></span></div>
+    <header class="user-header">
+      <div class="eyebrow-row">
+        <div class="eyebrow">Lanota · Player Profile</div>
+        <div class="eyebrow-right">
+          <div class="region-tag ln-tuning" data-ln-state="connected">国服 · CHINA</div>
+          <span data-ln-crest="22" style="display:inline-flex"></span>
         </div>
       </div>
-      <div class="rating-wrap"><div class="rating-badge" id="rating-badge"></div></div>
-    </section>
+      <section class="hero">
+        <div class="avatar">
+          <img id="avatar-image" alt="">
+          <img id="avatar-outline" class="avatar-outline" alt="">
+        </div>
+        <div class="identity">
+          <h1 class="username" id="username"></h1>
+          <div class="quick">
+            <div class="quick-item"><span class="label">Total Score</span><span class="value" id="total-score"></span></div>
+            <div class="quick-item"><span class="label">Notalium</span><span class="value" id="notalium"></span></div>
+            <div class="quick-item"><span class="label">Played Charts</span><span class="value" id="played"></span></div>
+            <div class="quick-item"><span class="label">All Charts</span><span class="value" id="total-charts"></span></div>
+          </div>
+        </div>
+        <div class="rating-wrap"><div class="rating-badge" id="rating-badge"></div></div>
+      </section>
+    </header>
 
     <section class="section">
       <div class="section-head"><h2 class="section-title">通关类型分布</h2><span class="section-sub">CLEAR TYPE DISTRIBUTION</span></div>
@@ -162,10 +163,11 @@
       <div class="difficulty-grid" id="difficulty-grid"></div>
     </section>
 
-    <footer class="footer"><span id="generated-at"></span></footer>
+    <footer class="footer"><span id="generated-at"></span><span class="footer-motto">人类在神圣的沉默当中学会历史</span></footer>
   </main>
 
   <script>/*__LANOTA_DATA__*/</script>
+  <script>/*__LN_THEME_SCRIPT__*/</script>
   <script>
     (() => {
       const data = window.__LANOTA_DATA__ || {};
@@ -216,23 +218,24 @@
         ['2','Tuned','tuned'],['3','Purified','purified'],['4','All Combo','all-combo'],['5','Perfect Purified','perfect-purified']
       ];
       document.getElementById('clear-grid').innerHTML = clearMeta.map(([key, name, icon]) =>
-        `<div class="stat-card"><img src="${asset}/assets/clear-types/${icon}.webp"><div><div class="stat-name">${name}</div><div class="stat-value">${num((stats.clearCounts || {})[key])}</div></div></div>`
+        `<div class="stat-card ln-card"><img src="${asset}/assets/clear-types/${icon}.webp"><div><div class="stat-name">${name}</div><div class="stat-value">${num((stats.clearCounts || {})[key])}</div></div></div>`
       ).join('');
 
       const ranks = ['L','S','A','B','C','D'];
       document.getElementById('rank-grid').innerHTML = ranks.map(rank =>
-        `<div class="rank-card"><img src="${asset}/assets/ranks/rank-${rank.toLowerCase()}.webp"><div class="stat-value">${num((stats.rankCounts || {})[rank])}</div></div>`
+        `<div class="rank-card ln-card"><img src="${asset}/assets/ranks/rank-${rank.toLowerCase()}.webp"><div class="stat-value">${num((stats.rankCounts || {})[rank])}</div></div>`
       ).join('');
 
       const diffMeta = [
-        [0,'Whisper','#5ec4d4'],[1,'Acoustic','#6bc66e'],[2,'Ultra','#e05555'],[3,'Master','#b06ccf']
+        [0,'Whisper','var(--whisper)','blue'],[1,'Acoustic','var(--acoustic)','green'],
+        [2,'Ultra','var(--ultra)','red'],[3,'Master','var(--master)','purple']
       ];
       const breakdown = new Map((stats.difficultyBreakdown || []).map(item => [Number(item.difficulty), item]));
-      document.getElementById('difficulty-grid').innerHTML = diffMeta.map(([diff, name, color]) => {
+      document.getElementById('difficulty-grid').innerHTML = diffMeta.map(([diff, name, color, crystal]) => {
         const row = breakdown.get(diff) || {};
         const clear = (stats.clearByDiff || {})[String(diff)] || {};
         const rank = (stats.rankByDiff || {})[String(diff)] || {};
-        return `<article class="diff-card" style="--diff-color:${color}">
+        return `<article class="diff-card ln-card" data-ln-crystal="${crystal}" style="--diff-color:${color}">
           <div class="diff-head"><div class="diff-name">${name}</div><div class="diff-progress">${num(row.count)} / ${num(row.total)}</div></div>
           <div class="mini-label">CLEAR TYPES</div>
           <div class="mini-grid clear">${clearMeta.map(([key, label]) => `<div class="mini"><b>${label}</b><span>${num(clear[key])}</span></div>`).join('')}</div>
@@ -240,6 +243,7 @@
           <div class="mini-grid rank">${ranks.map(key => `<div class="mini"><b>${key}</b><span>${num(rank[key])}</span></div>`).join('')}</div>
         </article>`;
       }).join('');
+      LnTheme.mountSheet();
     })();
   </script>
 </body>

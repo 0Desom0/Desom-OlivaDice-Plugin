@@ -186,3 +186,29 @@ def test_time_all_pages_cover_long_and_short_lists():
     assert long_seconds == sorted(long_seconds, reverse=True)
     assert short_seconds == sorted(short_seconds)
     assert '2:30' not in long_text and '2:30' not in short_text
+
+
+def test_all_templates_inject_lanota_light_theme_assets():
+    cases = [
+        ('user', {'_portal_region': 'global'}),
+        ('user_china', {'_portal_region': 'china'}),
+        ('song', {'_portal_region': 'global'}),
+        ('b30', {'_portal_region': 'global'}),
+        ('time', {}), ('table', {}), ('notes', {}), ('report', {}), ('ritmo', {}),
+    ]
+    for card_type, payload in cases:
+        html = portal._template_html(dict(payload), card_type)
+        assert 'data-theme-id="lanota" data-theme="light"' in html
+        assert '/*__LN_THEME_' not in html and '/*__LANOTA_DATA__*/' not in html
+        assert 'data:image/jpeg;base64,' in html and 'data:image/svg+xml;base64,' in html
+        assert '--brand: #600400;' in html and '--ln-ink-frame-img:' in html
+        assert './Kawoszeh.ttf' not in html and './千图雪花体.ttf' not in html
+        assert 'prefers-color-scheme: dark' not in html
+
+
+def test_template_style_stamp_invalidates_page_cache(monkeypatch):
+    base_time = pages.version('time')
+    base_ritmo = pages.version('ritmo')
+    monkeypatch.setattr(portal, 'TEMPLATE_STYLE_STAMP', 'next-style-stamp')
+    assert pages.version('time') != base_time
+    assert pages.version('ritmo') != base_ritmo
