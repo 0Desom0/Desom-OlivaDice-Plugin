@@ -1,6 +1,6 @@
 - **名称**：`青果日志导出器 (OlivaDiceLogExporter)`
 - **作者**：`Desom-fu`
-- **版本**：`1.0.2`
+- **版本**：`1.0.3`
 - **OlivOS 兼容版本**：`1.0.0 妖刀村正及以上（compatible_svn ≥ 190，需支持插件 WebUI 消息桥）`
 - **平台**：`理论全平台`
 - **操作系统**：`理论全平台（Windows / macOS / Linux；页面已在 Chromium 内核浏览器及移动端窄屏验证）`
@@ -211,6 +211,10 @@ plugin/data/OlivaDiceLogExporter/
 ---
 
 ## 更新日志
+
+### v1.0.3
+
+- 修复在未打包 `html.parser` / `_markupbase` 标准库的 OlivOS 发行包（如 `1.0.0` / `1.1.0` Windows exe）上插件无法加载的问题：为 `doc_converter.py` 增加纯正则 HTML 解析与实体解码回退实现
 
 ### v1.0.2
 

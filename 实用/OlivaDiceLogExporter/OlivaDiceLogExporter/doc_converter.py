@@ -1,12 +1,20 @@
-"""历史 logrender.dice.center 导出 .doc（MHTML/HTML）解析器（零第三方依赖，基于 stdlib html.parser）。"""
+"""历史 logrender.dice.center 导出 .doc（MHTML/HTML）解析器（零第三方依赖，兼容精简运行时缺失 html.parser/_markupbase）。"""
 
 from __future__ import annotations
 
 import datetime
-import html as html_lib
 import re
-from html.parser import HTMLParser
 from typing import Any
+
+try:
+    import html as html_lib
+except ImportError:
+    html_lib = None  # type: ignore[assignment]
+
+try:
+    from html.parser import HTMLParser as _StdHTMLParser
+except ImportError:
+    _StdHTMLParser = None  # type: ignore[assignment]
 
 from . import log_parser
 
@@ -82,7 +90,131 @@ def _parse_duration_text(text: str) -> float:
     return float(total)
 
 
-class _LogRenderHTMLParser(HTMLParser):
+_FALLBACK_ENTITY_MAP = {
+    'amp': '&',
+    'lt': '<',
+    'gt': '>',
+    'quot': '"',
+    'apos': "'",
+    'nbsp': '\xa0',
+}
+_HTML_ENTITY_RE = re.compile(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);')
+_HTML_TOKEN_RE = re.compile(
+    r'<!--.*?-->'
+    r'|<!\[CDATA\[.*?\]\]>'
+    r'|<!DOCTYPE[^>]*>'
+    r'|<\?.*?\?>'
+    r'|</\s*([a-zA-Z][a-zA-Z0-9:-]*)\s*>'
+    r'|<\s*([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^>\s"\'=]+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?)*)\s*(/?)>',
+    re.DOTALL | re.IGNORECASE,
+)
+_HTML_ATTR_RE = re.compile(
+    r'([^\s"\'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'=<>`]+)))?'
+)
+
+
+def _unescape_html(text: str) -> str:
+    if html_lib is not None:
+        return html_lib.unescape(text)
+
+    def _repl(match: re.Match[str]) -> str:
+        ent = match.group(1)
+        if ent.startswith('#x') or ent.startswith('#X'):
+            try:
+                return chr(int(ent[2:], 16))
+            except ValueError:
+                return match.group(0)
+        if ent.startswith('#'):
+            try:
+                return chr(int(ent[1:], 10))
+            except ValueError:
+                return match.group(0)
+        return _FALLBACK_ENTITY_MAP.get(ent, match.group(0))
+
+    return _HTML_ENTITY_RE.sub(_repl, text)
+
+
+class _FallbackHTMLParser:
+    """精简运行时缺失 stdlib html.parser/_markupbase 时的纯正则 HTML 解析回退实现。"""
+
+    def __init__(self, *, convert_charrefs: bool = True) -> None:
+        self._convert_charrefs = convert_charrefs
+
+    def feed(self, data: str) -> None:
+        pos = 0
+        raw_end_re: re.Pattern[str] | None = None
+        for match in _HTML_TOKEN_RE.finditer(data):
+            start, end = match.span()
+            if start < pos:
+                continue
+            if raw_end_re is not None:
+                m_close = raw_end_re.search(data, pos)
+                if m_close is None:
+                    pos = len(data)
+                    break
+                close_tag = m_close.group(1).lower()
+                self.handle_endtag(close_tag)
+                pos = m_close.end()
+                raw_end_re = None
+                continue
+            if start > pos:
+                text = data[pos:start]
+                if self._convert_charrefs:
+                    text = _unescape_html(text)
+                if text:
+                    self.handle_data(text)
+            pos = end
+            end_tag = match.group(1)
+            start_tag = match.group(2)
+            if end_tag is not None:
+                self.handle_endtag(end_tag.lower())
+            elif start_tag is not None:
+                attr_str = match.group(3) or ''
+                self_closing = bool(match.group(4))
+                attrs: list[tuple[str, str | None]] = []
+                for am in _HTML_ATTR_RE.finditer(attr_str):
+                    key = am.group(1).lower()
+                    raw_val = am.group(2)
+                    if raw_val is None:
+                        raw_val = am.group(3)
+                    if raw_val is None:
+                        raw_val = am.group(4)
+                    val = _unescape_html(raw_val) if (raw_val is not None and self._convert_charrefs) else raw_val
+                    attrs.append((key, val))
+                tag_lower = start_tag.lower()
+                if self_closing:
+                    self.handle_startendtag(tag_lower, attrs)
+                else:
+                    self.handle_starttag(tag_lower, attrs)
+                    if tag_lower in ('script', 'style'):
+                        raw_end_re = re.compile(rf'</\s*({tag_lower})\s*>', re.IGNORECASE)
+        if raw_end_re is None and pos < len(data):
+            tail = data[pos:]
+            if self._convert_charrefs:
+                tail = _unescape_html(tail)
+            if tail:
+                self.handle_data(tail)
+
+    def close(self) -> None:
+        return None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        return None
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        return None
+
+    def handle_data(self, data: str) -> None:
+        return None
+
+    def handle_endtag(self, tag: str) -> None:
+        return None
+
+
+_BaseHTMLParser = _StdHTMLParser if _StdHTMLParser is not None else _FallbackHTMLParser
+
+
+class _LogRenderHTMLParser(_BaseHTMLParser):
     """提取 logrender 导出的 div.log_child_id_*，保留 <br> 换行与 <img> 图片，跳过白字隐藏色。"""
 
     def __init__(self) -> None:
@@ -297,7 +429,7 @@ def parse_logrender_doc_bytes(raw_bytes: bytes, *, filename: str = 'document.doc
 
     for idx, rec in enumerate(parser.records, start=1):
         speaker_id = rec['speaker_id']
-        raw_name = html_lib.unescape(rec['name_text']).strip()
+        raw_name = _unescape_html(rec['name_text']).strip()
         m_name = NAME_WRAP_RE.match(raw_name)
         speaker_name = m_name.group(1).strip() if m_name else (raw_name or 'N/A')
         msg = rec['message']

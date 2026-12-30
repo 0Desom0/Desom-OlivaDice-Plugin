@@ -240,6 +240,41 @@ def test_doc_converter_fixes_white_text_virtual_id_img_and_br():
         doc_converter.parse_logrender_doc_bytes(b'PK\x03\x04fake_docx', filename='real.docx')
 
 
+def test_doc_converter_fallback_parser_without_stdlib_html_parser(monkeypatch):
+    html = """<!DOCTYPE html>
+<html><head><style>
+.log_child_id_3520767439{ color: #008080 ; }
+</style></head><body>
+<div class="log_child_id_3520767439">
+  <span class="log_child_time" style="color:white;">2026-01-18 14:08:35</span>
+  <span class="log_child_content">
+    <span style="color:white;">&lt;Fronia&amp;芙萝妮娅&gt;</span>
+    <span contenteditable="true">第一行<br/>第二行 &quot;测试&quot;<img class="suitableImage" src="https://example.com/pic.png" alt="插图" /></span>
+  </span>
+</div>
+</body></html>"""
+    monkeypatch.setattr(doc_converter, '_StdHTMLParser', None)
+    monkeypatch.setattr(doc_converter, 'html_lib', None)
+
+    class _CompatParser(doc_converter._FallbackHTMLParser):
+        pass
+
+    # 验证直接以 _FallbackHTMLParser 为基类时行为与 stdlib HTMLParser 一致
+    orig_bases = doc_converter._LogRenderHTMLParser.__bases__
+    try:
+        doc_converter._LogRenderHTMLParser.__bases__ = (doc_converter._FallbackHTMLParser,)
+        parsed = doc_converter.parse_logrender_doc_bytes(html.encode('utf-8'), filename='fallback_test.doc')
+    finally:
+        doc_converter._LogRenderHTMLParser.__bases__ = orig_bases
+
+    assert parsed['total_entries'] == 1
+    entry = parsed['entries'][0]
+    assert entry['sender']['name'] == 'Fronia&芙萝妮娅'
+    assert entry['color'] == '#008080'
+    assert '第一行\n第二行 "测试"' in entry['message']
+    assert 'https://example.com/pic.png' in entry['message']
+
+
 def test_flexible_time_range_granularity():
     s_yr, e_yr = log_index.parse_flexible_time_range(range_text='2026')
     assert datetime.datetime.fromtimestamp(s_yr) == datetime.datetime(2026, 1, 1, 0, 0, 0)
@@ -527,7 +562,7 @@ def test_bridge_chunked_upload_download_and_menu_set_block(tmp_path: Path):
     assert replies[0][0] == 'webui'
     assert replies[0][1] == 'r-async'
     assert replies[0][2]['ok'] is True
-    assert replies[0][2]['result']['version'] == '1.0.2'
+    assert replies[0][2]['result']['version'] == '1.0.3'
 
 
 def test_real_user_samples_if_present():
