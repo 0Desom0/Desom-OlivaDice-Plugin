@@ -1173,7 +1173,7 @@ def _markdown_body(text: str) -> str:
     return '\n'.join(lines).strip()
 
 
-def reply_markdown(plugin_event, text: str, *, images=None, keyboard=None) -> bool:
+def reply_markdown(plugin_event, text: str, *, images=None, keyboard=None, include_header: bool = True) -> bool:
     if not can_send_markdown(plugin_event):
         return False
     kind, chat_id = _markdown_chat(plugin_event)
@@ -1193,7 +1193,7 @@ def reply_markdown(plugin_event, text: str, *, images=None, keyboard=None) -> bo
         payload['msg_id'] = msg_id
     elif event_id:
         payload['event_id'] = str(event_id)
-    parts = [build_markdown_header(plugin_event), _markdown_body(text)]
+    parts = [build_markdown_header(plugin_event) if include_header else '', _markdown_body(text)]
     try:
         with ExitStack() as stack:
             if images:

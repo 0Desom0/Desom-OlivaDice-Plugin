@@ -1877,7 +1877,11 @@ def handle_b30(plugin_event, argument: str) -> None:
         b30.attach_cover_urls(card_data)
         image_path = portal.render_b30_card(card_data)
         if image_path:
-            _reply_card(plugin_event, utils.get_reply_mode(plugin_event), [], image_path, fallback_text)
+            if utils.get_reply_mode(plugin_event) == 'markdown' and utils.reply_markdown(
+                plugin_event, '', images=[image_path], include_header=False,
+            ):
+                return
+            utils.reply_image(plugin_event, image_path, fallback_text)
             return
         _clear_b30_cooldown(plugin_event, selected_region)
         reply_text(plugin_event, f'{fallback_text}\n\nHTML 截图失败。\n{portal.render_status_text()}')

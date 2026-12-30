@@ -183,7 +183,7 @@ def _load_ln_theme_assets() -> tuple[str, str]:
 
 _ln_theme_css, _ln_theme_js = _load_ln_theme_assets()
 # 主题/版式变更时递增，避免重载插件后复用旧样式的本地图片缓存。
-TEMPLATE_STYLE_STAMP = 'ln-tune-light-v3'
+TEMPLATE_STYLE_STAMP = 'ln-tune-light-v4'
 
 
 def _get_http_session():
