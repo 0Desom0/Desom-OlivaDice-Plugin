@@ -749,6 +749,13 @@ def _song_caption(song) -> str:
     return ' · '.join(parts)
 
 
+def _notify_query_progress(plugin_event, text: str) -> None:
+    """OneBot 直出最终结果一条消息，不先发一条“请稍候”造成一次查询多条回复。"""
+    if (getattr(plugin_event, 'platform', {}) or {}).get('sdk') == 'onebot':
+        return
+    utils.reply_message(plugin_event, text)
+
+
 def _reply_card(plugin_event, mode, covers, card, text, keyboard=None, caption=None) -> None:
     if mode == 'markdown':
         images = [card, *covers] if card else covers
@@ -756,12 +763,13 @@ def _reply_card(plugin_event, mode, covers, card, text, keyboard=None, caption=N
         body = caption if (caption and card) else text
         if utils.reply_markdown(plugin_event, body, images=images, keyboard=keyboard):
             return
-    if covers:
-        utils.reply_image_segments(plugin_event, covers)
-    if card:
-        utils.reply_image(plugin_event, card, text)
-    else:
-        _reply_legacy_text(plugin_event, text, config.image_max_chars, mode)
+    images = ([card] if card else []) + list(covers or [])
+    if images:
+        utils.reply_image_segments(
+            plugin_event, images, '' if card else text, fallback_text=text,
+        )
+        return
+    _reply_legacy_text(plugin_event, text, config.image_max_chars, mode)
 
 
 def _prepare_song_for_query(song: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -1778,7 +1786,7 @@ def handle_b30(plugin_event, argument: str) -> None:
         reply_text(plugin_event, f'/la b30 在{region_name}每人 5 分钟只能使用一次，请在 {minutes}分{seconds:02d}秒后重试。')
         return
 
-    utils.reply_message(
+    _notify_query_progress(
         plugin_event,
         f'正在生成 Lanota {portal.region_display_name(selected_region)} B30，请稍候...',
     )
@@ -2028,7 +2036,7 @@ def handle_user(plugin_event, argument: str) -> None:
         if region is None or remaining:
             reply_text(plugin_event, '用法：.la user、.la user cn 或 .la user friend')
             return
-    utils.reply_message(plugin_event, '正在查询中，请稍等。')
+    _notify_query_progress(plugin_event, '正在查询中，请稍等。')
     try:
         player_data, _nano_id, cache_error = portal.get_user_data_cached(plugin_event, region)
         if cache_error is not None:

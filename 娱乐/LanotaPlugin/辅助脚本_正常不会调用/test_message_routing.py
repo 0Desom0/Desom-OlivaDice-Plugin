@@ -104,9 +104,10 @@ class MessageRoutingTest(unittest.TestCase):
         event.reply = Mock()
         image_path = str(Path(__file__).resolve())
         utils.reply_images_with_text(event, [image_path, image_path])
-        self.assertEqual(event.reply.call_count, 2)
-        for reply_call in event.reply.call_args_list:
-            self.assertTrue(reply_call.args[0].startswith('[OP:reply,id=456][OP:image,file='))
+        self.assertEqual(event.reply.call_count, 1)
+        reply_content = event.reply.call_args.args[0]
+        self.assertTrue(reply_content.startswith('[OP:reply,id=456][OP:image,file='))
+        self.assertEqual(reply_content.count('[OP:image,file='), 2)
 
     def test_short_text_reply_does_not_generate_image(self):
         event = make_event('/la help')

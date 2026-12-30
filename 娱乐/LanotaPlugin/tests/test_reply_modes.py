@@ -120,7 +120,7 @@ def test_real_search_page_keeps_titles_and_navigation(event):
     assert body.endswith('**输入序号查看详情 | 下一页/上一页/第X页 | 结束**')
 
 
-@pytest.mark.parametrize('mode,expected', [('image', 2), ('text', 2), ('markdown', 1)])
+@pytest.mark.parametrize('mode,expected', [('image', 1), ('text', 1), ('markdown', 1)])
 def test_combined_sender_message_count(event, tmp_path, mode, expected):
     utils.save_bot_config('default', {'reply_mode': mode})
     image = tmp_path / 'cover.png'
@@ -128,5 +128,6 @@ def test_combined_sender_message_count(event, tmp_path, mode, expected):
     utils.reply_images_with_text(event, [str(image)], '说明')
     assert event.reply.call_count + event.indeAPI.create_markdown_message.call_count == expected
     if mode != 'markdown':
-        assert '[OP:image,' in event.reply.call_args_list[0].args[0]
-        assert event.reply.call_args_list[1].args[0].endswith('说明')
+        assert event.reply.call_count == 1
+        sent = event.reply.call_args_list[0].args[0]
+        assert '[OP:image,' in sent and sent.endswith('说明')

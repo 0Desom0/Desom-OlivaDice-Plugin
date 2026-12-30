@@ -1258,8 +1258,14 @@ def reply_images_with_text(plugin_event, image_path_list: list[str], message_tex
     return reply_image_segments(plugin_event, image_path_list, message_text)
 
 
-def reply_image_segments(plugin_event, image_path_list: list[str], message_text: str = '') -> Any:
-    """兼容发送：每张图片和文字各带一条原消息引用。"""
+def reply_image_segments(
+    plugin_event,
+    image_path_list: list[str],
+    message_text: str = '',
+    *,
+    fallback_text: str | None = None,
+) -> Any:
+    """把多张图片与文字段合并为一条消息发送；仅在发送异常时回退文字。"""
     segment_list = []
     for image_path in image_path_list:
         if not image_path or not os.path.isfile(image_path):
@@ -1268,15 +1274,14 @@ def reply_image_segments(plugin_event, image_path_list: list[str], message_text:
         segment_list.append(f'[OP:image,file={op_escape(file_uri)}]')
     if message_text:
         segment_list.append(safe_str(message_text))
+    fallback = message_text if fallback_text is None else fallback_text
     if not segment_list:
-        return reply_message(plugin_event, message_text)
+        return reply_message(plugin_event, fallback) if fallback else None
+    combined_message = ''.join(segment_list)
     try:
-        reply_result = None
-        for segment in segment_list:
-            reply_result = _send_reply(plugin_event, segment)
-        return reply_result
+        return _send_reply(plugin_event, combined_message)
     except Exception:
-        return reply_message(plugin_event, message_text)
+        return reply_message(plugin_event, fallback) if fallback else None
 
 
 def split_text_by_line(message_text: str, max_chars: int = 1000) -> list[str]:
