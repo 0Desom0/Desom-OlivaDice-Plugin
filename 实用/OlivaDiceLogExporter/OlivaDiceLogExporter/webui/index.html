@@ -303,12 +303,15 @@
     /* 芯片按钮 */
     .chip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .chip {
+      display: inline-flex; align-items: center; gap: 4px; line-height: 1.25;
       padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
       background: var(--muted); color: var(--fg); font-size: 12px; cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease;
+      transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
     }
-    .chip:hover { border-color: var(--primary); }
+    .chip:hover:not(:disabled) { border-color: var(--primary); }
+    .chip:disabled { opacity: 0.45; cursor: not-allowed; }
     .chip.active { background: var(--secondary); border-color: var(--primary); color: var(--secondary-fg); font-weight: 600; }
+    .chip-arrow { width: 12px; height: 12px; flex: none; display: block; }
 
     /* 搜索网格 */
     .search-primary { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
@@ -750,9 +753,10 @@
             <span style="font-size:12px;color:var(--muted-fg);">快捷排序：</span>
             <button type="button" class="chip" data-sort-field="log_name" data-default-order="asc" title="按日志名称排序，再次点击切换 A-Z / Z-A">名称</button>
             <button type="button" class="chip" data-sort-field="first_time" data-default-order="asc" title="按记录时段（开始时间）排序，再次点击切换最早 / 最晚">记录时段</button>
-            <button type="button" class="chip active" data-sort-field="last_time" data-default-order="desc" title="按最近记录时间排序，再次点击切换最晚 / 最早">最近记录 ↓</button>
+            <button type="button" class="chip active" data-sort-field="last_time" data-default-order="desc" title="按最近记录时间排序，再次点击切换最晚 / 最早">最近记录 · 最晚</button>
             <button type="button" class="chip" data-sort-field="active_lines" data-default-order="desc" title="按消息规模排序，再次点击切换最多 / 最少">规模</button>
             <button type="button" class="chip" data-sort-field="duration_sec" data-default-order="desc" title="按持续时长排序，再次点击切换最长 / 最短">时长</button>
+            <button type="button" class="chip" id="btn-sort-reset" title="恢复默认排序（最近记录最晚）">清除排序</button>
           </div>
         </div>
 
@@ -3055,6 +3059,11 @@
         duration_sec: { label: '时长', asc: '最短', desc: '最长' },
       };
 
+      const SORT_ARROW_SVG = {
+        asc: '<svg class="chip-arrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 10V2"/><path d="M2.8 5.2 6 2l3.2 3.2"/></svg>',
+        desc: '<svg class="chip-arrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v8"/><path d="M2.8 6.8 6 10l3.2-3.2"/></svg>',
+      };
+
       function syncQuickSortChips() {
         const parts = ($('q-sort').value || 'last_time:desc').split(':');
         const curField = parts[0] || 'last_time';
@@ -3067,12 +3076,15 @@
           btn.classList.toggle('active', isActive);
           btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
           if (isActive) {
-            const arrow = curOrder === 'asc' ? '↑' : '↓';
-            btn.textContent = meta.label + ' ' + arrow + ' ' + meta[curOrder];
+            btn.innerHTML = '<span>' + meta.label + ' · ' + meta[curOrder] + '</span>' + SORT_ARROW_SVG[curOrder];
           } else {
             btn.textContent = meta.label;
           }
         });
+        const resetBtn = $('btn-sort-reset');
+        if (resetBtn) {
+          resetBtn.disabled = (curField === 'last_time' && curOrder === 'desc');
+        }
       }
 
       ['q-has-trpg', 'q-has-status', 'q-sort'].forEach((id) => {
@@ -3093,6 +3105,11 @@
           syncQuickSortChips();
           runSearch(1, false);
         });
+      });
+      $('btn-sort-reset').addEventListener('click', () => {
+        $('q-sort').value = 'last_time:desc';
+        syncQuickSortChips();
+        runSearch(1, false);
       });
       syncQuickSortChips();
       $('btn-toggle-adv').addEventListener('click', () => $('search-adv-box').classList.toggle('collapsed-mobile'));
