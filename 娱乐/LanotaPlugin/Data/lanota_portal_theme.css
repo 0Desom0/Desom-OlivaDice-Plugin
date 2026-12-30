@@ -23,11 +23,11 @@
   --bg-image: none;
   --bg-size: 256px 256px;
   --panel-image: none;
-  --font-display: "Palatino Linotype", "Book Antiqua", "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
-  --font-ui: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
-  --font-mono-cn: "JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
-  --font-mono-ui: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-display: Kawoszeh, QianTuSnow, "Palatino Linotype", "Noto Serif SC", serif;
+  --font-ui: Kawoszeh, QianTuSnow, "Microsoft YaHei", sans-serif;
+  --font-mono: Kawoszeh, QianTuSnow, Consolas, monospace;
+  --font-mono-cn: Kawoszeh, QianTuSnow, "Microsoft YaHei", monospace;
+  --font-mono-ui: Kawoszeh, QianTuSnow, Consolas, monospace;
   --nav-indicator-width: 0;
   --nav-indicator-inset-block: 0px;
   --nav-indicator-radius: 0;
