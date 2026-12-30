@@ -26,8 +26,14 @@ message_custom_value_max_length = 32768
 
 api_default_base_url = 'https://fangame-archive.com'
 api_timeout_seconds = 12
+api_timeout_min = 3
+api_timeout_max = 60
 result_page_size = 8
+result_page_size_min = 1
+result_page_size_max = 50
 selection_timeout_seconds = 300
+selection_timeout_min = 30
+selection_timeout_max = 3600
 
 download_size_limit_bytes = 200 * 1024 * 1024
 download_chunk_size_bytes = 1024 * 1024

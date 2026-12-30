@@ -6,8 +6,9 @@ import json
 import math
 import os
 import re
+import threading
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from . import config
 from . import function
@@ -16,6 +17,10 @@ from . import utils
 
 
 management_command_name_set = {'iwglobal', 'iwbot'}
+_selection_lock = threading.RLock()
+_MAX_SELECTION_SESSIONS = 300
+_MAX_SELECTION_ITEMS = 200
+_INDEX_UPDATE_FAST_WAIT_SECONDS = 0.2
 selection_session_dict: Dict[str, Dict[str, Any]] = {}
 number_pattern = re.compile(r'^\d+$')
 random_tag_pattern = re.compile(r'--tag=(.*)')
@@ -147,16 +152,17 @@ def parse_filter_flags(argument_text: str):
 
 
 def handle_init(plugin_event, Proc) -> None:
-    utils.ensure_runtime_storage_by_event(plugin_event, Proc)
+    function.reset_stop_event()
     function.set_download_concurrency(get_api_runtime_config()['download_concurrency'])
-    function.maybe_refresh_index_async()
     utils.info_log(Proc, 'IWannaSearch init 完成。')
 
 
 def handle_init_after(plugin_event, Proc) -> None:
-    utils.ensure_runtime_storage_by_event(plugin_event, Proc)
+    function.reset_stop_event()
     function.set_download_concurrency(get_api_runtime_config()['download_concurrency'])
+    function.warm_index_async()
     function.maybe_refresh_index_async()
+    function.cleanup_orphan_files_async()
     utils.debug_log(Proc, 'IWannaSearch init_after 已执行。', plugin_event=plugin_event)
 
 
@@ -175,6 +181,7 @@ def handle_heartbeat(plugin_event, Proc) -> None:
 
 
 def handle_save(plugin_event, Proc) -> None:
+    function.signal_stop()
     clear_expired_selection_sessions(force=True)
 
 
@@ -182,12 +189,61 @@ def is_management_command(command_name: str) -> bool:
     return command_name in management_command_name_set
 
 
+def _load_render_context(plugin_event, command_argument: str = '') -> Tuple[Dict[str, str], Dict[str, Any]]:
+    """单次加载回复词、全局配置、Bot 配置与变量，供整页/整条消息复用。"""
+    config_bot_hash = utils.get_bot_hash_from_event(plugin_event)
+    reply_bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
+    custom_message_dict = utils.load_bot_message_custom(reply_bot_hash)
+    global_config = utils.load_global_config()
+    bot_config = utils.load_bot_config(config_bot_hash)
+    # 复用已读取的 bot_config['configured_master_list']，避免重复读取 bot_config.json
+    configured_master_list = bot_config.get('configured_master_list', [])
+    variable_dict = utils.load_bot_message_variables(reply_bot_hash)
+
+    base_value_dict = utils.build_base_template_value_dict(
+        plugin_event,
+        command_argument=command_argument,
+        extra_value_dict={
+            'global_enable': 'ON' if global_config.get('global_enable_switch', True) else 'OFF',
+            'global_debug': 'ON' if global_config.get('global_debug_mode_switch', False) else 'OFF',
+            'bot_enable': 'ON' if bot_config.get('bot_enable_switch', True) else 'OFF',
+            'merge_forward': 'ON' if bot_config.get('merge_forward_enabled', True) else 'OFF',
+            'download_concurrency': get_int_config(
+                global_config,
+                'max_download_concurrency',
+                config.download_concurrency_default,
+                config.download_concurrency_min,
+                config.download_concurrency_max,
+            ),
+            'configured_masters': ', '.join(configured_master_list) or '无',
+            'function_module_note': function.function_module_note,
+        },
+    )
+    base_value_dict.update(variable_dict)
+    return custom_message_dict, base_value_dict
+
+
+def _render_from_context(
+    custom_message_dict: Dict[str, str],
+    base_value_dict: Dict[str, Any],
+    message_key: str,
+    extra_value_dict=None,
+) -> str:
+    template_text = custom_message_dict.get(message_key, '')
+    if isinstance(extra_value_dict, dict) and extra_value_dict:
+        value_dict = dict(base_value_dict)
+        value_dict.update(extra_value_dict)
+    else:
+        value_dict = base_value_dict
+    return utils.render_text_template(template_text, value_dict)
+
+
 def build_runtime_value_dict(plugin_event, command_argument: str = '', extra_value_dict=None):
     config_bot_hash = utils.get_bot_hash_from_event(plugin_event)
     reply_bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
     global_config = utils.load_global_config()
     bot_config = utils.load_bot_config(config_bot_hash)
-    configured_master_list = utils.get_configured_master_list(config_bot_hash)
+    configured_master_list = bot_config.get('configured_master_list', [])
     variable_dict = utils.load_bot_message_variables(reply_bot_hash)
 
     runtime_value_dict = utils.build_base_template_value_dict(
@@ -216,11 +272,8 @@ def build_runtime_value_dict(plugin_event, command_argument: str = '', extra_val
 
 
 def render_custom_message(plugin_event, message_key: str, command_argument: str = '', extra_value_dict=None) -> str:
-    reply_bot_hash = utils.get_bot_hash_from_event(plugin_event, use_linked=True)
-    custom_message_dict = utils.load_bot_message_custom(reply_bot_hash)
-    template_text = custom_message_dict.get(message_key, '')
-    value_dict = build_runtime_value_dict(plugin_event, command_argument, extra_value_dict)
-    return utils.render_text_template(template_text, value_dict)
+    custom_message_dict, base_value_dict = _load_render_context(plugin_event, command_argument)
+    return _render_from_context(custom_message_dict, base_value_dict, message_key, extra_value_dict)
 
 
 def sender_has_master_permission(plugin_event) -> bool:
@@ -373,14 +426,26 @@ def get_api_runtime_config() -> Dict[str, Any]:
     global_config = utils.load_global_config()
     return {
         'base_url': function.normalize_base_url(global_config.get('api_base_url', config.api_default_base_url)),
-        'timeout_seconds': get_int_config(global_config, 'api_timeout_seconds', config.api_timeout_seconds, 3, 60),
-        'page_size': get_int_config(global_config, 'result_page_size', config.result_page_size, 1, 10),
+        'timeout_seconds': get_int_config(
+            global_config,
+            'api_timeout_seconds',
+            config.api_timeout_seconds,
+            config.api_timeout_min,
+            config.api_timeout_max,
+        ),
+        'page_size': get_int_config(
+            global_config,
+            'result_page_size',
+            config.result_page_size,
+            config.result_page_size_min,
+            config.result_page_size_max,
+        ),
         'selection_timeout': get_int_config(
             global_config,
             'selection_timeout_seconds',
             config.selection_timeout_seconds,
-            30,
-            3600,
+            config.selection_timeout_min,
+            config.selection_timeout_max,
         ),
         'download_concurrency': get_int_config(
             global_config,
@@ -422,34 +487,76 @@ def get_today_cache_file_path(plugin_event) -> str:
 
 def clear_expired_selection_sessions(force: bool = False) -> None:
     now_time = time.time()
-    expired_key_list = []
-    for session_key, session_data in selection_session_dict.items():
+    with _selection_lock:
+        if force:
+            selection_session_dict.clear()
+            return
+        expired_key_list = []
+        for session_key, session_data in list(selection_session_dict.items()):
+            timeout_seconds = session_data.get('selection_timeout', config.selection_timeout_seconds)
+            if now_time - session_data.get('updated_at', now_time) > timeout_seconds:
+                expired_key_list.append(session_key)
+        for session_key in expired_key_list:
+            selection_session_dict.pop(session_key, None)
+
+
+def has_active_selection_session(plugin_event) -> bool:
+    """纯内存快速检查当前用户是否存在未过期的选择会话，不触发任何磁盘 I/O。"""
+    with _selection_lock:
+        if not selection_session_dict:
+            return False
+        session_key = build_selection_key(plugin_event)
+        session_data = selection_session_dict.get(session_key)
+        if not session_data:
+            return False
         timeout_seconds = session_data.get('selection_timeout', config.selection_timeout_seconds)
-        if force or now_time - session_data.get('updated_at', now_time) > timeout_seconds:
-            expired_key_list.append(session_key)
-    for session_key in expired_key_list:
-        selection_session_dict.pop(session_key, None)
+        if time.time() - session_data.get('updated_at', 0.0) > timeout_seconds:
+            selection_session_dict.pop(session_key, None)
+            return False
+        return True
 
 
 def get_valid_selection_session(plugin_event) -> Dict[str, Any]:
-    clear_expired_selection_sessions()
+    now_time = time.time()
     session_key = build_selection_key(plugin_event)
-    return selection_session_dict.get(session_key, {})
+    with _selection_lock:
+        session_data = selection_session_dict.get(session_key)
+        if not session_data:
+            return {}
+        timeout_seconds = session_data.get('selection_timeout', config.selection_timeout_seconds)
+        if now_time - session_data.get('updated_at', now_time) > timeout_seconds:
+            selection_session_dict.pop(session_key, None)
+            return {}
+        return session_data
 
 
 def save_selection_session(plugin_event, results: List[Dict[str, Any]], count: int, page_size: int, selection_timeout: int) -> None:
-    selection_session_dict[build_selection_key(plugin_event)] = {
-        'results': results,
-        'count': count,
-        'page_index': 0,
-        'page_size': page_size,
-        'selection_timeout': selection_timeout,
-        'updated_at': time.time(),
-    }
+    session_key = build_selection_key(plugin_event)
+    capped_results = list(results[:_MAX_SELECTION_ITEMS]) if isinstance(results, list) else []
+    now_time = time.time()
+    with _selection_lock:
+        if len(selection_session_dict) >= _MAX_SELECTION_SESSIONS and session_key not in selection_session_dict:
+            clear_expired_selection_sessions()
+        selection_session_dict[session_key] = {
+            'results': capped_results,
+            'count': count,
+            'page_index': 0,
+            'page_size': page_size,
+            'selection_timeout': selection_timeout,
+            'updated_at': now_time,
+        }
+        while len(selection_session_dict) > _MAX_SELECTION_SESSIONS:
+            oldest_key = min(
+                selection_session_dict.keys(),
+                key=lambda k: selection_session_dict[k].get('updated_at', 0.0),
+            )
+            selection_session_dict.pop(oldest_key, None)
 
 
 def pop_selection_session(plugin_event) -> None:
-    selection_session_dict.pop(build_selection_key(plugin_event), None)
+    session_key = build_selection_key(plugin_event)
+    with _selection_lock:
+        selection_session_dict.pop(session_key, None)
 
 
 def render_game_metadata(plugin_event, game_item: Dict[str, Any]) -> str:
@@ -461,20 +568,25 @@ def render_game_metadata(plugin_event, game_item: Dict[str, Any]) -> str:
 
 
 def render_game_detail_with_prefix(plugin_event, game_item: Dict[str, Any], prefix_key: str) -> str:
-    prefix_text = render_custom_message(plugin_event, prefix_key).strip()
-    metadata_text = render_game_metadata(plugin_event, game_item)
+    custom_message_dict, base_value_dict = _load_render_context(plugin_event)
+    prefix_text = _render_from_context(custom_message_dict, base_value_dict, prefix_key).strip()
+    metadata_text = _render_from_context(
+        custom_message_dict,
+        base_value_dict,
+        'reply_game_metadata',
+        extra_value_dict=function.build_game_template_value(game_item),
+    )
     if prefix_text:
         return f'{prefix_text}\n{metadata_text}'
     return metadata_text
 
 
 def send_game_detail(plugin_event, game_item: Dict[str, Any], prefix_key: str = '') -> None:
-    """详情页发送：Markdown 正文 + 链接按钮 + 封面，失败回退纯文本。"""
-    content = render_game_metadata(plugin_event, game_item)
+    """详情页发送：Markdown 正文 + 链接按钮 + 封面，失败回退纯文本（不再重复尝试 Markdown）。"""
     if prefix_key:
-        prefix_text = render_custom_message(plugin_event, prefix_key).strip()
-        if prefix_text:
-            content = f'{prefix_text}\n{content}'
+        content = render_game_detail_with_prefix(plugin_event, game_item, prefix_key)
+    else:
+        content = render_game_metadata(plugin_event, game_item)
     try:
         if markdown.reply_detail(plugin_event, content, game_item):
             return
@@ -483,7 +595,7 @@ def send_game_detail(plugin_event, game_item: Dict[str, Any], prefix_key: str = 
             utils.error_log(utils.get_runtime_proc(), f'[Markdown] 详情发送失败 {type(error).__name__}: {error}')
         except Exception:
             pass
-    utils.reply_message(plugin_event, content)
+    utils.reply_message(plugin_event, content, try_markdown=False)
 
 
 def render_search_game_detail(plugin_event, game_item: Dict[str, Any]) -> str:
@@ -551,12 +663,23 @@ def render_result_list(plugin_event, session_data: Dict[str, Any], compact: bool
     start_index = page_index * page_size
     page_items = function.get_page_items(results, page_index, page_size)
 
-    line_list = [render_custom_message(plugin_event, 'reply_multiple_header', extra_value_dict={'count': count})]
+    # 整页渲染仅读取一次配置/回复词/变量，消除每条结果重复读盘
+    custom_message_dict, base_value_dict = _load_render_context(plugin_event)
+
+    line_list = [
+        _render_from_context(
+            custom_message_dict,
+            base_value_dict,
+            'reply_multiple_header',
+            extra_value_dict={'count': count},
+        )
+    ]
     for offset, game_item in enumerate(page_items):
         display_index = start_index + offset + 1
         line_list.append(
-            render_custom_message(
-                plugin_event,
+            _render_from_context(
+                custom_message_dict,
+                base_value_dict,
                 'reply_multiple_item',
                 extra_value_dict=function.build_game_template_value(game_item, display_index),
             )
@@ -564,16 +687,18 @@ def render_result_list(plugin_event, session_data: Dict[str, Any], compact: bool
 
     if len(results) > page_size:
         line_list.append(
-            render_custom_message(
-                plugin_event,
+            _render_from_context(
+                custom_message_dict,
+                base_value_dict,
                 'reply_page_info',
                 extra_value_dict={'current_page': page_index + 1, 'total_page': total_page},
             )
         )
         if count > available_count:
             line_list.append(
-                render_custom_message(
-                    plugin_event,
+                _render_from_context(
+                    custom_message_dict,
+                    base_value_dict,
                     'reply_result_limited_note',
                     extra_value_dict={
                         'count': count,
@@ -585,9 +710,9 @@ def render_result_list(plugin_event, session_data: Dict[str, Any], compact: bool
         # Markdown 页面用短提示，长页脚会把消息撑得半屏高；但「输入序号」这句必须留着，
         # 否则列表只有按钮、没人知道还能直接敲序号。
         footer_key = 'reply_paged_footer' if not compact else 'reply_paged_footer_short'
-        line_list.append(render_custom_message(plugin_event, footer_key))
+        line_list.append(_render_from_context(custom_message_dict, base_value_dict, footer_key))
     else:
-        line_list.append(render_custom_message(plugin_event, 'reply_multiple_footer'))
+        line_list.append(_render_from_context(custom_message_dict, base_value_dict, 'reply_multiple_footer'))
     return '\n'.join(line_list)
 
 
@@ -599,13 +724,12 @@ def reply_result_page(plugin_event, session_data: Dict[str, Any]) -> None:
     total_page = max(1, math.ceil(len(results) / page_size))
     page_index = max(0, min(int(session_data.get('page_index', 0)), total_page - 1))
     try:
-        from . import markdown
         keyboard_dict = markdown.page_keyboard(page_index, total_page) if total_page > 1 else None
         if markdown.reply_markdown(plugin_event, content, keyboard_dict):
             return
     except Exception:
         pass
-    utils.reply_message(plugin_event, content)
+    utils.reply_message(plugin_event, content, try_markdown=False)
 
 
 def reply_search_payload(plugin_event, payload: Dict[str, Any]) -> None:
@@ -1143,8 +1267,7 @@ def handle_iw_catalog(plugin_event, command_argument: str) -> None:
 
 
 def load_today_cache(plugin_event) -> Dict[str, Any]:
-    with utils.file_lock:
-        return utils.read_json_file(get_today_cache_file_path(plugin_event), {})
+    return utils.read_json_file(get_today_cache_file_path(plugin_event), {})
 
 
 def save_today_cache(plugin_event, game_item: Dict[str, Any], today_text: str) -> None:
@@ -1153,15 +1276,11 @@ def save_today_cache(plugin_event, game_item: Dict[str, Any], today_text: str) -
         'user_hash': get_user_hash_from_event(plugin_event),
         'iw': game_item,
     }
-    with utils.file_lock:
-        utils.save_json_file(get_today_cache_file_path(plugin_event), cache_data)
+    utils.save_json_file(get_today_cache_file_path(plugin_event), cache_data)
 
 
 def reply_today_game(plugin_event, game_item: Dict[str, Any]) -> None:
-    title_text = render_custom_message(plugin_event, 'reply_today_title').strip()
-    detail_text = render_game_metadata(plugin_event, game_item)
-    if title_text:
-        detail_text = f'{title_text}\n{detail_text}'
+    detail_text = render_game_detail_with_prefix(plugin_event, game_item, 'reply_today_title')
     utils.reply_message(plugin_event, detail_text)
 
 
@@ -1224,8 +1343,9 @@ def handle_jump_page_input(plugin_event, session_data: Dict[str, Any], page_text
         )
         return True
 
-    session_data['page_index'] = target_page - 1
-    session_data['updated_at'] = time.time()
+    with _selection_lock:
+        session_data['page_index'] = target_page - 1
+        session_data['updated_at'] = time.time()
     # 跳页后同样要有翻页按钮，别退回纯文本的一次性列表。
     reply_result_page(plugin_event, session_data)
     return True
@@ -1242,23 +1362,24 @@ def handle_button_click(plugin_event, Proc) -> None:
     if not session_data:
         utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_session_expired'))
         return
-    results = session_data.get('results', [])
-    page_size = max(1, int(session_data.get('page_size', config.result_page_size)))
-    total_page = max(1, math.ceil(len(results) / page_size))
-    page_index = max(0, min(int(session_data.get('page_index', 0)), total_page - 1))
-    if argument == 'next':
-        if page_index >= total_page - 1:
-            utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_last_page'))
+    with _selection_lock:
+        results = session_data.get('results', [])
+        page_size = max(1, int(session_data.get('page_size', config.result_page_size)))
+        total_page = max(1, math.ceil(len(results) / page_size))
+        page_index = max(0, min(int(session_data.get('page_index', 0)), total_page - 1))
+        if argument == 'next':
+            if page_index >= total_page - 1:
+                utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_last_page'))
+                return
+            session_data['page_index'] = page_index + 1
+        elif argument == 'prev':
+            if page_index <= 0:
+                utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_first_page'))
+                return
+            session_data['page_index'] = page_index - 1
+        else:
             return
-        session_data['page_index'] = page_index + 1
-    elif argument == 'prev':
-        if page_index <= 0:
-            utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_first_page'))
-            return
-        session_data['page_index'] = page_index - 1
-    else:
-        return
-    session_data['updated_at'] = time.time()
+        session_data['updated_at'] = time.time()
     reply_result_page(plugin_event, session_data)
 
 
@@ -1294,19 +1415,23 @@ def handle_selection_input(plugin_event, input_text: str) -> bool:
         if len(results) <= page_size:
             utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_input_invalid'))
             return True
-        if stripped_text.lower() in ['下一页', 'down', 'next']:
-            if session_data.get('page_index', 0) >= total_page - 1:
-                utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_last_page'))
-                reply_result_page(plugin_event, session_data)
-                return True
-            session_data['page_index'] = int(session_data.get('page_index', 0)) + 1
-        else:
-            if session_data.get('page_index', 0) <= 0:
-                utils.reply_message(plugin_event, render_custom_message(plugin_event, 'reply_first_page'))
-                reply_result_page(plugin_event, session_data)
-                return True
-            session_data['page_index'] = int(session_data.get('page_index', 0)) - 1
-        session_data['updated_at'] = time.time()
+        boundary_key = ''
+        with _selection_lock:
+            cur_page = int(session_data.get('page_index', 0))
+            if stripped_text.lower() in ['下一页', 'down', 'next']:
+                if cur_page >= total_page - 1:
+                    boundary_key = 'reply_last_page'
+                else:
+                    session_data['page_index'] = cur_page + 1
+                    session_data['updated_at'] = time.time()
+            else:
+                if cur_page <= 0:
+                    boundary_key = 'reply_first_page'
+                else:
+                    session_data['page_index'] = cur_page - 1
+                    session_data['updated_at'] = time.time()
+        if boundary_key:
+            utils.reply_message(plugin_event, render_custom_message(plugin_event, boundary_key))
         reply_result_page(plugin_event, session_data)
         return True
 
@@ -1355,29 +1480,87 @@ def handle_iw_index(plugin_event, command_argument: str) -> None:
         if not sender_has_master_permission(plugin_event):
             reply_permission_denied(plugin_event)
             return
-        result = function.rebuild_index()
-        if not result.get('ok', False):
+        if function.is_index_rebuilding():
+            utils.reply_message(plugin_event, '本地索引正在后台更新中，请稍候。')
+            return
+
+        # 在后台线程重建索引避免阻塞事件循环；若重建在短暂窗口内快速完成（如单测 mock），则直接回报结果
+        completed_event = threading.Event()
+        ack_finished = threading.Event()
+        ack_lock = threading.Lock()
+        ack_sent = {'value': False}
+        result_holder: Dict[str, Any] = {}
+
+        def _send_completion(result: Dict[str, Any]) -> None:
+            if function._stop_event.is_set():
+                return
+            if not result.get('ok', False):
+                utils.reply_message(
+                    plugin_event,
+                    render_custom_message(
+                        plugin_event,
+                        'reply_api_error',
+                        extra_value_dict={'error': result.get('error', '本地索引重建失败')},
+                    ),
+                    quote_reply=False,
+                )
+                return
+            status = function.get_index_status()
+            utils.reply_message(
+                plugin_event,
+                render_custom_message(
+                    plugin_event,
+                    'reply_index_updated',
+                    extra_value_dict={
+                        'count': result.get('count', 0),
+                        'size_mb': f"{float(status.get('size_mb', 0.0)):.2f}",
+                    },
+                ),
+                quote_reply=False,
+            )
+
+        def _worker() -> None:
+            try:
+                res = function.rebuild_index()
+            except Exception as exc:
+                res = {'ok': False, 'error': f'{type(exc).__name__}: {utils.safe_str(exc)}'}
+            result_holder['result'] = res
+            with ack_lock:
+                already_acked = ack_sent['value']
+                completed_event.set()
+            if already_acked:
+                ack_finished.wait(timeout=5.0)
+                _send_completion(res)
+
+        try:
+            worker = threading.Thread(target=_worker, name='IWannaIndexManualRebuild', daemon=True)
+            worker.start()
+        except Exception as exc:
             utils.reply_message(
                 plugin_event,
                 render_custom_message(
                     plugin_event,
                     'reply_api_error',
-                    extra_value_dict={'error': result.get('error', '本地索引重建失败')},
+                    extra_value_dict={'error': f'启动后台更新线程失败：{type(exc).__name__}: {exc}'},
                 ),
             )
             return
-        status = function.get_index_status()
-        utils.reply_message(
-            plugin_event,
-            render_custom_message(
-                plugin_event,
-                'reply_index_updated',
-                extra_value_dict={
-                    'count': result.get('count', 0),
-                    'size_mb': f"{float(status.get('size_mb', 0.0)):.2f}",
-                },
-            ),
-        )
+
+        completed_event.wait(timeout=_INDEX_UPDATE_FAST_WAIT_SECONDS)
+        with ack_lock:
+            done = completed_event.is_set()
+            if not done:
+                ack_sent['value'] = True
+        if done:
+            _send_completion(result_holder.get('result', {'ok': False, 'error': '本地索引重建失败'}))
+        else:
+            try:
+                utils.reply_message(
+                    plugin_event,
+                    '已开始在后台更新本地索引，期间查询仍可正常使用旧索引，完成后将自动通知。',
+                )
+            finally:
+                ack_finished.set()
         return
 
     utils.reply_message(plugin_event, '用法：.iw index status 或 .iw index update')
@@ -1529,21 +1712,29 @@ def parse_iw_command(plugin_event, remaining_text: str, Proc=None) -> None:
 
 @utils.log_exception('handle_message')
 def handle_message(plugin_event, Proc) -> None:
-    config_bot_hash = utils.ensure_runtime_storage_by_event(plugin_event, Proc)
-
-    if not utils.check_core_group_enable(plugin_event):
-        utils.debug_log(Proc, '当前群在 OlivaDiceCore 中处于关闭状态，插件不继续处理。', plugin_event=plugin_event)
-        return
-
+    # 纯内存快速出口：在触发任何目录检查与配置读盘之前，先排除普通闲聊及非本插件命令
     original_message_text = utils.get_message_text_from_event(plugin_event)
     cleaned_message_text = utils.strip_reply_segment(original_message_text)
     at_item_list, remaining_after_at = utils.parse_at_segments(cleaned_message_text, allow_multi=True)
     if at_item_list and not utils.is_force_reply_to_current_bot(at_item_list, plugin_event):
         return
 
+    matched_prefix, remaining_after_prefix = utils.parse_prefix(remaining_after_at, config.allowed_prefix_list)
+    if not matched_prefix:
+        if not has_active_selection_session(plugin_event):
+            return
+    else:
+        if not remaining_after_prefix.lstrip().lower().startswith('iw'):
+            return
+
+    config_bot_hash = utils.ensure_runtime_storage_by_event(plugin_event, Proc)
+
+    if not utils.check_core_group_enable(plugin_event):
+        utils.debug_log(Proc, '当前群在 OlivaDiceCore 中处于关闭状态，插件不继续处理。', plugin_event=plugin_event)
+        return
+
     global_config = utils.load_global_config()
     bot_config = utils.load_bot_config(config_bot_hash)
-    matched_prefix, remaining_after_prefix = utils.parse_prefix(remaining_after_at, config.allowed_prefix_list)
     if not matched_prefix:
         if not global_config.get('global_enable_switch', True):
             return

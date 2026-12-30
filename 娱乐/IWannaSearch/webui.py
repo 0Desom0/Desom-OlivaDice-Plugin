@@ -4,7 +4,7 @@
 import os
 import re
 
-from . import config, utils
+from . import config, function, utils
 
 
 def get_bot_info_dict(Proc) -> dict:
@@ -169,34 +169,68 @@ def save_bot_action(action: str, payload: dict, bot_hash: str) -> bool:
 
 
 def dispatch(payload: dict, Proc) -> dict:
-    """所有读写共用文件锁，避免同一时刻的网页请求互相覆盖其他字段。"""
+    """只读操作直接复用底层细粒度路径锁与缓存，写操作串行化避免覆盖其他字段。"""
     action = payload.get('action')
     bot_hash = payload.get('bot_hash', '')
     if not isinstance(bot_hash, str):
         raise ValueError('Bot 标识必须为字符串。')
-    with utils.file_lock:
-        if action == 'get_state':
-            return {'ok': True, 'state': get_state(Proc, bot_hash)}
-        if action == 'export_global':
+
+    # 只读请求不占全局 file_lock；导出操作仅返回 data 与 filename，不再重复拼装完整 state
+    if action == 'get_state':
+        return {'ok': True, 'state': get_state(Proc, bot_hash)}
+    if action == 'export_global':
+        return {
+            'ok': True,
+            'data': utils.export_global_config(),
+            'filename': utils.get_export_filename('global'),
+        }
+    if action in ('export_bot', 'export_replies'):
+        if not bot_hash or bot_hash not in get_bot_info_dict(Proc):
+            raise ValueError('所选 Bot 已不可用，请刷新账号列表。')
+        if action == 'export_bot':
             return {
                 'ok': True,
-                'state': get_state(Proc, bot_hash),
-                'data': utils.export_global_config(),
-                'filename': utils.get_export_filename('global'),
+                'data': utils.export_bot_config(bot_hash),
+                'filename': utils.get_export_filename('bot', bot_hash),
             }
+        return {
+            'ok': True,
+            'data': utils.export_bot_message_custom(bot_hash),
+            'filename': utils.get_export_filename('replies', bot_hash),
+        }
+
+    with utils.file_lock:
         if action == 'import_global':
             if payload.get('confirm') is not True:
                 raise ValueError('请确认导入全局配置。')
             saved = utils.import_global_config(payload.get('data'))
+            if saved:
+                updated_global = utils.load_global_config()
+                function.set_download_concurrency(
+                    updated_global.get('max_download_concurrency', config.download_concurrency_default)
+                )
         elif action == 'save_global':
             changes = {
                 'global_enable_switch': require_bool(payload, 'global_enable_switch'),
                 'global_debug_mode_switch': require_bool(payload, 'global_debug_mode_switch'),
                 'api_base_url': require_str(payload, 'api_base_url').rstrip('/'),
-                'api_timeout_seconds': require_int(payload, 'api_timeout_seconds', min_val=1, max_val=120),
-                'result_page_size': require_int(payload, 'result_page_size', min_val=1, max_val=50),
+                'api_timeout_seconds': require_int(
+                    payload,
+                    'api_timeout_seconds',
+                    min_val=config.api_timeout_min,
+                    max_val=config.api_timeout_max,
+                ),
+                'result_page_size': require_int(
+                    payload,
+                    'result_page_size',
+                    min_val=config.result_page_size_min,
+                    max_val=config.result_page_size_max,
+                ),
                 'selection_timeout_seconds': require_int(
-                    payload, 'selection_timeout_seconds', min_val=10, max_val=3600,
+                    payload,
+                    'selection_timeout_seconds',
+                    min_val=config.selection_timeout_min,
+                    max_val=config.selection_timeout_max,
                 ),
                 'max_download_concurrency': require_int(
                     payload,
@@ -208,24 +242,12 @@ def dispatch(payload: dict, Proc) -> dict:
             global_config = utils.load_global_config()
             global_config.update(changes)
             saved = utils.save_global_config(global_config)
+            if saved:
+                function.set_download_concurrency(changes['max_download_concurrency'])
         else:
             if not bot_hash or bot_hash not in get_bot_info_dict(Proc):
                 raise ValueError('所选 Bot 已不可用，请刷新账号列表。')
             saved = save_bot_action(action, payload, bot_hash)
-            if action == 'export_bot':
-                return {
-                    'ok': True,
-                    'state': get_state(Proc, bot_hash),
-                    'data': utils.export_bot_config(bot_hash),
-                    'filename': utils.get_export_filename('bot', bot_hash),
-                }
-            if action == 'export_replies':
-                return {
-                    'ok': True,
-                    'state': get_state(Proc, bot_hash),
-                    'data': utils.export_bot_message_custom(bot_hash),
-                    'filename': utils.get_export_filename('replies', bot_hash),
-                }
         if not saved:
             raise OSError('Configuration save failed')
         return {'ok': True, 'state': get_state(Proc, bot_hash)}

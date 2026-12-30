@@ -201,6 +201,20 @@
             cursor: pointer;
             font-size: 14px;
         }
+        .master-input-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            margin-top: 8px;
+        }
+        .master-textarea {
+            flex: 1;
+            min-width: 0;
+            min-height: 44px;
+        }
+        .master-input-row > button {
+            flex-shrink: 0;
+        }
 
         label.inline {
             display: inline-flex;
@@ -267,18 +281,18 @@
                 </div>
                 <div class="grid-2">
                     <div class="form-group">
-                        <label>请求超时 (秒, api_timeout_seconds)</label>
-                        <input type="number" id="g-api-timeout" min="1" max="120">
+                        <label>请求超时 (秒, api_timeout_seconds, 3-60)</label>
+                        <input type="number" id="g-api-timeout" min="3" max="60">
                     </div>
                     <div class="form-group">
-                        <label>单页结果数量 (result_page_size)</label>
+                        <label>单页结果数量 (result_page_size, 1-50)</label>
                         <input type="number" id="g-page-size" min="1" max="50">
                     </div>
                 </div>
                 <div class="grid-2">
                     <div class="form-group">
-                        <label>序号选择超时 (秒, selection_timeout_seconds)</label>
-                        <input type="number" id="g-select-timeout" min="10" max="3600">
+                        <label>序号选择超时 (秒, selection_timeout_seconds, 30-3600)</label>
+                        <input type="number" id="g-select-timeout" min="30" max="3600">
                     </div>
                     <div class="form-group">
                         <label>下载并发数 (max_download_concurrency, 1-100)</label>
@@ -372,9 +386,9 @@
                 <div class="card">
                     <h2>本插件配置骰主</h2>
                     <div class="hint">输入纯数字用户 ID，支持逗号或换行批量添加</div>
-                    <div class="row" style="margin-top: 8px;">
-                        <input type="text" id="master-input" placeholder="输入用户 ID">
-                        <button class="primary" onclick="addMaster()">添加</button>
+                    <div class="master-input-row">
+                        <textarea id="master-input" class="master-textarea" rows="2" placeholder="输入用户 ID，支持逗号或换行批量粘贴"></textarea>
+                        <button type="button" class="primary" onclick="addMaster()">添加</button>
                     </div>
                     <div id="master-tags" class="tag-list"></div>
                 </div>
@@ -401,6 +415,8 @@
         let currentState = null;
         let pendingRequests = new Map();
         let isVisible = true;
+        let stateRequestSeq = 0;
+        let statusTimer = null;
 
         let replyStatusFilter = 'all';
         let replyQuery = '';
@@ -503,6 +519,7 @@
                 });
                 if (res?.ok) {
                     showStatus(`${labels[kind]}已导入`);
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '导入失败', true);
@@ -530,7 +547,7 @@
             const filtered = getFilteredReplies(bot);
             const replySelector = document.getElementById('reply-key-selector');
             const previousKey = selectedReplyKey || replySelector.value;
-            replySelector.innerHTML = '';
+            replySelector.textContent = '';
             filtered.forEach((reply) => {
                 const opt = document.createElement('option');
                 opt.value = reply.key;
@@ -610,10 +627,17 @@
 
         function showStatus(text, isError = false) {
             const bar = document.getElementById('status-bar');
+            if (statusTimer !== null) {
+                clearTimeout(statusTimer);
+                statusTimer = null;
+            }
             bar.textContent = text;
             bar.className = isError ? 'status-bar error' : 'status-bar';
             bar.style.display = 'block';
-            setTimeout(() => { bar.style.display = 'none'; }, 4000);
+            statusTimer = setTimeout(() => {
+                bar.style.display = 'none';
+                statusTimer = null;
+            }, 4000);
         }
 
         function switchTab(tab) {
@@ -624,14 +648,22 @@
         }
 
         async function fetchState(requestedBotHash = currentBotHash) {
+            // 递增请求序号，防止快速切换 Bot 时旧响应乱序覆盖新状态
+            const reqSeq = ++stateRequestSeq;
             try {
                 const res = await sendEvent({ action: 'get_state', bot_hash: requestedBotHash });
+                if (reqSeq !== stateRequestSeq) {
+                    return;
+                }
                 if (res && res.ok) {
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '获取状态失败', true);
                 }
             } catch (err) {
+                if (reqSeq !== stateRequestSeq) {
+                    return;
+                }
                 showStatus(err.message, true);
             }
         }
@@ -643,13 +675,13 @@
             document.getElementById('g-debug-switch').checked = !!gc.global_debug_mode_switch;
             document.getElementById('g-api-url').value = gc.api_base_url || '';
             document.getElementById('g-api-timeout').value = gc.api_timeout_seconds ?? 12;
-            document.getElementById('g-page-size').value = gc.result_page_size ?? 10;
+            document.getElementById('g-page-size').value = gc.result_page_size ?? 8;
             document.getElementById('g-select-timeout').value = gc.selection_timeout_seconds ?? 300;
             document.getElementById('g-download-concurrency').value = gc.max_download_concurrency ?? 5;
             document.getElementById('g-data-dir').value = state.global_directory || '';
 
             const selector = document.getElementById('bot-selector');
-            selector.innerHTML = '';
+            selector.textContent = '';
             (state.bots || []).forEach(b => {
                 const opt = document.createElement('option');
                 opt.value = b.hash;
@@ -676,11 +708,20 @@
             document.getElementById('b-merge-forward').checked = !!bot.merge_forward_enabled;
 
             const masterContainer = document.getElementById('master-tags');
-            masterContainer.innerHTML = '';
+            masterContainer.textContent = '';
             (bot.masters || []).forEach(m => {
+                const masterId = String(m);
                 const tag = document.createElement('span');
                 tag.className = 'tag';
-                tag.innerHTML = `<span>${m}</span><button onclick="removeMaster('${m}')">&times;</button>`;
+                const label = document.createElement('span');
+                label.textContent = masterId;
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.textContent = '×';
+                removeBtn.setAttribute('aria-label', `移除骰主 ${masterId}`);
+                removeBtn.addEventListener('click', () => removeMaster(masterId));
+                tag.appendChild(label);
+                tag.appendChild(removeBtn);
                 masterContainer.appendChild(tag);
             });
 
@@ -720,6 +761,7 @@
                 });
                 if (res?.ok) {
                     showStatus('全局设置保存成功');
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '保存失败', true);
@@ -740,6 +782,7 @@
                 });
                 if (res?.ok) {
                     showStatus('Bot 配置保存成功');
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '保存失败', true);
@@ -762,6 +805,7 @@
                 if (res?.ok) {
                     input.value = '';
                     showStatus('骰主添加成功');
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '添加失败', true);
@@ -777,6 +821,7 @@
                 const res = await sendEvent({ action: 'remove_masters', bot_hash: currentBotHash, ids: [id] });
                 if (res?.ok) {
                     showStatus('骰主移除成功');
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '移除失败', true);
@@ -794,6 +839,7 @@
                 const res = await sendEvent({ action: 'save_reply', bot_hash: currentBotHash, key: key, value: val });
                 if (res?.ok) {
                     showStatus(`回复词 [${key}] 保存成功`);
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '保存回复词失败', true);
@@ -822,6 +868,7 @@
                 const res = await sendEvent({ action: 'reset_reply', bot_hash: currentBotHash, key: key, confirm: true });
                 if (res?.ok) {
                     showStatus(reply.is_default ? `已恢复 [${key}] 为默认值` : `已删除 [${key}]`);
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '恢复失败', true);
@@ -838,6 +885,7 @@
                 const res = await sendEvent({ action: 'reset_replies', bot_hash: currentBotHash, confirm: true });
                 if (res?.ok) {
                     showStatus('已恢复全部默认回复');
+                    stateRequestSeq += 1;
                     renderState(res.state);
                 } else {
                     showStatus(res?.error || '恢复失败', true);

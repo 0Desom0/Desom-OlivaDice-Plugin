@@ -146,6 +146,15 @@ def log_failure(reason: str) -> None:
         pass
 
 
+def log_debug(reason: str) -> None:
+    """预期内的非 Markdown 平台或跳过原因，仅在调试模式下记录。"""
+    try:
+        from . import utils
+        utils.debug_log(utils.get_runtime_proc(), f'[Markdown] {reason}')
+    except Exception:
+        pass
+
+
 def can_send_markdown(plugin_event) -> bool:
     from . import utils
 
@@ -263,10 +272,16 @@ def detail_keyboard(game_item: Dict[str, Any]):
 
 def reply_detail(plugin_event, content: str, game_item: Dict[str, Any]) -> bool:
     """详情页：正文删掉链接行，链接改按钮，封面走 local_images。"""
+    # 入口先判断是否支持 Markdown 及有效会话，避免 OneBot 等平台白下封面图
+    if not can_send_markdown(plugin_event):
+        return False
+    chat_type, chat_id = get_chat_context(plugin_event)
+    if not chat_type or not chat_id:
+        return False
     images = {}
     text = strip_link_lines(content)
     cover_url = safe_text((game_item or {}).get('cover_url')).strip()
-    if cover_url.startswith(('http://', 'https://')):
+    if chat_type in ('qq_group', 'qq_private') and cover_url.startswith(('http://', 'https://')):
         from . import utils
         local_path = utils.prepare_local_image(cover_url)
         if local_path:
@@ -287,19 +302,16 @@ def _release_images(payload: dict) -> None:
 
 def reply_markdown(plugin_event, content: str, keyboard_dict=None, images=None) -> bool:
     """发送 Markdown 消息；调用方在返回 False 时回退纯文本。"""
-    sender = getattr(getattr(plugin_event, 'indeAPI', None), 'create_markdown_message', None)
-    if not callable(sender):
-        log_failure(
-            f"indeAPI 没有 create_markdown_message（indeAPI={type(getattr(plugin_event, 'indeAPI', None)).__name__}）"
-        )
-    text = convert(content)
-    if not text:
-        log_failure('正文转换后为空')
+    if not can_send_markdown(plugin_event):
         return False
     chat_type, chat_id = get_chat_context(plugin_event)
     if not chat_type or not chat_id:
-        extend = getattr(getattr(plugin_event, 'data', None), 'extend', {})
-        log_failure(f'拿不到会话类型 chat_type={chat_type!r} chat_id={chat_id!r} extend_keys={list(extend) if isinstance(extend, dict) else extend!r}')
+        log_debug(f'跳过非 Markdown 会话：chat_type={chat_type!r} chat_id={chat_id!r}')
+        return False
+    sender = getattr(getattr(plugin_event, 'indeAPI', None), 'create_markdown_message', None)
+    text = convert(content)
+    if not text:
+        log_debug('正文转换后为空')
         return False
     header = build_header(plugin_event, chat_type=chat_type)
     if header:

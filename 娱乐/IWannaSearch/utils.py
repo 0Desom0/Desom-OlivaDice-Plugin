@@ -14,7 +14,6 @@
 8. 在存在 OlivaDiceCore 时，检查当前群是否处于 bot on/off 可用状态。
 """
 
-import OlivOS
 import copy
 import hashlib
 import json
@@ -23,8 +22,13 @@ import re
 import threading
 import traceback
 import urllib.request
+import uuid
+import weakref
+from collections import OrderedDict
 from functools import wraps
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+
+import OlivOS
 
 from . import config
 from . import markdown
@@ -38,11 +42,92 @@ try:
 except Exception:
     has_oliva_dice_core = False
 
+# 保留全局 file_lock 供外部模块兼容使用；常规文件读写改用按路径细粒度锁避免互锁
 file_lock = threading.RLock()
 runtime_proc = None
 
+_SCALAR_TYPES = (str, int, float, bool, type(None))
+_JSON_CACHE_MAX_ENTRIES = 512
+
+
+class _PathRLock:
+    """支持 weakref 的可重入路径锁，按文件路径隔离并发读写且用完可自动回收。"""
+
+    __slots__ = ('_lock', '__weakref__')
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+
+    def __enter__(self) -> '_PathRLock':
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self._lock.release()
+
+
+_path_locks_guard = threading.Lock()
+_path_locks: 'weakref.WeakValueDictionary[str, _PathRLock]' = weakref.WeakValueDictionary()
+
+# JSON 内存缓存：key 为规范化绝对路径，value 为 (mtime_ns, size, parsed_data)
+_json_cache_lock = threading.Lock()
+_json_cache: 'OrderedDict[str, Tuple[int, int, Any]]' = OrderedDict()
+
+# 已初始化的 bot 目录集合：(norm_data_dir, norm_config_bot_dir, norm_reply_bot_dir)
+_initialized_storage_lock = threading.Lock()
+_initialized_bot_storages: Set[Tuple[str, str, str]] = set()
+
+# 封面缓存写入与裁剪专用锁
+_cover_cache_lock = threading.RLock()
+
 reply_segment_pattern = re.compile(r'^\[(?:OP|CQ):reply(?:,[^\]]*)?\]', re.IGNORECASE)
 at_segment_pattern = re.compile(r'^\[(?:OP|CQ):at,(?P<params>[^\]]*)\]', re.IGNORECASE)
+
+
+def _normalize_path_key(file_path: str) -> str:
+    return os.path.normcase(os.path.abspath(safe_str(file_path)))
+
+
+def _get_path_lock(file_path: str) -> _PathRLock:
+    key = _normalize_path_key(file_path)
+    with _path_locks_guard:
+        lock = _path_locks.get(key)
+        if lock is None:
+            lock = _PathRLock()
+            _path_locks[key] = lock
+        return lock
+
+
+def invalidate_json_cache(file_path: Optional[str] = None) -> None:
+    """清理指定路径或全部 JSON 内存缓存。"""
+    with _json_cache_lock:
+        if file_path is None:
+            _json_cache.clear()
+        else:
+            _json_cache.pop(_normalize_path_key(file_path), None)
+
+
+def _clone_list(value: list) -> list:
+    copied = list(value)
+    for idx, item in enumerate(copied):
+        if not isinstance(item, _SCALAR_TYPES):
+            copied[idx] = _clone_value(item)
+    return copied
+
+
+def _clone_value(value: Any) -> Any:
+    """对常见 JSON/配置对象做单遍轻量级隔离拷贝，避免 copy.deepcopy 的高额开销。"""
+    if isinstance(value, _SCALAR_TYPES):
+        return value
+    if isinstance(value, dict):
+        copied = dict(value)
+        for k, v in copied.items():
+            if not isinstance(v, _SCALAR_TYPES):
+                copied[k] = _clone_list(v) if isinstance(v, list) else _clone_value(v)
+        return copied
+    if isinstance(value, list):
+        return _clone_list(value)
+    return copy.deepcopy(value)
 
 
 def safe_str(value: Any) -> str:
@@ -84,8 +169,8 @@ def get_user_hash(user_id: Any, user_type: Any, platform: Any, sub_id: Any = Non
 
 
 def deep_copy_default(default_value: Any) -> Any:
-    """对默认值做深拷贝，避免把模块级默认字典直接改脏。"""
-    return copy.deepcopy(default_value)
+    """对默认值做隔离拷贝，避免把模块级默认字典直接改脏。"""
+    return _clone_value(default_value)
 
 
 def merge_dict_with_default(source_dict: Any, default_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -95,7 +180,7 @@ def merge_dict_with_default(source_dict: Any, default_dict: Dict[str, Any]) -> D
     这个行为在模板里很重要，因为用户手动改配置文件时，可能删除某些字段。
     我们在读取时自动补齐，模板就不会因为老配置缺少新字段而直接崩掉。
     """
-    merged_dict = deep_copy_default(default_dict)
+    merged_dict = _clone_value(default_dict)
     if isinstance(source_dict, dict):
         for key, value in source_dict.items():
             merged_dict[key] = value
@@ -135,32 +220,94 @@ def list_folder_entries(
 
 def read_json_file(file_path: str, default_value: Any) -> Any:
     """
-    读取 JSON 文件，失败时返回默认值。
+    读取 JSON 文件（带 (mtime_ns, size) 校验的内存缓存），失败时返回默认值。
 
     这里不直接把异常抛给业务层，是因为模板更重视“先稳定跑起来”。
     真正要查错时，会通过 error_log 输出详细信息。
     """
-    if not os.path.exists(file_path):
+    key = _normalize_path_key(file_path)
+    try:
+        st = os.stat(file_path)
+    except OSError:
+        with _json_cache_lock:
+            _json_cache.pop(key, None)
         return deep_copy_default(default_value)
 
-    with file_lock:
+    sig_mtime = st.st_mtime_ns
+    sig_size = st.st_size
+    with _json_cache_lock:
+        cached = _json_cache.get(key)
+        if cached is not None and cached[0] == sig_mtime and cached[1] == sig_size:
+            _json_cache.move_to_end(key)
+            return _clone_value(cached[2])
+
+    with _get_path_lock(file_path):
+        try:
+            st = os.stat(file_path)
+        except OSError:
+            with _json_cache_lock:
+                _json_cache.pop(key, None)
+            return deep_copy_default(default_value)
+        sig_mtime = st.st_mtime_ns
+        sig_size = st.st_size
+        with _json_cache_lock:
+            cached = _json_cache.get(key)
+            if cached is not None and cached[0] == sig_mtime and cached[1] == sig_size:
+                _json_cache.move_to_end(key)
+                return _clone_value(cached[2])
         try:
             with open(file_path, 'r', encoding='utf-8') as file_object:
-                return json.load(file_object)
+                parsed = json.load(file_object)
         except Exception:
+            with _json_cache_lock:
+                _json_cache.pop(key, None)
             return deep_copy_default(default_value)
+        with _json_cache_lock:
+            _json_cache[key] = (sig_mtime, sig_size, parsed)
+            _json_cache.move_to_end(key)
+            while len(_json_cache) > _JSON_CACHE_MAX_ENTRIES:
+                _json_cache.popitem(last=False)
+        return _clone_value(parsed)
 
 
 def save_json_file(file_path: str, data: Any) -> bool:
-    """保存 JSON 文件，成功返回 True。"""
-    with file_lock:
+    """原子保存 JSON 文件并刷新内存缓存，成功返回 True。"""
+    key = _normalize_path_key(file_path)
+    with _get_path_lock(file_path):
+        tmp_path = ''
         try:
-            ensure_folder(os.path.dirname(file_path))
-            with open(file_path, 'w', encoding='utf-8') as file_object:
-                json.dump(data, file_object, ensure_ascii=False, indent=2)
+            parent_dir = os.path.dirname(file_path)
+            if parent_dir:
+                ensure_folder(parent_dir)
+            serialized = json.dumps(data, ensure_ascii=False, indent=2)
+            tmp_path = f'{file_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp'
+            with open(tmp_path, 'w', encoding='utf-8') as file_object:
+                file_object.write(serialized)
+                file_object.flush()
+            os.replace(tmp_path, file_path)
+            tmp_path = ''
+            try:
+                st = os.stat(file_path)
+                cached_copy = json.loads(serialized)
+                with _json_cache_lock:
+                    _json_cache[key] = (st.st_mtime_ns, st.st_size, cached_copy)
+                    _json_cache.move_to_end(key)
+                    while len(_json_cache) > _JSON_CACHE_MAX_ENTRIES:
+                        _json_cache.popitem(last=False)
+            except Exception:
+                with _json_cache_lock:
+                    _json_cache.pop(key, None)
             return True
         except Exception:
+            with _json_cache_lock:
+                _json_cache.pop(key, None)
             return False
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 def read_text_file(file_path: str, default_value: str = '') -> str:
@@ -168,7 +315,7 @@ def read_text_file(file_path: str, default_value: str = '') -> str:
     if not os.path.exists(file_path):
         return default_value
 
-    with file_lock:
+    with _get_path_lock(file_path):
         try:
             with open(file_path, 'r', encoding='utf-8') as file_object:
                 return file_object.read()
@@ -178,14 +325,27 @@ def read_text_file(file_path: str, default_value: str = '') -> str:
 
 def save_text_file(file_path: str, text_content: str) -> bool:
     """保存纯文本文件。"""
-    with file_lock:
+    with _get_path_lock(file_path):
+        tmp_path = ''
         try:
-            ensure_folder(os.path.dirname(file_path))
-            with open(file_path, 'w', encoding='utf-8') as file_object:
+            parent_dir = os.path.dirname(file_path)
+            if parent_dir:
+                ensure_folder(parent_dir)
+            tmp_path = f'{file_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp'
+            with open(tmp_path, 'w', encoding='utf-8') as file_object:
                 file_object.write(text_content)
+                file_object.flush()
+            os.replace(tmp_path, file_path)
+            tmp_path = ''
             return True
         except Exception:
             return False
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 def log_message(Proc, log_level: int, level_name: str, message_text: str) -> None:
@@ -704,9 +864,14 @@ def get_message_note_text(message_key: str) -> str:
 
 def get_bot_message_custom_items(bot_hash: Any) -> List[Dict[str, Any]]:
     """整理 GUI / WebUI 使用的回复词列表，modified 始终和默认文本比较。"""
-    runtime_dict = load_bot_message_custom(bot_hash)
+    # 只读一次 message_custom.json 覆盖层，避免 runtime_dict 与 key_list 重复读盘
+    overlay_dict = load_bot_message_custom_overlay(bot_hash)
+    runtime_dict = merge_dict_with_default(overlay_dict, message_custom.default_custom_message_dict)
+    key_set = set(message_custom.default_custom_message_dict.keys())
+    key_set.update(message_custom.custom_message_note_dict.keys())
+    key_set.update(overlay_dict.keys())
     item_list = []
-    for message_key in get_bot_message_key_list(bot_hash):
+    for message_key in sorted(key_set):
         message_text = safe_str(runtime_dict.get(message_key, ''))
         has_default = message_key in message_custom.default_custom_message_dict
         default_text = (
@@ -833,23 +998,65 @@ def initialize_bot_storage(bot_hash: Any, bot_id: Any = '') -> Dict[str, Any]:
     """
     config_bot_hash = get_config_bot_hash(bot_hash)
     reply_bot_hash = get_reply_runtime_bot_hash(bot_hash)
-    ensure_folder(config.plugin_data_dir)
-    if not os.path.exists(get_global_config_file_path()):
+    data_dir = config.plugin_data_dir
+    config_bot_dir = os.path.join(data_dir, config_bot_hash)
+    reply_bot_dir = os.path.join(data_dir, reply_bot_hash)
+    storage_dir = os.path.join(reply_bot_dir, config.storage_folder_name)
+    global_config_path = os.path.join(data_dir, config.global_config_file_name)
+    bot_config_path = os.path.join(config_bot_dir, config.bot_config_file_name)
+    message_custom_path = os.path.join(reply_bot_dir, config.message_custom_file_name)
+    message_variable_path = os.path.join(reply_bot_dir, config.message_variable_file_name)
+
+    init_key = (
+        _normalize_path_key(data_dir),
+        _normalize_path_key(config_bot_dir),
+        _normalize_path_key(reply_bot_dir),
+    )
+    # 内存记录已初始化目录，同时校验关键文件仍在磁盘上以兼容单测清空重建临时目录
+    with _initialized_storage_lock:
+        already_initialized = init_key in _initialized_bot_storages
+    if (
+        already_initialized
+        and os.path.isfile(global_config_path)
+        and os.path.isfile(bot_config_path)
+        and os.path.isdir(storage_dir)
+    ):
+        return {
+            'bot_id': safe_str(bot_id),
+            'config_bot_hash': safe_str(config_bot_hash),
+            'reply_bot_hash': safe_str(reply_bot_hash),
+        }
+
+    ensure_folder(data_dir)
+    if not os.path.exists(global_config_path):
         save_global_config(config.default_global_config)
 
-    ensure_folder(get_config_bot_root_dir(config_bot_hash))
-    ensure_folder(get_reply_bot_root_dir(reply_bot_hash))
-    ensure_folder(get_storage_dir(reply_bot_hash))
-    ensure_folder(get_reply_bot_root_dir(reply_bot_hash))
+    ensure_folder(config_bot_dir)
+    ensure_folder(reply_bot_dir)
+    ensure_folder(storage_dir)
 
-    bot_config = load_bot_config(config_bot_hash)
-    save_bot_config(config_bot_hash, bot_config)
+    # 仅在 bot_config.json 缺失或规范化确实改变字段时才写盘，杜绝无条件写盘风暴
+    if not os.path.exists(bot_config_path):
+        save_bot_config(config_bot_hash, config.default_bot_config)
+    else:
+        raw_bot_config = read_json_file(bot_config_path, None)
+        normalized_bot_config = merge_dict_with_default(raw_bot_config, config.default_bot_config)
+        for legacy_key in ('bot_id', 'bot_hash', 'raw_bot_hash'):
+            normalized_bot_config.pop(legacy_key, None)
+        normalized_bot_config['configured_master_list'] = normalize_id_list(
+            normalized_bot_config.get('configured_master_list', [])
+        )
+        if not isinstance(raw_bot_config, dict) or raw_bot_config != normalized_bot_config:
+            save_bot_config(config_bot_hash, normalized_bot_config)
 
-    if not os.path.exists(get_message_custom_file_path(reply_bot_hash)):
+    if not os.path.exists(message_custom_path):
         save_bot_message_custom(reply_bot_hash, message_custom.default_custom_message_dict)
 
-    if not os.path.exists(get_message_variable_file_path(reply_bot_hash)):
+    if not os.path.exists(message_variable_path):
         save_bot_message_variables(reply_bot_hash, message_custom.default_custom_variable_dict)
+
+    with _initialized_storage_lock:
+        _initialized_bot_storages.add(init_key)
 
     return {
         'bot_id': safe_str(bot_id),
@@ -1419,6 +1626,8 @@ def get_cover_cache_entries() -> List[Tuple[float, str]]:
         return []
     entries = []
     for name in names:
+        if name.endswith('.tmp'):
+            continue
         path = os.path.join(folder, name)
         if not os.path.isfile(path):
             continue
@@ -1432,19 +1641,20 @@ def get_cover_cache_entries() -> List[Tuple[float, str]]:
 
 def trim_cover_cache() -> int:
     """超出上限就删最久没被用过的那几张，返回删除数量。"""
-    limit = get_cover_cache_limit()
-    entries = get_cover_cache_entries()
-    overflow = len(entries) - limit
-    if overflow <= 0:
-        return 0
-    removed = 0
-    for _mtime, path in entries[:overflow]:
-        try:
-            os.remove(path)
-            removed += 1
-        except OSError:
-            continue
-    return removed
+    with _cover_cache_lock:
+        limit = get_cover_cache_limit()
+        entries = get_cover_cache_entries()
+        overflow = len(entries) - limit
+        if overflow <= 0:
+            return 0
+        removed = 0
+        for _mtime, path in entries[:overflow]:
+            try:
+                os.remove(path)
+                removed += 1
+            except OSError:
+                continue
+        return removed
 
 
 def prepare_local_image(url: str) -> str:
@@ -1458,15 +1668,17 @@ def prepare_local_image(url: str) -> str:
     if not source.startswith(('http://', 'https://')):
         return ''
     digest = hashlib.sha1(source.encode('utf-8')).hexdigest()
-    for suffix in ('.jpg', '.png'):
-        candidate = os.path.join(get_cover_cache_dir(), digest + suffix)
-        if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
-            try:
-                # 命中即刷新使用时间，常发的封面不会被新图挤掉。
-                os.utime(candidate, None)
-            except OSError:
-                pass
-            return 'IWannaSearch/covers/' + digest + suffix
+    cover_dir = get_cover_cache_dir()
+    with _cover_cache_lock:
+        for suffix in ('.jpg', '.png'):
+            candidate = os.path.join(cover_dir, digest + suffix)
+            if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+                try:
+                    # 命中即刷新使用时间，常发的封面不会被新图挤掉。
+                    os.utime(candidate, None)
+                except OSError:
+                    pass
+                return 'IWannaSearch/covers/' + digest + suffix
     headers = {
         'User-Agent': 'Mozilla/5.0 (compatible; IWannaSearch)',
         # 截图站不带 Referer 会返回 200 + 0 字节
@@ -1474,6 +1686,7 @@ def prepare_local_image(url: str) -> str:
         'Accept': 'image/*',
     }
     for _attempt in range(2):
+        tmp_path = ''
         try:
             request = urllib.request.Request(source, headers=headers)
             with urllib.request.urlopen(request, timeout=15) as response:
@@ -1484,12 +1697,24 @@ def prepare_local_image(url: str) -> str:
                 suffix = '.png'
             else:
                 suffix = '.jpg'
-            with open(os.path.join(get_cover_cache_dir(), digest + suffix), 'wb') as handle:
+            target_path = os.path.join(cover_dir, digest + suffix)
+            tmp_path = f'{target_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp'
+            with open(tmp_path, 'wb') as handle:
                 handle.write(data)
-            trim_cover_cache()
+                handle.flush()
+            with _cover_cache_lock:
+                os.replace(tmp_path, target_path)
+                tmp_path = ''
+                trim_cover_cache()
             return 'IWannaSearch/covers/' + digest + suffix
         except Exception:
             continue
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
     return ''
 
 
@@ -1507,6 +1732,7 @@ def reply_message(
     record_by_logger: bool = True,
     at_sender: bool = False,
     quote_reply: bool = True,
+    try_markdown: bool = True,
 ) -> Any:
     """
     统一回复封装。
@@ -1516,6 +1742,7 @@ def reply_message(
     - record_by_logger=False：不主动调用 Logger 钩子，只发送消息。
     - at_sender=True：在消息前追加一个 at 当前用户的 OP 码。
     - quote_reply=False：发送消息但不引用触发消息，适合后台下载状态提示。
+    - try_markdown=False：调用方已尝试过 Markdown 发送时直接走纯文本通道，避免重复尝试。
     """
     final_message = safe_str(message_text)
     if at_sender:
@@ -1527,17 +1754,18 @@ def reply_message(
         record_reply_to_logger(plugin_event, final_message)
 
     # QQ 官方机器人优先走 Markdown；不支持或发送失败时回退到原来的纯文本。
-    try:
-        if markdown.reply_markdown(plugin_event, final_message):
-            return None
-    except Exception as error_markdown:
+    if try_markdown:
         try:
-            error_log(get_runtime_proc(), f'[Markdown] 发送异常 {type(error_markdown).__name__}: {error_markdown}')
-        except Exception:
-            pass
+            if markdown.reply_markdown(plugin_event, final_message):
+                return None
+        except Exception as error_markdown:
+            try:
+                error_log(get_runtime_proc(), f'[Markdown] 发送异常 {type(error_markdown).__name__}: {error_markdown}')
+            except Exception:
+                pass
 
     try:
-        # 纯文本通道：先把 Markdown / LaTeX 标记洗干净再发，避免露出 ** 和 $	extcolor$
+        # 纯文本通道：先把 Markdown / LaTeX 标记洗干净再发，避免露出 ** 和 \textcolor
         plain_message = strip_markup(final_message)
         outgoing_message = add_reply_quote(plugin_event, plain_message) if quote_reply else plain_message
         # 回调事件没有 reply 通道；必须走 send_message 并带 event_id 才是被动回复
@@ -1561,7 +1789,7 @@ def reply_message(
                     continue
                 try:
                     result = sender(
-                        chat_type=chat_type, chat_id=chat_id, message=final_message, **(extra or {})
+                        chat_type=chat_type, chat_id=chat_id, message=plain_message, **(extra or {})
                     )
                 except Exception as send_error:
                     error_log(
