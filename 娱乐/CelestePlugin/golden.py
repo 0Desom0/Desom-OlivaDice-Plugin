@@ -1,11 +1,10 @@
 # -*- encoding: utf-8 -*-
 """金榜、难图榜（Hardlist）及在线榜的跨站匹配与消息编排。"""
 
-from collections import Counter, defaultdict
+from collections import ChainMap, Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import math
-import os
 import re
 import threading
 import unicodedata
@@ -38,10 +37,23 @@ _GREEK_TO_LATIN = str.maketrans({
 })
 _HIST_SOURCES = frozenset(('hisy', 'cnhist'))
 _YEAR = re.compile(r'\b(?:19|20)[0-9]{2}\b')
+_WORD_RE = re.compile(r'[^\W_]+', re.UNICODE)
+_CTRL_OR_SPACE_RE = re.compile(r'[\x00-\x20\s]')
+_GB_MOD_URL_RE = re.compile(r'^https?://(?:www\.)?gamebanana\.com/mods/([0-9]{1,12})/?$', re.I)
+_MOD_ID_PATH_RE = re.compile(r'/mods/([0-9]{1,12})/?', re.I)
+_NUM_RE = re.compile(r'[0-9]{1,12}')
+_SLUG_RE = re.compile(r'[\w][\w.-]{0,119}')
+_QUALIFIER_RE = re.compile(r'\s+by\s+|[|｜]', re.I)
+_DOMESTIC_CLEAR_RE = re.compile(r'\s*\[\s*f?c\s*\]\s*$', re.I)
+
 _INDEX_LOCK = threading.Lock()
 _index_cache = None
-_weg_file_stamp = None
-_weg_file_data = {}
+# 按数据源对象身份缓存已构造的 Entry 元组；仅单源刷新时避免全量重建 19,670 条 Entry。
+_source_entry_cache = {}
+_DERIVED_CACHE_LOCK = threading.Lock()
+_online_lookup_cache = (None, None)
+_gb_tag_names_cache = (None, None)
+_player_index_cache = []
 
 
 def obj(value):
@@ -55,12 +67,16 @@ def records(value, key=None):
 
 
 def text(value):
+    if value is None:
+        return ''
+    if type(value) is str:
+        return value.strip()
     return str(value).strip() if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ''
 
 
 def url(value):
     value = text(value)
-    if any(c.isspace() or ord(c) < 32 for c in value):
+    if not value or _CTRL_OR_SPACE_RE.search(value):
         return ''
     try:
         parts = urlsplit(value)
@@ -70,12 +86,19 @@ def url(value):
 
 
 def mod_id(value):
-    if not url(value):
+    raw = text(value)
+    if not raw:
         return None
-    parts = urlsplit(value)
+    # 绝大多数数据都是标准 https://gamebanana.com/mods/<id>，单次正则直出跳过 urlsplit。
+    fast = _GB_MOD_URL_RE.match(raw)
+    if fast is not None:
+        return int(fast[1])
+    if not url(raw):
+        return None
+    parts = urlsplit(raw)
     if parts.hostname not in ('gamebanana.com', 'www.gamebanana.com'):
         return None
-    match = re.fullmatch(r'/mods/([0-9]{1,12})/?', parts.path, re.I)
+    match = _MOD_ID_PATH_RE.fullmatch(parts.path)
     return int(match[1]) if match else None
 
 
@@ -85,7 +108,7 @@ def mod_url(number):
 
 def number(value):
     raw = text(value)
-    return int(raw) if re.fullmatch(r'[0-9]{1,12}', raw) else None
+    return int(raw) if _NUM_RE.fullmatch(raw) else None
 
 
 def site_link(source, route, identifier):
@@ -93,10 +116,14 @@ def site_link(source, route, identifier):
 
 
 def tokens(value):
-    title = unicodedata.normalize('NFKC', text(value)).casefold()
-    while (match := _SUFFIX.search(title)) is not None:
+    raw = text(value)
+    if not raw:
+        return ()
+    # ASCII 文本本身已是 NFKC 且 lower 与 casefold 等价，跳过高开销的 Unicode 归一化。
+    title = raw.lower() if raw.isascii() else unicodedata.normalize('NFKC', raw).casefold()
+    while title and title[-1] in ')]' and (match := _SUFFIX.search(title)) is not None:
         title = title[:match.start()]
-    words = re.findall(r'[^\W_]+', title, re.UNICODE)
+    words = _WORD_RE.findall(title)
     if len(words) > 1 and words[0] in ('a', 'an', 'the'):
         words.pop(0)
     return tuple(words)
@@ -107,18 +134,106 @@ def normalize(value):
 
 
 def _distance_at_most_two(left, right):
-    if abs(len(left) - len(right)) > 2:
+    """计算上限为 2 的编辑距离（>2 统一返回 3），采用无字典分配的 5 宽度带状 DP。"""
+    m = len(left)
+    n = len(right)
+    diff = n - m
+    if diff < -2 or diff > 2:
         return 3
-    previous = {i: i for i in range(min(len(right), 2) + 1)}
-    for i, char in enumerate(left, 1):
-        current = {0: i} if i <= 2 else {}
-        for j in range(max(1, i - 2), min(len(right), i + 2) + 1):
-            current[j] = min(previous.get(j, 3) + 1, current.get(j - 1, 3) + 1,
-                             previous.get(j - 1, 3) + (char != right[j - 1]))
-        if min(current.values(), default=3) > 2:
+    if left == right:
+        return 0
+    if m == 0:
+        return n
+    if n == 0:
+        return m
+    # 鸽巢下界：编辑距离 <= 2 时，前 3 个字符中必有至少 1 个落在目标串偏移 <=2 的前缀窗口内；后缀同理。
+    if m >= 3:
+        r_head = right[:5]
+        if left[0] not in r_head[:3] and left[1] not in r_head[:4] and left[2] not in r_head:
             return 3
-        previous = current
-    return previous.get(len(right), 3)
+    if m >= 6:
+        r_tail = right[-5:]
+        if left[-1] not in r_tail[-3:] and left[-2] not in r_tail[-4:] and left[-3] not in r_tail:
+            return 3
+
+    # d_m2..d_p2 依次表示当前行偏移 k = j - i ∈ {-2, -1, 0, +1, +2} 对应的编辑距离。
+    d_m2 = 3
+    d_m1 = 3
+    d_0 = 0
+    d_p1 = 1 if n >= 1 else 3
+    d_p2 = 2 if n >= 2 else 3
+    for i in range(1, m + 1):
+        ch = left[i - 1]
+        j = i - 2
+        if j < 0:
+            n_m2 = 3
+        elif j == 0:
+            n_m2 = 2
+        elif j <= n:
+            cost = d_m2 if ch == right[j - 1] else d_m2 + 1
+            up = d_m1 + 1
+            n_m2 = cost if cost < up else up
+        else:
+            n_m2 = 3
+
+        j = i - 1
+        if j == 0:
+            n_m1 = 1
+        elif j <= n:
+            cost = d_m1 if ch == right[j - 1] else d_m1 + 1
+            up = d_0 + 1
+            ins = n_m2 + 1
+            n_m1 = cost if cost < up else up
+            if ins < n_m1:
+                n_m1 = ins
+        else:
+            n_m1 = 3
+
+        j = i
+        if j <= n:
+            cost = d_0 if ch == right[j - 1] else d_0 + 1
+            up = d_p1 + 1
+            ins = n_m1 + 1
+            n_0 = cost if cost < up else up
+            if ins < n_0:
+                n_0 = ins
+        else:
+            n_0 = 3
+
+        j = i + 1
+        if j <= n:
+            cost = d_p1 if ch == right[j - 1] else d_p1 + 1
+            up = d_p2 + 1
+            ins = n_0 + 1
+            n_p1 = cost if cost < up else up
+            if ins < n_p1:
+                n_p1 = ins
+        else:
+            n_p1 = 3
+
+        j = i + 2
+        if j <= n:
+            cost = d_p2 if ch == right[j - 1] else d_p2 + 1
+            ins = n_p1 + 1
+            n_p2 = cost if cost < ins else ins
+        else:
+            n_p2 = 3
+
+        if n_m2 > 2 and n_m1 > 2 and n_0 > 2 and n_p1 > 2 and n_p2 > 2:
+            return 3
+        d_m2, d_m1, d_0, d_p1, d_p2 = n_m2, n_m1, n_0, n_p1, n_p2
+
+    if diff == -2:
+        result = d_m2
+    elif diff == -1:
+        result = d_m1
+    elif diff == 0:
+        result = d_0
+    elif diff == 1:
+        result = d_p1
+    else:
+        result = d_p2
+    return result if result <= 2 else 3
 
 
 def title_score(query, query_words, title, title_words):
@@ -127,19 +242,34 @@ def title_score(query, query_words, title, title_words):
     if query == title:
         return 100
     score = 0
-    if title.startswith(query):
-        score = 90 - (len(title) - len(query))
+    len_query = len(query)
+    len_title = len(title)
     position = title.find(query)
-    if position > 0:
-        score = max(score, 80 - position)
-    if title in query:
-        score = max(score, 70)
-    if len(query_words) > 1 and all(word in title_words for word in query_words):
-        score = max(score, 75)
+    if position == 0:
+        score = 90 - (len_title - len_query)
+    elif position > 0:
+        cand = 80 - position
+        if cand > score:
+            score = cand
+    if len_title < len_query and title in query and score < 70:
+        score = 70
+    if len(query_words) > 1:
+        for word in query_words:
+            if word not in title_words:
+                break
+        else:
+            if score < 75:
+                score = 75
     if score >= 55:
         return score
-    distance = _distance_at_most_two(query, title)
-    return max(score, 60 - 5 * distance) if distance <= min(2, len(query) - 1) else max(0, score)
+    max_dist = 2 if len_query > 2 else len_query - 1
+    if max_dist > 0 and abs(len_query - len_title) <= max_dist:
+        distance = _distance_at_most_two(query, title)
+        if distance <= max_dist:
+            dist_score = 60 - 5 * distance
+            if dist_score > score:
+                score = dist_score
+    return score if score > 0 else 0
 
 
 @dataclass(frozen=True)
@@ -154,6 +284,8 @@ class Entry:
     raw: dict
     campaign: str = ''
     campaign_titles: tuple = ()
+    author_norm: str = ''
+    title_keys: frozenset = frozenset()
 
     @property
     def primary(self):
@@ -172,7 +304,25 @@ def _greek_alias(value):
     )
 
 
-def _entry(source, raw, campaign=None):
+def _campaign_meta(source, campaign):
+    camp_obj = obj(campaign)
+    if not camp_obj:
+        return '', ()
+    if source == 'gist':
+        camp_en = text(camp_obj.get('name'))
+        camp_cn = text(camp_obj.get('cnName'))
+        camp_name = ' / '.join(filter(None, (camp_en, camp_cn if camp_cn != camp_en else '')))
+        camp_aliases = camp_obj.get('searchAliases')
+        camp_names = (camp_obj.get('name'), camp_obj.get('cnName'), camp_obj.get('shortName'),
+                      *(camp_aliases if isinstance(camp_aliases, list) else ()))
+    else:
+        camp_name = text(camp_obj.get('name'))
+        camp_names = (camp_obj.get('name'),)
+    campaign_titles = tuple(dict.fromkeys((''.join(words), words) for name in camp_names if (words := tokens(name))))
+    return camp_name, campaign_titles
+
+
+def _entry(source, raw, campaign=None, *, _camp_meta=None):
     if source == 'hisy':
         key = raw.get('slug')
         author = obj(raw.get('creator')).get('name')
@@ -193,42 +343,61 @@ def _entry(source, raw, campaign=None):
         key = raw.get('weg_id')
         author = raw.get('author')
         link = raw.get('page_url')
-    aliases = raw.get('searchAliases')
-    names = (raw.get('name'), raw.get('cnName'), *(aliases if isinstance(aliases, list) else ()))
-    names = (*names, *(_PREFIX_TAG.sub('', x) for x in names if isinstance(x, str) and _PREFIX_TAG.match(x)))
-    if source in _HIST_SOURCES:
-        names = (*names, *(_ENDING_TAG.sub(r'\1', x) for x in names if isinstance(x, str) and _ENDING_TAG.search(x)))
-    names = (*names, *(alias for x in names if isinstance(x, str) and (alias := _greek_alias(x))))
-    titles = tuple(dict.fromkeys((''.join(words), words) for name in names if (words := tokens(name))))
-    if not text(key) or not titles:
+    key_text = text(key)
+    if not key_text:
         return None
-    camp_obj = obj(campaign)
-    if source == 'gist':
-        camp_en = text(camp_obj.get('name'))
-        camp_cn = text(camp_obj.get('cnName'))
-        camp_name = ' / '.join(filter(None, (camp_en, camp_cn if camp_cn != camp_en else '')))
-        camp_aliases = camp_obj.get('searchAliases')
-        camp_names = (camp_obj.get('name'), camp_obj.get('cnName'), camp_obj.get('shortName'),
-                      *(camp_aliases if isinstance(camp_aliases, list) else ()))
+    aliases = raw.get('searchAliases')
+    base_names = (raw.get('name'), raw.get('cnName'), *(aliases if isinstance(aliases, list) else ()))
+    names = list(base_names)
+    for item in base_names:
+        if isinstance(item, str) and item:
+            if _PREFIX_TAG.match(item):
+                names.append(_PREFIX_TAG.sub('', item))
+    if source in _HIST_SOURCES:
+        for item in list(names):
+            if isinstance(item, str) and _ENDING_TAG.search(item):
+                names.append(_ENDING_TAG.sub(r'\1', item))
+    for item in list(names):
+        if isinstance(item, str) and not item.isascii():
+            alias = _greek_alias(item)
+            if alias:
+                names.append(alias)
+    titles = tuple(dict.fromkeys((''.join(words), words) for name in names if (words := tokens(name))))
+    if not titles:
+        return None
+    if _camp_meta is not None:
+        camp_name, campaign_titles = _camp_meta
     else:
-        camp_name = text(camp_obj.get('name'))
-        camp_names = (camp_obj.get('name'),)
-    campaign_titles = tuple(dict.fromkeys((''.join(words), words) for name in camp_names if (words := tokens(name))))
+        camp_name, campaign_titles = _campaign_meta(source, campaign)
     date = text(raw.get('releaseDate') or raw.get('date_created') or raw.get('createdAt'))
     if not date and (created := number(raw.get('created_at'))) and created < 10_000_000_000:
         date = datetime.fromtimestamp(created, timezone.utc).strftime('%Y')
-    year = _YEAR.search(date)
-    return Entry(source, text(key), text(raw.get('name') or raw.get('cnName')), text(author),
-                 year[0] if year else '', mod_id(link), titles, raw, camp_name, campaign_titles)
+    year = _YEAR.search(date) if date else None
+    author_text = text(author)
+    return Entry(
+        source,
+        key_text,
+        text(raw.get('name') or raw.get('cnName')),
+        author_text,
+        year[0] if year else '',
+        mod_id(link),
+        titles,
+        raw,
+        camp_name,
+        campaign_titles,
+        normalize(author_text) if author_text else '',
+        frozenset(title for title, _ in titles),
+    )
 
 
 def _word_matches(q_word, target_words):
-    return any(
-        q_word == t_word or (
-            len(q_word) >= 3 and (t_word.startswith(q_word) or (len(t_word) >= 3 and q_word.startswith(t_word)))
-        )
-        for t_word in target_words
-    )
+    q_len = len(q_word)
+    if q_len < 3:
+        return q_word in target_words
+    for t_word in target_words:
+        if q_word == t_word or t_word.startswith(q_word) or (len(t_word) >= 3 and q_word.startswith(t_word)):
+            return True
+    return False
 
 
 def _campaign_score(rem_query, rem_words, camp, camp_words):
@@ -238,23 +407,76 @@ def _campaign_score(rem_query, rem_words, camp, camp_words):
         return 90 if camp in rem_words else 0
     score = title_score(rem_query, rem_words, camp, camp_words)
     if rem_words:
-        hits = sum(1 for word in rem_words if _word_matches(word, camp_words))
+        hits = 0
+        long_hit = False
+        for word in rem_words:
+            if _word_matches(word, camp_words):
+                hits += 1
+                if len(word) >= 3:
+                    long_hit = True
         if hits == len(rem_words):
             score = max(score, 75 + min(15, round(15 * hits / max(1, len(camp_words)))))
-        elif hits > 0 and any(len(word) >= 3 and _word_matches(word, camp_words) for word in rem_words):
+        elif hits > 0 and long_hit:
             score = max(score, 45 + round(25 * hits / max(len(rem_words), len(camp_words))))
     return score
 
 
-def _score_entry(entry, query, words, author, year, *, extra_words=(), strict_author=True):
-    entry_author = normalize(entry.author)
+def _cached_title_score(query, words, title, title_words, cache):
+    if cache is None:
+        return title_score(query, words, title, title_words)
+    w_key = words if isinstance(words, tuple) else tuple(words)
+    tw_key = title_words if isinstance(title_words, tuple) else tuple(title_words)
+    key = (query, w_key, title, tw_key)
+    val = cache.get(key)
+    if val is None:
+        val = title_score(query, w_key, title, tw_key)
+        cache[key] = val
+    return val
+
+
+def _cached_campaign_score(query, words, camp, camp_words, cache):
+    if cache is None:
+        return _campaign_score(query, words, camp, camp_words)
+    w_key = words if isinstance(words, tuple) else tuple(words)
+    cw_key = camp_words if isinstance(camp_words, tuple) else tuple(camp_words)
+    key = (query, w_key, camp, cw_key)
+    val = cache.get(key)
+    if val is None:
+        val = _campaign_score(query, w_key, camp, cw_key)
+        cache[key] = val
+    return val
+
+
+def _score_entry(
+    entry,
+    query,
+    words,
+    author,
+    year,
+    *,
+    extra_words=(),
+    strict_author=True,
+    _camp_qual_cache=None,
+    _camp_pure_cache=None,
+    _check_multi_words=True,
+    _ts_cache=None,
+    _camp_score_cache=None,
+):
+    entry_author = entry.author_norm
     author_match = bool(author and entry_author and author in entry_author)
     camp_qualifier = 0
     if author and not strict_author and entry.campaign_titles:
-        camp_qualifier = max(
-            _campaign_score(author, extra_words or (author,), camp, camp_words)
-            for camp, camp_words in entry.campaign_titles
-        )
+        camp_titles = entry.campaign_titles
+        if _camp_qual_cache is not None and camp_titles in _camp_qual_cache:
+            camp_qualifier = _camp_qual_cache[camp_titles]
+        else:
+            q_extra = extra_words or (author,)
+            camp_qualifier = max(
+                _campaign_score(author, q_extra, camp, camp_words)
+                for camp, camp_words in camp_titles
+            )
+            if _camp_qual_cache is not None:
+                _camp_qual_cache[camp_titles] = camp_qualifier
     if strict_author:
         if author and entry_author and not author_match:
             return 0
@@ -262,45 +484,80 @@ def _score_entry(entry, query, words, author, year, *, extra_words=(), strict_au
         return 0
     if year and entry.year and year != entry.year:
         return 0
-    base_map = max(title_score(query, words, title, title_words) for title, title_words in entry.titles)
-    score = 125 if base_map == 100 and any(query == title for title, _ in entry.titles) else base_map
+    base_map = 0
+    exact_title = False
+    for title, title_words in entry.titles:
+        if query == title:
+            base_map = 100
+            exact_title = True
+            break
+        s = _cached_title_score(query, words, title, title_words, _ts_cache)
+        if s > base_map:
+            base_map = s
+    score = 125 if exact_title else base_map
     if score < 125 and entry.campaign_titles:
+        camp_titles = entry.campaign_titles
+        len_query = len(query)
+        has_multi_words = _check_multi_words and len(words) >= 2
         for title, title_words in entry.titles:
-            if len(words) >= 2:
-                map_words = [word for word in words if _word_matches(word, title_words)]
-                raw_rem = [word for word in words if not _word_matches(word, title_words)]
-                rem_words = [word for word in raw_rem if word not in ('a', 'an', 'the')] or raw_rem
-                if map_words and rem_words:
-                    part_map = title_score(''.join(map_words), tuple(map_words), title, title_words)
+            if has_multi_words:
+                map_words = []
+                raw_rem = []
+                for word in words:
+                    if _word_matches(word, title_words):
+                        map_words.append(word)
+                    else:
+                        raw_rem.append(word)
+                if map_words and raw_rem:
+                    rem_words = [word for word in raw_rem if word not in ('a', 'an', 'the')] or raw_rem
+                    part_map = _cached_title_score(''.join(map_words), tuple(map_words), title, title_words, _ts_cache)
                     if part_map > 0:
                         rem_query = ''.join(rem_words)
-                        for camp, camp_words in entry.campaign_titles:
-                            camp_best = _campaign_score(rem_query, tuple(rem_words), camp, camp_words)
+                        rem_tuple = tuple(rem_words)
+                        rem_len = len(rem_words)
+                        for camp, camp_words in camp_titles:
+                            camp_best = _cached_campaign_score(
+                                rem_query, rem_tuple, camp, camp_words, _camp_score_cache,
+                            )
                             hits = sum(1 for word in rem_words if _word_matches(word, camp_words))
-                            if camp_best >= 70 or hits == len(rem_words):
-                                score = max(score, 80 + (part_map + camp_best) // 5)
+                            if camp_best >= 70 or hits == rem_len:
+                                cand = 80 + (part_map + camp_best) // 5
+                                if cand > score:
+                                    score = cand
                             elif camp_best >= 50:
-                                score = max(score, 85 + round(15 * hits / max(len(rem_words), len(camp_words))))
-            if (len(title) >= 2 or ord(title[0]) > 127) and len(title) < len(query):
+                                cand = 85 + round(15 * hits / max(rem_len, len(camp_words)))
+                                if cand > score:
+                                    score = cand
+            len_title = len(title)
+            if len_title < len_query and (len_title >= 2 or ord(title[0]) > 127):
                 pos = query.find(title)
                 if pos >= 0:
-                    rem = query[:pos] + query[pos + len(title):]
+                    rem = query[:pos] + query[pos + len_title:]
                     if rem:
-                        camp_best = max(title_score(rem, (rem,), camp, camp_words)
-                                        for camp, camp_words in entry.campaign_titles)
+                        rem_tuple = (rem,)
+                        camp_best = max(_cached_title_score(rem, rem_tuple, camp, camp_words, _ts_cache)
+                                        for camp, camp_words in camp_titles)
                         if camp_best >= 70:
-                            score = max(score, 80 + (100 + camp_best) // 5)
+                            cand = 80 + (100 + camp_best) // 5
+                            if cand > score:
+                                score = cand
         if score < 55:
-            pure_camp = max(title_score(query, words, camp, camp_words) for camp, camp_words in entry.campaign_titles)
-            if pure_camp >= 75:
-                score = max(score, 40)
+            if _camp_pure_cache is not None and camp_titles in _camp_pure_cache:
+                pure_camp = _camp_pure_cache[camp_titles]
+            else:
+                pure_camp = max(title_score(query, words, camp, camp_words) for camp, camp_words in camp_titles)
+                if _camp_pure_cache is not None:
+                    _camp_pure_cache[camp_titles] = pure_camp
+            if pure_camp >= 75 and score < 40:
+                score = 40
     if entry_author:
         if author_match:
-            score += 10 if score else 0
+            if score:
+                score += 10
         elif query.endswith(entry_author) and len(query) > len(entry_author):
             short = query[:-len(entry_author)]
-            if any(short == title for title, _ in entry.titles):
-                score = max(score, 120)
+            if short in entry.title_keys and score < 120:
+                score = 120
     if score and camp_qualifier >= 70:
         score += 10
     if score and year and entry.year == year:
@@ -319,28 +576,30 @@ def _same_hist_map(left, right):
     if left.gamebanana_id and left.gamebanana_id == right.gamebanana_id:
         return True
     # 合集子图与单独发布版 mod 号不同，靠同作者 + 合集前缀确认。
-    return bool(left.author and normalize(left.author) == normalize(right.author)
+    return bool(left.author and left.author_norm == right.author_norm
                 and (_PREFIX_TAG.match(left.name) or _PREFIX_TAG.match(right.name)))
 
 
 def _same_map(left, right):
     if left.source == right.source:
         return left.key == right.key
+    left_keys = left.title_keys or frozenset(x[0] for x in left.titles)
+    right_keys = right.title_keys or frozenset(x[0] for x in right.titles)
     if {left.source, right.source} == _HIST_SOURCES:
         # 无标记条目视作普通通关（[C]），只配无标记或 [C]，不配 [FC]。
         if (_clear_tag(left.name) or 'c') != (_clear_tag(right.name) or 'c'):
             return False
-        if {x[0] for x in left.titles} & {x[0] for x in right.titles} and _same_hist_map(left, right):
+        if (left_keys & right_keys) and _same_hist_map(left, right):
             return True
     if left.gamebanana_id and right.gamebanana_id and left.gamebanana_id != right.gamebanana_id:
         return False
     same_mod = left.gamebanana_id and left.gamebanana_id == right.gamebanana_id
-    same_author = bool(left.author and right.author and normalize(left.author) == normalize(right.author))
+    same_author = bool(left.author and right.author and left.author_norm == right.author_norm)
     same_title = left.primary == right.primary
     if not same_title:
         if not (same_mod or same_author):
             return False
-        if not ({x[0] for x in left.titles} & {x[0] for x in right.titles}):
+        if not (left_keys & right_keys):
             return False
     if left.author and right.author and not same_author:
         # WEGFan 是投稿者，不能拿图包发布账号与单图作者比对。
@@ -350,17 +609,52 @@ def _same_map(left, right):
 
 
 class TitleIndex:
-    def __init__(self, entries):
-        self.entries = tuple(entries)
-        self.by_name = defaultdict(list)
-        self.by_mod = defaultdict(list)
-        self.by_key = {}
+    def __init__(self, entries, *, _by_source=None):
+        entries_tuple = tuple(entries)
+        self.entries = entries_tuple
+        by_name = defaultdict(list)
+        by_mod = defaultdict(list)
+        by_key = {}
+        need_source = _by_source is None
+        by_source_lists = defaultdict(list) if need_source else None
+        for entry in entries_tuple:
+            titles = entry.titles
+            if len(titles) == 1:
+                by_name[titles[0][0]].append(entry)
+            else:
+                for name in entry.title_keys or {t for t, _ in titles}:
+                    by_name[name].append(entry)
+            gb_id = entry.gamebanana_id
+            if gb_id is not None:
+                by_mod[gb_id].append(entry)
+            by_key[entry.source, entry.key] = entry
+            if need_source:
+                by_source_lists[entry.source].append(entry)
+        self.by_name = by_name
+        self.by_mod = by_mod
+        self.by_key = by_key
+        self.by_source = _by_source if not need_source else {
+            src: tuple(items) for src, items in by_source_lists.items()
+        }
+        self._camp_word_index = None
+
+    def _get_camp_word_index(self):
+        """惰性构建带图包条目的 3 字符词前缀倒排表，用于无损加速多词图包组合匹配。"""
+        idx = self._camp_word_index
+        if idx is not None:
+            return idx
+        built = defaultdict(list)
         for entry in self.entries:
-            for name in {title for title, _ in entry.titles}:
-                self.by_name[name].append(entry)
-            if entry.gamebanana_id is not None:
-                self.by_mod[entry.gamebanana_id].append(entry)
-            self.by_key[entry.source, entry.key] = entry
+            if not entry.campaign_titles:
+                continue
+            keys = set()
+            for _, title_words in entry.titles:
+                for word in title_words:
+                    keys.add(word if len(word) < 3 else word[:3])
+            for key in keys:
+                built[key].append(entry)
+        self._camp_word_index = built
+        return built
 
     def related(self, anchor, source):
         if anchor.source == source:
@@ -372,7 +666,7 @@ class TitleIndex:
                     matches[candidate.key] = candidate
         if len(matches) > 1:
             strong = [x for x in matches.values() if (anchor.gamebanana_id and x.gamebanana_id == anchor.gamebanana_id)
-                      or (anchor.author and normalize(x.author) == normalize(anchor.author))]
+                      or (anchor.author and x.author_norm == anchor.author_norm)]
             return strong[0] if len(strong) == 1 else None
         if not matches and source == 'weg' and anchor.gamebanana_id is not None:
             # 有独立发布页的子图可按 mod ID 直连；图包 URL 不当作该子图页面。
@@ -382,9 +676,85 @@ class TitleIndex:
         return next(iter(matches.values()), None)
 
 
-def rank_maps(index, query, sources):
-    """返回唯一地图或最多十个歧义候选（两排五列）；不把同包不同地图当作同名图。"""
-    qualifier_match = re.search(r'\s+by\s+|[|｜]', query, flags=re.I)
+class _MergedTitleIndex:
+    """增量覆盖视图：合并少量在线搜索条目时避免复制并重建 19,670 条 TitleIndex。"""
+
+    def __init__(self, base, extra_entries):
+        self._base = base
+        overrides = {}
+        extra_by_name = defaultdict(list)
+        extra_by_mod = defaultdict(list)
+        for entry in extra_entries:
+            overrides[entry.source, entry.key] = entry
+        for entry in overrides.values():
+            seen_names = set()
+            for name, _ in entry.titles:
+                if name not in seen_names:
+                    seen_names.add(name)
+                    extra_by_name[name].append(entry)
+            if entry.gamebanana_id is not None:
+                extra_by_mod[entry.gamebanana_id].append(entry)
+        self._overrides = overrides
+        self._extra_by_name = extra_by_name
+        self._extra_by_mod = extra_by_mod
+        self.by_key = ChainMap(overrides, base.by_key)
+        self._entries_cache = None
+        self._by_mod_cache = None
+
+    @property
+    def entries(self):
+        if self._entries_cache is None:
+            overrides = self._overrides
+            merged = [e for e in self._base.entries if (e.source, e.key) not in overrides]
+            merged.extend(overrides.values())
+            self._entries_cache = tuple(merged)
+        return self._entries_cache
+
+    @property
+    def by_mod(self):
+        if self._by_mod_cache is None:
+            overrides = self._overrides
+            merged = defaultdict(list)
+            for gb_id, items in self._base.by_mod.items():
+                kept = [e for e in items if (e.source, e.key) not in overrides]
+                if kept:
+                    merged[gb_id] = kept
+            for gb_id, items in self._extra_by_mod.items():
+                merged[gb_id] = list(merged.get(gb_id, ())) + list(items)
+            self._by_mod_cache = merged
+        return self._by_mod_cache
+
+    def related(self, anchor, source):
+        if anchor.source == source:
+            return anchor
+        overrides = self._overrides
+        matches = {}
+        for name, _ in anchor.titles:
+            for candidate in self._base.by_name.get(name, ()):
+                if candidate.source == source and (candidate.source, candidate.key) not in overrides:
+                    if _same_map(anchor, candidate):
+                        matches[candidate.key] = candidate
+            for candidate in self._extra_by_name.get(name, ()):
+                if candidate.source == source and _same_map(anchor, candidate):
+                    matches[candidate.key] = candidate
+        if len(matches) > 1:
+            strong = [x for x in matches.values() if (anchor.gamebanana_id and x.gamebanana_id == anchor.gamebanana_id)
+                      or (anchor.author and x.author_norm == anchor.author_norm)]
+            return strong[0] if len(strong) == 1 else None
+        if not matches and source == 'weg' and anchor.gamebanana_id is not None:
+            direct = mod_id(anchor.raw.get('url') or anchor.raw.get('publishUrl') or anchor.raw.get('gamebananaUrl'))
+            if direct == anchor.gamebanana_id:
+                for candidate in self._extra_by_mod.get(direct, ()):
+                    if candidate.source == 'weg':
+                        return candidate
+                for candidate in self._base.by_mod.get(direct, ()):
+                    if candidate.source == 'weg' and (candidate.source, candidate.key) not in overrides:
+                        return candidate
+        return next(iter(matches.values()), None)
+
+
+def _parse_rank_query(query):
+    qualifier_match = _QUALIFIER_RE.search(query)
     if qualifier_match:
         title = query[:qualifier_match.start()]
         extra = query[qualifier_match.end():]
@@ -392,22 +762,17 @@ def rank_maps(index, query, sources):
     else:
         title, extra, strict_author = query, '', True
     year = _YEAR.search(extra) if extra else None
-    extra_clean = _YEAR.sub('', extra)
-    author = normalize(extra_clean)
-    extra_words = tokens(extra_clean)
+    extra_clean = _YEAR.sub('', extra) if extra else ''
+    author = normalize(extra_clean) if extra_clean else ''
+    extra_words = tokens(extra_clean) if extra_clean else ()
     words = tokens(title)
     combined = ''.join(words)
-    scored = []
-    for entry in index.entries:
-        if entry.source not in sources:
-            continue
-        score = _score_entry(
-            entry, combined, words, author, year[0] if year else '',
-            extra_words=extra_words, strict_author=strict_author,
-        )
-        if score:
-            scored.append((score, entry))
-    scored.sort(key=lambda x: (-x[0], sources.index(x[1].source), not x[1].author, x[1].name.casefold(), x[1].key))
+    return combined, words, author, year[0] if year else '', extra_words, strict_author
+
+
+def _select_ranked_entries(scored, sources):
+    source_rank = {source: idx for idx, source in enumerate(sources)}
+    scored.sort(key=lambda x: (-x[0], source_rank[x[1].source], not x[1].author, x[1].name.casefold(), x[1].key))
     best = []
     for score, entry in scored:
         if best and ((len(best) == 1 and best[0][0] - score >= 8) or best[0][0] - score >= 20):
@@ -424,20 +789,55 @@ def rank_maps(index, query, sources):
     return [entry for _, entry in best]
 
 
+def _score_index_entries(index, query, sources):
+    combined, words, author, year_str, extra_words, strict_author = _parse_rank_query(query)
+    camp_qual_cache = {}
+    camp_pure_cache = {}
+    ts_cache = {}
+    camp_score_cache = {}
+    ctx = (combined, words, author, year_str, extra_words, strict_author, camp_qual_cache, camp_pure_cache)
+    if not combined:
+        return [], ctx
+
+    source_set = set(sources)
+    scored = []
+    by_source = getattr(index, 'by_source', None)
+    if by_source is not None:
+        entries_iter = (entry for src in sources for entry in by_source.get(src, ()))
+    else:
+        entries_iter = (entry for entry in index.entries if entry.source in source_set)
+    for entry in entries_iter:
+        score = _score_entry(
+            entry, combined, words, author, year_str,
+            extra_words=extra_words, strict_author=strict_author,
+            _camp_qual_cache=camp_qual_cache, _camp_pure_cache=camp_pure_cache,
+            _ts_cache=ts_cache, _camp_score_cache=camp_score_cache,
+        )
+        if score:
+            scored.append((score, entry))
+    return scored, ctx
+
+
+def rank_maps(index, query, sources):
+    """返回唯一地图或最多十个歧义候选（两排五列）；不把同包不同地图当作同名图。"""
+    scored, _ctx = _score_index_entries(index, query, sources)
+    return _select_ranked_entries(scored, sources)
+
+
 def _weg_index():
-    global _weg_file_stamp, _weg_file_data
-    if function.index_memory_cache.get('data'):
-        return function.load_index()['data']
-    # load_index() 冷启动无文件时会同步抓全库，新命令只读已落盘的索引。
-    try:
-        path = function.get_index_cache_path()
-        stamp = path, os.stat(path).st_mtime_ns
-    except OSError:
-        return {}
-    if stamp != _weg_file_stamp:
-        _weg_file_data = function.prepare_index(utils.read_json_file(path, {}))
-        _weg_file_stamp = stamp
-    return _weg_file_data
+    """直接复用 function 的单次加载内存索引，不再在 golden 模块重复读盘与常驻第二份副本。"""
+    result = function.load_index(allow_fetch=False)
+    data = result.get('data') if isinstance(result, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _cached_source_entries(source_name, snapshot, builder):
+    cached = _source_entry_cache.get(source_name)
+    if cached is not None and cached[0] is snapshot:
+        return cached[1]
+    built = tuple(entry for entry in builder() if entry is not None)
+    _source_entry_cache[source_name] = (snapshot, built)
+    return built
 
 
 def get_index():
@@ -448,15 +848,63 @@ def get_index():
         if _index_cache and all(x is y for x, y in zip(snapshots, _index_cache[0])):
             return _index_cache[1]
         weg, gb, gist, hisy, cn = snapshots
-        campaigns = {text(x.get('id')): x for x in records(gist, 'campaigns')}
-        items = (
-            (_entry('gb', x, obj(x.get('campaign'))) for x in records(gb, 'maps')),
-            (_entry('gist', x, campaigns.get(text(x.get('campaignId')))) for x in records(gist, 'maps')),
-            (_entry('hisy', x) for x in records(hisy, 'maps')),
-            (_entry('cnhist', x) for x in records(cn, 'maps')),
-            (_entry('weg', x) for x in records(weg) if text(x.get('item_type', 'Mod')).casefold() == 'mod'),
+
+        def build_gb():
+            camp_meta_cache = {}
+            out = []
+            for x in records(gb, 'maps'):
+                camp = obj(x.get('campaign'))
+                cid = camp.get('id') if camp else None
+                if cid is not None:
+                    meta = camp_meta_cache.get(cid)
+                    if meta is None:
+                        meta = _campaign_meta('gb', camp)
+                        camp_meta_cache[cid] = meta
+                else:
+                    meta = _campaign_meta('gb', camp) if camp else ('', ())
+                entry = _entry('gb', x, camp, _camp_meta=meta)
+                if entry is not None:
+                    out.append(entry)
+            return out
+
+        def build_gist():
+            campaigns = {}
+            camp_meta_cache = {}
+            for c in records(gist, 'campaigns'):
+                cid = text(c.get('id'))
+                campaigns[cid] = c
+                camp_meta_cache[cid] = _campaign_meta('gist', c)
+            out = []
+            for x in records(gist, 'maps'):
+                cid = text(x.get('campaignId'))
+                camp = campaigns.get(cid)
+                meta = camp_meta_cache.get(cid, ('', ()))
+                entry = _entry('gist', x, camp, _camp_meta=meta)
+                if entry is not None:
+                    out.append(entry)
+            return out
+
+        gb_entries = _cached_source_entries('gb', gb, build_gb)
+        gist_entries = _cached_source_entries('gist', gist, build_gist)
+        hisy_entries = _cached_source_entries(
+            'hisy', hisy, lambda: (_entry('hisy', x) for x in records(hisy, 'maps')),
         )
-        index = TitleIndex(entry for group in items for entry in group if entry is not None)
+        cn_entries = _cached_source_entries(
+            'cnhist', cn, lambda: (_entry('cnhist', x) for x in records(cn, 'maps')),
+        )
+        weg_entries = _cached_source_entries(
+            'weg',
+            weg,
+            lambda: (_entry('weg', x) for x in records(weg) if text(x.get('item_type', 'Mod')).casefold() == 'mod'),
+        )
+        by_source = {
+            'gb': gb_entries,
+            'gist': gist_entries,
+            'hisy': hisy_entries,
+            'cnhist': cn_entries,
+            'weg': weg_entries,
+        }
+        index = TitleIndex((*gb_entries, *gist_entries, *hisy_entries, *cn_entries, *weg_entries), _by_source=by_source)
         _index_cache = snapshots, index
         return index
 
@@ -494,7 +942,7 @@ def parse_id(argument):
                 return source, site_id
         if host == 'bbs.celemiao.com' and len(path) == 4 and path[1:3] == ['hist', 'maps']:
             return 'cnhist', path[3]
-    if re.fullmatch(r'[\w][\w.-]{0,119}', argument):
+    if _SLUG_RE.fullmatch(argument):
         return 'slug', argument
     return '', None
 
@@ -533,6 +981,23 @@ def _weg_link(entry):
     return f'{config.wegfan_origin}/submissions/detail/{quote(entry.key, safe="")}/{quote(entry.name, safe="")}'
 
 
+def _gb_tag_names(dictionary):
+    """按标签字典对象身份缓存扁平查找表，避免每次展示卡片重复遍历。"""
+    global _gb_tag_names_cache
+    with _DERIVED_CACHE_LOCK:
+        if _gb_tag_names_cache[0] is dictionary:
+            return _gb_tag_names_cache[1]
+    names = {}
+    for category in records(dictionary, 'categories'):
+        for tag in records(category, 'tags'):
+            for value in records(tag, 'values'):
+                names[text(value.get('id'))] = (text(category.get('name')), text(tag.get('short') or tag.get('name')),
+                                                text(value.get('name')))
+    with _DERIVED_CACHE_LOCK:
+        _gb_tag_names_cache = (dictionary, names)
+    return names
+
+
 def _gb_tag_groups(challenges, cache_only):
     ids = [x['id'] for x in challenges if number(x.get('id')) is not None]
     if not ids:
@@ -542,12 +1007,7 @@ def _gb_tag_groups(challenges, cache_only):
     dictionary = clients.gb_tag_dict()
     if not dictionary:
         return {}
-    names = {}
-    for category in records(dictionary, 'categories'):
-        for tag in records(category, 'tags'):
-            for value in records(tag, 'values'):
-                names[text(value.get('id'))] = (text(category.get('name')), text(tag.get('short') or tag.get('name')),
-                                                text(value.get('name')))
+    names = _gb_tag_names(dictionary)
     groups = defaultdict(lambda: defaultdict(list))
     counts = records(clients.gb_tag_counts(ids, cache_only=cache_only), 'counts')
     for item in sorted(counts, key=lambda x: -(number(x.get('count')) or 0)):
@@ -597,7 +1057,7 @@ def _make_golden_card(index, gb, anchor, *, tags_cache_only=False):
 
     def domestic_name(challenge):
         """国内挑战名已含段号，去掉末尾的 [C]/[FC]，纯 C/FC 不显示。"""
-        name = re.sub(r'\s*\[\s*f?c\s*\]\s*$', '', text(challenge.get('name')), flags=re.I).strip()
+        name = _DOMESTIC_CLEAR_RE.sub('', text(challenge.get('name'))).strip()
         return '' if name.upper() in ('', 'C', 'FC') else name
 
     foreign_src = sorted(
@@ -713,9 +1173,50 @@ def _golden_id(index, kind, key):
     return 'golden', _make_golden_card(index, None, local[0]) if len(local) == 1 else {}
 
 
+def _get_player_index(people_list):
+    """按玩家列表对象身份缓存精确名/归一化名映射，将 O(N) 线性扫描降为 O(1) 哈希查表。"""
+    length = len(people_list)
+    with _DERIVED_CACHE_LOCK:
+        for cached_obj, cached_len, by_folded, by_norm in _player_index_cache:
+            if cached_obj is people_list and cached_len == length:
+                return by_folded, by_norm
+    by_folded = defaultdict(list)
+    by_norm = defaultdict(list)
+    for item in people_list:
+        if not isinstance(item, dict):
+            continue
+        raw_name = text(item.get('name'))
+        folded_name = raw_name.lower() if raw_name.isascii() else unicodedata.normalize('NFKC', raw_name).casefold()
+        by_folded[folded_name].append(item)
+        norm_name = normalize(raw_name)
+        if norm_name:
+            by_norm[norm_name].append(item)
+    with _DERIVED_CACHE_LOCK:
+        _player_index_cache[:] = [
+            entry for entry in _player_index_cache if entry[0] is not people_list
+        ][-3:]
+        _player_index_cache.append((people_list, length, by_folded, by_norm))
+    return by_folded, by_norm
+
+
 def _find_player(people, query):
-    folded = unicodedata.normalize('NFKC', query).casefold()
+    if people is None:
+        return {}
+    folded = (
+        query.lower() if isinstance(query, str) and query.isascii()
+        else unicodedata.normalize('NFKC', query).casefold()
+    )
     key = normalize(query)
+    if isinstance(people, list):
+        by_folded, by_norm = _get_player_index(people)
+        exact = by_folded.get(folded)
+        if exact and len(exact) == 1:
+            return exact[0]
+        if key:
+            aliases = by_norm.get(key)
+            if aliases and len(aliases) == 1:
+                return aliases[0]
+        return {}
     people = list(people)
     exact = [x for x in people if unicodedata.normalize('NFKC', text(x.get('name'))).casefold() == folded]
     if len(exact) == 1:
@@ -784,9 +1285,15 @@ def _gist_player_section(player):
     return result
 
 
+def _record_list(value, key=None):
+    if key is not None and isinstance(value, dict):
+        value = value.get(key)
+    return value if isinstance(value, list) else ()
+
+
 def golden_player(query):
-    gb = _find_player(records(clients.gb_player_all(), 'players'), query)
-    gist = _find_player(records(clients.gist_catalog(), 'players'), query)
+    gb = _find_player(_record_list(clients.gb_player_all(), 'players'), query)
+    gist = _find_player(_record_list(clients.gist_catalog(), 'players'), query)
     sections = {}
     links = []
     if gb and (key := number(gb.get('id'))) is not None:
@@ -1002,9 +1509,13 @@ def _online_tier(level, prefix=''):
 
 
 def _gist_online_lookup():
+    global _online_lookup_cache
     indexes = obj(clients.gist_indexes(cache_only=True))
     if not indexes:
         return None
+    with _DERIVED_CACHE_LOCK:
+        if _online_lookup_cache[0] is indexes:
+            return _online_lookup_cache[1]
     maps_by_id = indexes.get('maps_by_id', {})
     campaigns_by_id = indexes.get('campaigns_by_id', {})
     maps_by_norm = defaultdict(list)
@@ -1023,7 +1534,7 @@ def _gist_online_lookup():
             key = normalize(alias)
             if key:
                 campaigns_by_norm[key].append(camp)
-    return {
+    lookup = {
         'campaigns_by_id': campaigns_by_id,
         'challenges_by_map': indexes.get('challenges_by_map', {}),
         'multi_by_campaign': indexes.get('multi_challenges_by_campaign', {}),
@@ -1031,6 +1542,9 @@ def _gist_online_lookup():
         'campaigns_by_url': campaigns_by_url,
         'campaigns_by_norm': campaigns_by_norm,
     }
+    with _DERIVED_CACHE_LOCK:
+        _online_lookup_cache = (indexes, lookup)
+    return lookup
 
 
 def _match_gb_to_gist(lookup, campaign, course, map_name, label, requires_fc):
@@ -1265,14 +1779,32 @@ def _send_history(event, card, stale=False):
 
 def _resolve_golden(index, query):
     sources = ('gb', 'gist', 'weg')
-    ranked = rank_maps(index, query, sources)
+    base_scored, q_ctx = _score_index_entries(index, query, sources)
+    ranked = _select_ranked_entries(list(base_scored), sources)
     if ranked and index.related(ranked[0], 'gb'):
         return index, ranked, False
-    remote = _live_maps(re.split(r'\s+by\s+|[|｜]', query, maxsplit=1, flags=re.I)[0].strip())
+    remote = _live_maps(_QUALIFIER_RE.split(query, maxsplit=1)[0].strip())
     if remote:
-        merged = {**index.by_key, **{(item.source, item.key): item for item in remote}}
-        index = TitleIndex(merged.values())
-        ranked = rank_maps(index, query, sources)
+        # 仅对少量实时搜索结果评分并与既有候选增量合并，无需复制重建 19,670 条 TitleIndex。
+        merged_index = _MergedTitleIndex(index, remote)
+        override_keys = set(merged_index._overrides.keys())
+        combined_scored = [
+            pair for pair in base_scored if (pair[1].source, pair[1].key) not in override_keys
+        ]
+        combined_q, words, author, year_str, extra_words, strict_author, camp_qual_cache, camp_pure_cache = q_ctx
+        source_set = set(sources)
+        for entry in merged_index._overrides.values():
+            if entry.source not in source_set:
+                continue
+            score = _score_entry(
+                entry, combined_q, words, author, year_str,
+                extra_words=extra_words, strict_author=strict_author,
+                _camp_qual_cache=camp_qual_cache, _camp_pure_cache=camp_pure_cache,
+            )
+            if score:
+                combined_scored.append((score, entry))
+        index = merged_index
+        ranked = _select_ranked_entries(combined_scored, sources)
     # WEGFan 只补充链接和基础信息，不把未收录到任一金榜的图当作可选项。
     ranked = [entry for entry in ranked if entry.source != 'weg' or
               index.related(entry, 'gb') or index.related(entry, 'gist')]

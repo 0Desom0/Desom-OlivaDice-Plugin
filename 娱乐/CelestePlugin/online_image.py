@@ -81,11 +81,19 @@ def _load_berry_source(icon_path: str) -> Image.Image | None:
     return None
 
 
-def _paste_berry(canvas: Image.Image, icon_path: str, x: int, y: int, width: int, height: int) -> bool:
+@lru_cache(maxsize=16)
+def _load_berry_resized(icon_path: str, width: int, height: int) -> Image.Image | None:
+    """按目标尺寸缓存缩放后的金草莓图标，避免每张卡片重复 resize。"""
     src = _load_berry_source(icon_path)
     if src is None:
+        return None
+    return src.resize((width, height), Image.Resampling.NEAREST)
+
+
+def _paste_berry(canvas: Image.Image, icon_path: str, x: int, y: int, width: int, height: int) -> bool:
+    resized = _load_berry_resized(icon_path, width, height)
+    if resized is None:
         return False
-    resized = src.resize((width, height), Image.Resampling.NEAREST)
     canvas.paste(resized, (x, y), resized)
     return True
 
@@ -173,7 +181,8 @@ def render_online_png(
     list_h = row_count * ROW_H
     total_h = LIST_TOP + list_h + FOOTER_H
 
-    img = Image.new('RGBA', (WIDTH, total_h), BG_MAIN)
+    # 画布本身不透明，使用 RGB 减少 25% 像素缓冲与 PNG 编码开销。
+    img = Image.new('RGB', (WIDTH, total_h), BG_MAIN)
     draw = ImageDraw.Draw(img)
 
     font_title_top = _load_font(26, bold=True)

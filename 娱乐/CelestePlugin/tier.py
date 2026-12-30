@@ -17,6 +17,8 @@ TIER_TO_OLD = {tier: old for old, tier in OLD_TO_TIER.items()}
 _OLD_CASEFOLD = {old.casefold(): tier for old, tier in OLD_TO_TIER.items()}
 _NEGATIVE_GROUP = ('ol', 'om', 'oh')
 _SPECIAL = {'undetermined': '未定档', 'untiered': '无意义', 'trivial': '无意义'}
+_NEGATIVE_TIER_RE = re.compile(r'(ol|om|oh)t-([1-9][0-9]*)')
+_NUMERIC_TIER_RE = re.compile(r't?-?[0-9]+')
 
 
 def old_to_tier(old):
@@ -38,11 +40,11 @@ def old_to_tier(old):
         return text
     if text in _OLD_CASEFOLD:
         return _OLD_CASEFOLD[text]
-    negative = re.fullmatch(r'(ol|om|oh)t-([1-9][0-9]*)', text)
+    negative = _NEGATIVE_TIER_RE.fullmatch(text)
     try:
         if negative:
             return 21 + 3 * (int(negative[2]) - 1) + _NEGATIVE_GROUP.index(negative[1])
-        if re.fullmatch(r't?-?[0-9]+', text):
+        if _NUMERIC_TIER_RE.fullmatch(text):
             value = int(text.removeprefix('t'))
             if value < 0:
                 return 'undetermined'

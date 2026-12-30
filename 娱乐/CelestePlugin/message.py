@@ -6,6 +6,7 @@ import re
 import threading
 import time
 import uuid
+import weakref
 from typing import Any
 
 from . import config
@@ -19,8 +20,26 @@ from . import utils
 
 selection_session_dict: dict[str, dict[str, Any]] = {}
 selection_lock = threading.RLock()
+_MAX_SELECTION_SESSIONS = 200
+_MAX_SELECTION_RESULTS = 500
+_warm_state_lock = threading.Lock()
+_prewarm_done_event = threading.Event()
 prewarm_started = False
 golden_warm_started = False
+
+_endless_locks_guard = threading.Lock()
+_endless_user_locks: weakref.WeakValueDictionary[str, utils._PathLock] = weakref.WeakValueDictionary()
+
+
+def _get_endless_user_lock(plugin_event) -> utils._PathLock:
+    """按用户哈希串行化无尽挑战状态变更，防止双击按钮并发写覆盖存档。"""
+    user_key = utils.get_user_hash_from_event(plugin_event)
+    with _endless_locks_guard:
+        lock = _endless_user_locks.get(user_key)
+        if lock is None:
+            lock = utils._PathLock()
+            _endless_user_locks[user_key] = lock
+        return lock
 
 
 subcommand_alias_dict = {
@@ -144,55 +163,73 @@ endless_action_alias_dict = {
 def start_prewarm_thread(Proc) -> None:
     """插件加载时检查一次 WEGFan 本地索引：有就只补增量，没有才全量构建。"""
     global prewarm_started
-    if prewarm_started:
-        return
-    prewarm_started = True
+    with _warm_state_lock:
+        if prewarm_started:
+            return
+        prewarm_started = True
 
     def worker():
-        warm_result = function.warm_index()
-        if not warm_result.get('ok'):
-            utils.error_log(Proc, f'WEGFan 本地索引不可用：{warm_result.get("error", "未知错误")}')
-        elif warm_result.get('error'):
-            utils.info_log(
-                Proc,
-                f'WEGFan 本地索引 {warm_result["count"]:,} 条（{warm_result["mode"]}，新增 {warm_result["added"]}），'
-                f'本次增量有问题：{warm_result["error"]}',
-            )
-        else:
-            utils.info_log(
-                Proc,
-                f'WEGFan 本地索引就绪：{warm_result["count"]:,} 条'
-                f'（{warm_result["mode"]}，新增 {warm_result["added"]}）。',
-            )
+        try:
+            warm_result = function.warm_index()
+            if not warm_result.get('ok'):
+                utils.error_log(Proc, f'WEGFan 本地索引不可用：{warm_result.get("error", "未知错误")}')
+            elif warm_result.get('error'):
+                utils.info_log(
+                    Proc,
+                    f'WEGFan 本地索引 {warm_result["count"]:,} 条（{warm_result["mode"]}，新增 {warm_result["added"]}），'
+                    f'本次增量有问题：{warm_result["error"]}',
+                )
+            else:
+                utils.info_log(
+                    Proc,
+                    f'WEGFan 本地索引就绪：{warm_result["count"]:,} 条'
+                    f'（{warm_result["mode"]}，新增 {warm_result["added"]}）。',
+                )
+        finally:
+            _prewarm_done_event.set()
 
     threading.Thread(target=worker, name='CelestePluginPrewarm', daemon=True).start()
 
 
 def handle_init(plugin_event, Proc) -> None:
+    utils.reset_stop_event()
+    _prewarm_done_event.clear()
     utils.ensure_runtime_storage_by_event(plugin_event)
     start_prewarm_thread(Proc)
-    golden_clients.schedule_refresh()
     start_golden_warm_thread(Proc)
     utils.info_log(Proc, 'CelestePlugin init 完成。')
 
 
 def start_golden_warm_thread(Proc) -> None:
-    """金榜快照落盘后先把索引建好，避免重载后第一条命令卡在读盘+建索引。"""
+    """金榜快照落盘后先把索引建好，与 WEGFan 预热错峰单飞加载，避免启动并发重复读盘。"""
     global golden_warm_started
-    if golden_warm_started:
-        return
-    golden_warm_started = True
+    with _warm_state_lock:
+        if golden_warm_started:
+            return
+        golden_warm_started = True
 
     def worker():
-        # 第一次读已落盘的快照；30 秒后再建一次，把刚刷新回来的数据合并进去。
-        for delay in (0, 30):
-            if delay:
-                time.sleep(delay)
-            try:
-                index = golden.get_index()
-                utils.info_log(Proc, f'金榜索引就绪：{len(index.entries):,} 条')
-            except Exception as exc:
-                utils.error_log(Proc, f'金榜索引预热失败：{type(exc).__name__}')
+        # 等待 WEGFan 预热最多 2 秒（优先读完 12MB 索引），再顺序加载金榜本地快照并触发后台刷新。
+        if prewarm_started and not _prewarm_done_event.is_set():
+            _prewarm_done_event.wait(2.0)
+        if utils.is_stopping():
+            return
+        try:
+            index = golden.get_index()
+            utils.info_log(Proc, f'金榜索引就绪：{len(index.entries):,} 条')
+        except Exception as exc:
+            utils.error_log(Proc, f'金榜索引预热失败：{type(exc).__name__}')
+        if utils.is_stopping():
+            return
+        golden_clients.schedule_refresh()
+        # 30 秒后再建一次（可被 save() 立即唤醒退出），把刚刷新回来的数据合并进去。
+        if utils.wait_stop_event(30):
+            return
+        try:
+            index = golden.get_index()
+            utils.info_log(Proc, f'金榜索引就绪：{len(index.entries):,} 条')
+        except Exception as exc:
+            utils.error_log(Proc, f'金榜索引预热失败：{type(exc).__name__}')
 
     threading.Thread(target=worker, name='CelestePluginGoldenWarm', daemon=True).start()
 
@@ -212,22 +249,32 @@ def handle_group_message(plugin_event, Proc) -> None:
 def handle_heartbeat(plugin_event, Proc) -> None:
     clear_expired_selection_sessions()
     function.maybe_schedule_incremental()
+    function.maybe_prune_short_caches()
     golden_clients.schedule_refresh()
 
 
 def handle_save(plugin_event, Proc) -> None:
+    """卸载/重载时广播停止信号，清理会话、线程池、HTTP 连接池并重置预热标志。"""
+    global prewarm_started, golden_warm_started
+    utils.signal_stop_event()
+    _prewarm_done_event.set()
     with selection_lock:
         selection_session_dict.clear()
+    with _warm_state_lock:
+        prewarm_started = False
+        golden_warm_started = False
+    utils.shutdown_cover_pool()
+    function.close_http_session()
 
 
-def process_button_data(plugin_event, button_data: str) -> bool:
+def process_button_data(plugin_event, button_data: str, *, bot_config: dict[str, Any] | None = None) -> bool:
     """分发 QQ 回调事件携带的 clst:<action>:<arg>。"""
     button_data = utils.safe_str(button_data).strip()
     if not button_data.startswith('clst:'):
         return False
     if not utils.check_core_group_enable(plugin_event):
         return False
-    if utils.is_group_disabled(plugin_event):
+    if utils.is_group_disabled(plugin_event, bot_config=bot_config):
         return False
     parts = button_data.split(':', 2)
     action = parts[1] if len(parts) > 1 else ''
@@ -303,46 +350,59 @@ def process_button_data(plugin_event, button_data: str) -> bool:
         if not session:
             utils.reply_message(plugin_event, '这次选择已经过期，请重新搜索。')
             return True
-        page_size = max(1, int(session.get('page_size', 8)))
-        page_count = max(1, (len(session.get('results', [])) + page_size - 1) // page_size)
-        current_page = min(max(0, int(session.get('page_index', 0))), page_count - 1)
-        if argument == 'next':
-            if current_page >= page_count - 1:
-                utils.reply_message(plugin_event, '已经是最后一页了。')
-                return True
-            session['page_index'] = current_page + 1
-        elif argument == 'prev':
-            if current_page <= 0:
-                utils.reply_message(plugin_event, '已经是第一页了。')
-                return True
-            session['page_index'] = current_page - 1
-        elif argument == 'jump':
-            session['await_page'] = True
-            session['updated_at'] = time.time()
-            utils.reply_message(plugin_event, f'请输入页码 1 至 {page_count}。')
+        reply_hint = ''
+        with selection_lock:
+            page_size = max(1, int(session.get('page_size', 8)))
+            page_count = max(1, (len(session.get('results', [])) + page_size - 1) // page_size)
+            current_page = min(max(0, int(session.get('page_index', 0))), page_count - 1)
+            if argument == 'next':
+                if current_page >= page_count - 1:
+                    reply_hint = '已经是最后一页了。'
+                else:
+                    session['page_index'] = current_page + 1
+                    session['updated_at'] = time.time()
+            elif argument == 'prev':
+                if current_page <= 0:
+                    reply_hint = '已经是第一页了。'
+                else:
+                    session['page_index'] = current_page - 1
+                    session['updated_at'] = time.time()
+            elif argument == 'jump':
+                session['await_page'] = True
+                session['updated_at'] = time.time()
+                reply_hint = f'请输入页码 1 至 {page_count}。'
+        if reply_hint:
+            utils.reply_message(plugin_event, reply_hint)
             return True
         send_selection_page(plugin_event, session)
         return True
     if action == 'sel':
-        session = get_selection_session(plugin_event)
-        if not session:
-            utils.reply_message(plugin_event, '这次选择已经过期，请重新搜索。')
-            return True
-        if session.get('golden_mode'):
-            utils.reply_message(plugin_event, '这个序号已经失效，请重新选择。')
-            return True
         try:
             index = int(argument)
         except Exception:
             return True
-        results = session.get('results', [])
-        if index < 0 or index >= len(results):
-            utils.reply_message(plugin_event, '这个序号已经失效，请重新搜索。')
-            return True
-        selected_item = results[index]
+        error_text = ''
+        selected_item = None
         with selection_lock:
-            selection_session_dict.pop(build_selection_key(plugin_event), None)
-        reply_detail(plugin_event, selected_item)
+            _clear_expired_selection_sessions_locked(time.time())
+            session_key = build_selection_key(plugin_event)
+            session = selection_session_dict.get(session_key)
+            if not session:
+                error_text = '这次选择已经过期，请重新搜索。'
+            elif session.get('golden_mode'):
+                error_text = '这个序号已经失效，请重新选择。'
+            else:
+                results = session.get('results', [])
+                if index < 0 or index >= len(results):
+                    error_text = '这个序号已经失效，请重新搜索。'
+                else:
+                    selected_item = results[index]
+                    selection_session_dict.pop(session_key, None)
+        if error_text:
+            utils.reply_message(plugin_event, error_text)
+            return True
+        if selected_item is not None:
+            reply_detail(plugin_event, selected_item)
         return True
     return False
 
@@ -357,9 +417,10 @@ def handle_button_click(plugin_event, Proc) -> None:
     if not utils.load_global_config().get('global_enable_switch', True):
         return
     raw_bot_hash = utils.get_bot_hash_from_event(plugin_event)
-    if not utils.load_bot_config(raw_bot_hash).get('bot_enable_switch', True):
+    bot_config = utils.load_bot_config(raw_bot_hash)
+    if not bot_config.get('bot_enable_switch', True):
         return
-    process_button_data(plugin_event, button_data)
+    process_button_data(plugin_event, button_data, bot_config=bot_config)
 
 
 def build_selection_key(plugin_event) -> str:
@@ -372,16 +433,21 @@ def build_selection_key(plugin_event) -> str:
     return f'{linked_hash}|private|{user_id}'
 
 
+def _clear_expired_selection_sessions_locked(current_time: float) -> None:
+    """在持有 selection_lock 时清理已过期选择会话。"""
+    expired_keys = []
+    for session_key, session in selection_session_dict.items():
+        timeout_seconds = float(session.get('timeout_seconds', 300))
+        if current_time - float(session.get('updated_at', 0)) > timeout_seconds:
+            expired_keys.append(session_key)
+    for session_key in expired_keys:
+        selection_session_dict.pop(session_key, None)
+
+
 def clear_expired_selection_sessions() -> None:
     current_time = time.time()
     with selection_lock:
-        expired_keys = []
-        for session_key, session in selection_session_dict.items():
-            timeout_seconds = float(session.get('timeout_seconds', 300))
-            if current_time - float(session.get('updated_at', 0)) > timeout_seconds:
-                expired_keys.append(session_key)
-        for session_key in expired_keys:
-            selection_session_dict.pop(session_key, None)
+        _clear_expired_selection_sessions_locked(current_time)
 
 
 def save_selection_session(
@@ -393,8 +459,10 @@ def save_selection_session(
     notice: str = '',
 ) -> dict[str, Any]:
     global_config = utils.load_global_config()
+    now = time.time()
+    capped_results = list(results[:_MAX_SELECTION_RESULTS])
     session = {
-        'results': results,
+        'results': capped_results,
         'total_count': total_count,
         'title': title,
         'partial': partial,
@@ -402,37 +470,54 @@ def save_selection_session(
         'page_index': 0,
         'page_size': max(1, int(global_config.get('result_page_size', 8))),
         'timeout_seconds': max(30, int(global_config.get('selection_timeout_seconds', 300))),
-        'updated_at': time.time(),
+        'updated_at': now,
     }
+    session_key = build_selection_key(plugin_event)
     with selection_lock:
-        selection_session_dict[build_selection_key(plugin_event)] = session
+        _clear_expired_selection_sessions_locked(now)
+        selection_session_dict[session_key] = session
+        if len(selection_session_dict) > _MAX_SELECTION_SESSIONS:
+            overflow = len(selection_session_dict) - _MAX_SELECTION_SESSIONS
+            stale_keys = sorted(
+                selection_session_dict,
+                key=lambda key: float((selection_session_dict.get(key) or {}).get('updated_at', 0) or 0),
+            )[:overflow]
+            for stale_key in stale_keys:
+                if stale_key != session_key:
+                    selection_session_dict.pop(stale_key, None)
     return session
 
 
 def get_selection_session(plugin_event) -> dict[str, Any] | None:
-    clear_expired_selection_sessions()
+    now = time.time()
     with selection_lock:
+        _clear_expired_selection_sessions_locked(now)
         return selection_session_dict.get(build_selection_key(plugin_event))
 
 
 def render_selection_page(session: dict[str, Any]) -> str:
-    session['updated_at'] = time.time()
-    results = session.get('results', [])
-    page_size = max(1, int(session.get('page_size', 8)))
-    page_count = max(1, (len(results) + page_size - 1) // page_size)
-    page_index = min(max(0, int(session.get('page_index', 0))), page_count - 1)
-    session['page_index'] = page_index
+    with selection_lock:
+        session['updated_at'] = time.time()
+        results = list(session.get('results', []))
+        page_size = max(1, int(session.get('page_size', 8)))
+        page_count = max(1, (len(results) + page_size - 1) // page_size)
+        page_index = min(max(0, int(session.get('page_index', 0))), page_count - 1)
+        session['page_index'] = page_index
+        title = session.get('title', 'Celeste Mod 搜索')
+        total_count = session.get('total_count', len(results))
+        partial = bool(session.get('partial'))
+        notice = session.get('notice', '')
     start_index = page_index * page_size
     page_items = results[start_index : start_index + page_size]
 
     lines = [
-        f'【{session.get("title", "Celeste Mod 搜索")}】',
-        f'第 {page_index + 1}/{page_count} 页，共匹配 {session.get("total_count", len(results))} 项',
+        f'【{title}】',
+        f'第 {page_index + 1}/{page_count} 页，共匹配 {total_count} 项',
     ]
-    if session.get('partial'):
+    if partial:
         lines.append('提示：WEGFan 不提供自由标签，本次按子分类、标题与简介关键词匹配，结果可能不完整。')
-    if session.get('notice'):
-        lines.append(f'提示：{session["notice"]}')
+    if notice:
+        lines.append(f'提示：{notice}')
     for offset, item in enumerate(page_items):
         lines.append(function.format_list_item(item, start_index + offset + 1))
     lines.append('直接发送本页序号查看详情；发送“下一页”“上一页”“跳页3”翻页，或发送“结束”退出选择。')
@@ -503,18 +588,26 @@ def send_help(plugin_event, topic: str = '') -> None:
 
 
 def send_selection_page(plugin_event, session: dict[str, Any]) -> None:
-    session['updated_at'] = time.time()
-    if session.get('golden_mode'):
+    with selection_lock:
+        session['updated_at'] = time.time()
+        golden_mode = session.get('golden_mode')
+        title = utils.safe_str(session.get('title'), 'Celeste Mod 搜索')
+        results = list(session.get('results', []))
+        page_index = int(session.get('page_index', 0))
+        page_size = max(1, int(session.get('page_size', 8)))
+        total_count = int(session.get('total_count', len(results)))
+        notice = utils.safe_str(session.get('notice'))
+    if golden_mode:
         send_golden_selection_page(plugin_event, session)
         return
     if utils.can_send_markdown(plugin_event):
         text, keyboard = render.render_list(
-            utils.safe_str(session.get('title'), 'Celeste Mod 搜索'),
-            session.get('results', []),
-            int(session.get('page_index', 0)),
-            max(1, int(session.get('page_size', 8))),
-            int(session.get('total_count', len(session.get('results', [])))),
-            utils.safe_str(session.get('notice')),
+            title,
+            results,
+            page_index,
+            page_size,
+            total_count,
+            notice,
         )
         if utils.reply_markdown(plugin_event, text, keyboard):
             return
@@ -563,7 +656,8 @@ def send_golden_candidates(plugin_event, mode, entries):
     items = [{'name': entry.name, 'author': entry.author, 'campaign': entry.campaign, 'entry': entry}
              for entry in entries]
     session = save_selection_session(plugin_event, items, len(items), '匹配到多张地图')
-    session.update(golden_mode=mode, golden_token=uuid.uuid4().hex[:12], page_size=5)
+    with selection_lock:
+        session.update(golden_mode=mode, golden_token=uuid.uuid4().hex[:12], page_size=5)
     send_selection_page(plugin_event, session)
 
 
@@ -620,53 +714,66 @@ def handle_selection_input(plugin_event, message_text: str) -> bool:
         utils.reply_message(plugin_event, '已结束本次 Celeste Mod 选择。')
         return True
 
-    page_size = max(1, int(session.get('page_size', 8)))
-    results = session.get('results', [])
-    page_count = max(1, (len(results) + page_size - 1) // page_size)
-    if session.get('await_page') and text.isdigit():
-        session.pop('await_page', None)
-        page_number = int(text)
-        if page_number < 1 or page_number > page_count:
-            utils.reply_message(plugin_event, f'页码范围为 1 至 {page_count}，请重新发送页码。')
-            session['await_page'] = True
-            return True
-        session['page_index'] = page_number - 1
-        send_selection_page(plugin_event, session)
-        return True
-    if text in ['下一页', '下页', 'next', 'down']:
-        session['page_index'] = min(page_count - 1, int(session.get('page_index', 0)) + 1)
-        send_selection_page(plugin_event, session)
-        return True
-    if text in ['上一页', '上页', 'prev', 'previous', 'up']:
-        session['page_index'] = max(0, int(session.get('page_index', 0)) - 1)
-        send_selection_page(plugin_event, session)
-        return True
-
-    page_match = re.fullmatch(r'(?:跳页|第|page)\s*(\d+)\s*(?:页)?', text)
-    if page_match:
-        page_number = int(page_match.group(1))
-        if page_number < 1 or page_number > page_count:
-            utils.reply_message(plugin_event, f'页码范围为 1 至 {page_count}。')
-            return True
-        session['page_index'] = page_number - 1
-        send_selection_page(plugin_event, session)
-        return True
-
-    if not text.isdigit():
-        return False
-    session['updated_at'] = time.time()
-    selected_index = int(text) - 1
-    page_index = int(session.get('page_index', 0))
-    current_start = page_index * page_size
-    current_end = min(len(results), current_start + page_size)
-    if selected_index < current_start or selected_index >= current_end:
-        utils.reply_message(plugin_event, f'请输入本页序号 {current_start + 1} 至 {current_end}。')
-        return True
-    selected_item = results[selected_index]
+    action_kind = ''
+    reply_hint = ''
+    selected_item = None
     with selection_lock:
-        selection_session_dict.pop(build_selection_key(plugin_event), None)
-    reply_detail(plugin_event, selected_item)
-    return True
+        page_size = max(1, int(session.get('page_size', 8)))
+        results = session.get('results', [])
+        page_count = max(1, (len(results) + page_size - 1) // page_size)
+        if session.get('await_page') and text.isdigit():
+            session.pop('await_page', None)
+            page_number = int(text)
+            if page_number < 1 or page_number > page_count:
+                session['await_page'] = True
+                reply_hint = f'页码范围为 1 至 {page_count}，请重新发送页码。'
+            else:
+                session['page_index'] = page_number - 1
+                session['updated_at'] = time.time()
+                action_kind = 'page'
+        elif text in ['下一页', '下页', 'next', 'down']:
+            session['page_index'] = min(page_count - 1, int(session.get('page_index', 0)) + 1)
+            session['updated_at'] = time.time()
+            action_kind = 'page'
+        elif text in ['上一页', '上页', 'prev', 'previous', 'up']:
+            session['page_index'] = max(0, int(session.get('page_index', 0)) - 1)
+            session['updated_at'] = time.time()
+            action_kind = 'page'
+        else:
+            page_match = re.fullmatch(r'(?:跳页|第|page)\s*(\d+)\s*(?:页)?', text)
+            if page_match:
+                page_number = int(page_match.group(1))
+                if page_number < 1 or page_number > page_count:
+                    reply_hint = f'页码范围为 1 至 {page_count}。'
+                else:
+                    session['page_index'] = page_number - 1
+                    session['updated_at'] = time.time()
+                    action_kind = 'page'
+            elif text.isdigit():
+                session['updated_at'] = time.time()
+                selected_index = int(text) - 1
+                page_index = int(session.get('page_index', 0))
+                current_start = page_index * page_size
+                current_end = min(len(results), current_start + page_size)
+                if selected_index < current_start or selected_index >= current_end:
+                    reply_hint = f'请输入本页序号 {current_start + 1} 至 {current_end}。'
+                else:
+                    selected_item = results[selected_index]
+                    selection_session_dict.pop(build_selection_key(plugin_event), None)
+                    action_kind = 'select'
+            else:
+                return False
+
+    if reply_hint:
+        utils.reply_message(plugin_event, reply_hint)
+        return True
+    if action_kind == 'page':
+        send_selection_page(plugin_event, session)
+        return True
+    if action_kind == 'select' and selected_item is not None:
+        reply_detail(plugin_event, selected_item)
+        return True
+    return False
 
 
 # 英文池名同时是常见英文单词，`.clst old times` 应该当标题搜索而不是「老图池 + 参数 times」。
@@ -751,18 +858,23 @@ def handle_page_turn(plugin_event, direction: int) -> None:
     if not session:
         utils.reply_message(plugin_event, '当前没有可翻页的列表，请先搜索。')
         return
-    page_size = max(1, int(session.get('page_size', 8)))
-    page_count = max(1, (len(session.get('results', [])) + page_size - 1) // page_size)
-    current_page = min(max(0, int(session.get('page_index', 0))), page_count - 1)
-    target_page = current_page + (1 if direction > 0 else -1)
-    if target_page < 0:
-        utils.reply_message(plugin_event, '已经是第一页了。')
+    reply_hint = ''
+    with selection_lock:
+        page_size = max(1, int(session.get('page_size', 8)))
+        page_count = max(1, (len(session.get('results', [])) + page_size - 1) // page_size)
+        current_page = min(max(0, int(session.get('page_index', 0))), page_count - 1)
+        target_page = current_page + (1 if direction > 0 else -1)
+        if target_page < 0:
+            reply_hint = '已经是第一页了。'
+        elif target_page > page_count - 1:
+            reply_hint = '已经是最后一页了。'
+        else:
+            session['page_index'] = target_page
+            session.pop('await_page', None)
+            session['updated_at'] = time.time()
+    if reply_hint:
+        utils.reply_message(plugin_event, reply_hint)
         return
-    if target_page > page_count - 1:
-        utils.reply_message(plugin_event, '已经是最后一页了。')
-        return
-    session['page_index'] = target_page
-    session.pop('await_page', None)
     send_selection_page(plugin_event, session)
 
 
@@ -772,23 +884,28 @@ def handle_jump(plugin_event, argument: str) -> None:
     if not session:
         utils.reply_message(plugin_event, '当前没有可翻页的列表，请先搜索。')
         return
-    page_size = max(1, int(session.get('page_size', 8)))
-    page_count = max(1, (len(session.get('results', [])) + page_size - 1) // page_size)
     text = utils.safe_str(argument).strip()
-    if not text:
-        session['await_page'] = True
-        session['updated_at'] = time.time()
-        utils.reply_message(plugin_event, f'请输入页码 1 至 {page_count}。')
+    reply_hint = ''
+    with selection_lock:
+        page_size = max(1, int(session.get('page_size', 8)))
+        page_count = max(1, (len(session.get('results', [])) + page_size - 1) // page_size)
+        if not text:
+            session['await_page'] = True
+            session['updated_at'] = time.time()
+            reply_hint = f'请输入页码 1 至 {page_count}。'
+        elif not text.isdigit():
+            reply_hint = f'页码应为 1 至 {page_count} 的数字。'
+        else:
+            page_number = int(text)
+            if page_number < 1 or page_number > page_count:
+                reply_hint = f'页码范围为 1 至 {page_count}。'
+            else:
+                session['page_index'] = page_number - 1
+                session.pop('await_page', None)
+                session['updated_at'] = time.time()
+    if reply_hint:
+        utils.reply_message(plugin_event, reply_hint)
         return
-    if not text.isdigit():
-        utils.reply_message(plugin_event, f'页码应为 1 至 {page_count} 的数字。')
-        return
-    page_number = int(text)
-    if page_number < 1 or page_number > page_count:
-        utils.reply_message(plugin_event, f'页码范围为 1 至 {page_count}。')
-        return
-    session['page_index'] = page_number - 1
-    session.pop('await_page', None)
     send_selection_page(plugin_event, session)
 
 
@@ -948,7 +1065,7 @@ def load_endless_state(plugin_event) -> dict[str, Any]:
 
 
 def save_endless_state(plugin_event, state: dict[str, Any]) -> bool:
-    return utils.save_json_file(get_endless_file_path(plugin_event), state)
+    return utils.save_json_file(get_endless_file_path(plugin_event), state, compact=True)
 
 
 def load_endless_record(plugin_event) -> dict[str, Any]:
@@ -1081,122 +1198,122 @@ def handle_endless(plugin_event, argument: str) -> None:
         send_endless_record(plugin_event)
         return
 
-    if action == 'start':
-        existing_state = load_endless_state(plugin_event)
-        if existing_state.get('status') in ['active', 'pending']:
-            utils.reply_message(plugin_event, '当前已有进行中的挑战；请先使用“.clst无尽 结束”，避免覆盖进度。')
-            return
-        if existing_state.get('status') == 'failed':
-            if not record_endless_score(plugin_event, existing_state, 'replaced'):
+    with _get_endless_user_lock(plugin_event):
+        if action == 'start':
+            existing_state = load_endless_state(plugin_event)
+            if existing_state.get('status') in ['active', 'pending']:
+                utils.reply_message(plugin_event, '当前已有进行中的挑战；请先使用“.clst无尽 结束”，避免覆盖进度。')
                 return
-        initial_skips = 1
-        if action_argument.strip():
-            if not re.fullmatch(r'\d+', action_argument.strip()):
-                utils.reply_message(plugin_event, '初始跳过次数应为 0 至 10 的整数。')
+            if existing_state.get('status') == 'failed':
+                if not record_endless_score(plugin_event, existing_state, 'replaced'):
+                    return
+            initial_skips = 1
+            if action_argument.strip():
+                if not re.fullmatch(r'\d+', action_argument.strip()):
+                    utils.reply_message(plugin_event, '初始跳过次数应为 0 至 10 的整数。')
+                    return
+                initial_skips = int(action_argument.strip())
+            if initial_skips < 0 or initial_skips > 10:
+                utils.reply_message(plugin_event, '初始跳过次数应为 0 至 10。')
                 return
-            initial_skips = int(action_argument.strip())
-        if initial_skips < 0 or initial_skips > 10:
-            utils.reply_message(plugin_event, '初始跳过次数应为 0 至 10。')
+            random_map_result = function.get_random_map(include_cover_mirror=True)
+            if not random_map_result.get('ok'):
+                utils.reply_message(plugin_event, f'开始失败：{random_map_result.get("error", "无法抽取地图")}')
+                return
+            state = function.new_endless_state(initial_skips, random_map_result['data'])
+            if not persist_endless_state(plugin_event, state):
+                return
+            send_endless_state(plugin_event, state, notice='新的 Celeste Endless 已开始。')
             return
-        random_map_result = function.get_random_map(include_cover_mirror=True)
-        if not random_map_result.get('ok'):
-            utils.reply_message(plugin_event, f'开始失败：{random_map_result.get("error", "无法抽取地图")}')
-            return
-        state = function.new_endless_state(initial_skips, random_map_result['data'])
-        if not persist_endless_state(plugin_event, state):
-            return
-        send_endless_state(plugin_event, state, notice='新的 Celeste Endless 已开始。')
-        return
 
-    state = load_endless_state(plugin_event)
-    if not state:
-        utils.reply_message(plugin_event, '当前没有无尽挑战，请使用“.clst无尽 开始”。')
-        return
+        state = load_endless_state(plugin_event)
+        if not state:
+            utils.reply_message(plugin_event, '当前没有无尽挑战，请使用“.clst无尽 开始”。')
+            return
 
-    if action == 'status':
-        send_endless_state(plugin_event, state)
-        return
-    if action == 'continue':
-        if state.get('status') != 'pending':
-            utils.reply_message(plugin_event, '当前没有等待抽取的下一张地图。')
+        if action == 'status':
+            send_endless_state(plugin_event, state)
             return
-        random_map_result = function.get_random_map(include_cover_mirror=True)
-        if not random_map_result.get('ok'):
-            utils.reply_message(plugin_event, f'仍未能抽取下一图：{random_map_result.get("error", "未知错误")}')
+        if action == 'continue':
+            if state.get('status') != 'pending':
+                utils.reply_message(plugin_event, '当前没有等待抽取的下一张地图。')
+                return
+            random_map_result = function.get_random_map(include_cover_mirror=True)
+            if not random_map_result.get('ok'):
+                utils.reply_message(plugin_event, f'仍未能抽取下一图：{random_map_result.get("error", "未知错误")}')
+                return
+            state['current_map'] = function.compact_endless_map(random_map_result['data'])
+            state['status'] = 'active'
+            state['updated_at'] = int(time.time())
+            if not persist_endless_state(plugin_event, state):
+                return
+            send_endless_state(plugin_event, state, notice='已成功抽取下一图。')
             return
-        state['current_map'] = function.compact_endless_map(random_map_result['data'])
-        state['status'] = 'active'
-        state['updated_at'] = int(time.time())
-        if not persist_endless_state(plugin_event, state):
+        if action == 'detail':
+            current_map = state.get('current_map', {})
+            if not current_map:
+                utils.reply_message(plugin_event, '当前无尽挑战没有地图信息。')
+                return
+            reply_detail(plugin_event, current_map, show_endless=True)
             return
-        send_endless_state(plugin_event, state, notice='已成功抽取下一图。')
-        return
-    if action == 'detail':
-        current_map = state.get('current_map', {})
-        if not current_map:
-            utils.reply_message(plugin_event, '当前无尽挑战没有地图信息。')
+        if action == 'end':
+            if not record_endless_score(plugin_event, state, 'ended'):
+                return
+            score = int(state.get('clears', 0) or 0)
+            delete_endless_state(plugin_event)
+            utils.reply_message(plugin_event, f'本次 Celeste Endless 已结束并记录，最终分数：{score}。')
             return
-        reply_detail(plugin_event, current_map, show_endless=True)
-        return
-    if action == 'end':
-        if not record_endless_score(plugin_event, state, 'ended'):
-            return
-        score = int(state.get('clears', 0) or 0)
-        delete_endless_state(plugin_event)
-        utils.reply_message(plugin_event, f'本次 Celeste Endless 已结束并记录，最终分数：{score}。')
-        return
 
-    if action == 'reroll':
-        random_map_result = function.get_random_map(include_cover_mirror=True)
-        if not random_map_result.get('ok'):
-            utils.reply_message(plugin_event, f'操作未执行：{random_map_result.get("error", "无法抽取下一图")}')
+        if action == 'reroll':
+            random_map_result = function.get_random_map(include_cover_mirror=True)
+            if not random_map_result.get('ok'):
+                utils.reply_message(plugin_event, f'操作未执行：{random_map_result.get("error", "无法抽取下一图")}')
+                return
+            try:
+                new_state = function.transition_endless(state, action, next_map=random_map_result['data'])
+            except ValueError as exception_object:
+                utils.reply_message(plugin_event, utils.safe_str(exception_object))
+                return
+            if not persist_endless_state(plugin_event, new_state):
+                return
+            send_endless_state(plugin_event, new_state, notice='已将当前地图标记为坏图并免费重抽。')
             return
+
         try:
-            new_state = function.transition_endless(state, action, next_map=random_map_result['data'])
+            new_state = function.transition_endless(state, action)
         except ValueError as exception_object:
             utils.reply_message(plugin_event, utils.safe_str(exception_object))
             return
+
+        if action == 'undo' and state.get('score_recorded'):
+            if not remove_recorded_endless_score(plugin_event, state):
+                return
+        if new_state.get('status') == 'failed':
+            record_result = 'give_up' if action == 'give_up' else 'failed'
+            if not record_endless_score(plugin_event, new_state, record_result):
+                return
+
+        # 正常流转 pending -> active 时先抽下一图再一次落盘，减少一次多余 JSON 写盘；抽图失败仍落盘 pending。
+        if new_state.get('status') == 'pending':
+            random_map_result = function.get_random_map(include_cover_mirror=True)
+            if random_map_result.get('ok'):
+                new_state['current_map'] = function.compact_endless_map(random_map_result['data'])
+                new_state['status'] = 'active'
+                new_state['updated_at'] = int(time.time())
         if not persist_endless_state(plugin_event, new_state):
             return
-        send_endless_state(plugin_event, new_state, notice='已将当前地图标记为坏图并免费重抽。')
-        return
-
-    try:
-        new_state = function.transition_endless(state, action)
-    except ValueError as exception_object:
-        utils.reply_message(plugin_event, utils.safe_str(exception_object))
-        return
-
-    if action == 'undo' and state.get('score_recorded'):
-        if not remove_recorded_endless_score(plugin_event, state):
-            return
-    if new_state.get('status') == 'failed':
-        record_result = 'give_up' if action == 'give_up' else 'failed'
-        if not record_endless_score(plugin_event, new_state, record_result):
-            return
-    if not persist_endless_state(plugin_event, new_state):
-        return
-
-    if new_state.get('status') == 'pending':
-        random_map_result = function.get_random_map(include_cover_mirror=True)
-        if random_map_result.get('ok'):
-            new_state['current_map'] = function.compact_endless_map(random_map_result['data'])
-            new_state['status'] = 'active'
-            new_state['updated_at'] = int(time.time())
-            if not persist_endless_state(plugin_event, new_state):
-                return
-    action_message_dict = {
-        'clear': '已记录普通通关，分数 +1。',
-        'full_clear': '已记录全收集，分数 +1、跳过次数 +1。',
-        'skip': '已执行跳过。' if state.get('skips', 0) > 0 else '没有可用跳过次数，本局挑战失败。',
-        'undo': '已撤销上一步操作。',
-        'give_up': '已放弃本局挑战。',
-    }
-    send_endless_state(
-        plugin_event,
-        new_state,
-        notice=action_message_dict.get(action, '操作完成。'),
-    )
+        action_message_dict = {
+            'clear': '已记录普通通关，分数 +1。',
+            'full_clear': '已记录全收集，分数 +1、跳过次数 +1。',
+            'skip': '已执行跳过。' if state.get('skips', 0) > 0 else '没有可用跳过次数，本局挑战失败。',
+            'undo': '已撤销上一步操作。',
+            'give_up': '已放弃本局挑战。',
+        }
+        send_endless_state(
+            plugin_event,
+            new_state,
+            notice=action_message_dict.get(action, '操作完成。'),
+        )
 
 
 def dispatch_clst_command(plugin_event, command_argument: str) -> None:
@@ -1266,11 +1383,7 @@ def dispatch_clst_command(plugin_event, command_argument: str) -> None:
 
 @utils.log_exception('handle_message')
 def handle_message(plugin_event, Proc) -> None:
-    """消息入口：群开关管理命令优先，其余命令受当前群独立开关控制。"""
-    raw_bot_hash = utils.ensure_runtime_storage_by_event(plugin_event)
-    if not utils.check_core_group_enable(plugin_event):
-        return
-
+    """消息入口：先做纯内存快筛，非本插件命令且无活跃选择会话时零读盘直接返回。"""
     original_text = utils.get_message_text_from_event(plugin_event)
     cleaned_text = utils.strip_reply_segment(original_text)
     at_items, remaining_after_at = utils.parse_at_segments(cleaned_text)
@@ -1278,6 +1391,33 @@ def handle_message(plugin_event, Proc) -> None:
         return
 
     prefix, _remaining = utils.parse_prefix(remaining_after_at, config.allowed_prefix_list)
+    root_command: dict[str, Any]
+    if prefix:
+        root_command = utils.parse_command(
+            remaining_after_at,
+            prefix_list=config.allowed_prefix_list,
+            command_name=config.root_command_name,
+        )
+        if not root_command.get('is_command'):
+            return
+    else:
+        with selection_lock:
+            if not selection_session_dict:
+                return
+            session_key = build_selection_key(plugin_event)
+            active_session = selection_session_dict.get(session_key)
+            if active_session is None:
+                return
+            timeout_seconds = float(active_session.get('timeout_seconds', 300))
+            if time.time() - float(active_session.get('updated_at', 0)) > timeout_seconds:
+                selection_session_dict.pop(session_key, None)
+                return
+        root_command = {'is_command': False, 'prefix': '', 'command_name': '', 'command_argument': ''}
+
+    raw_bot_hash = utils.ensure_runtime_storage_by_event(plugin_event)
+    if not utils.check_core_group_enable(plugin_event):
+        return
+
     global_config = utils.load_global_config()
     bot_config = utils.load_bot_config(raw_bot_hash)
     if not global_config.get('global_enable_switch', True):
@@ -1285,12 +1425,7 @@ def handle_message(plugin_event, Proc) -> None:
     if not bot_config.get('bot_enable_switch', True):
         return
 
-    root_command = utils.parse_command(
-        remaining_after_at,
-        prefix_list=config.allowed_prefix_list,
-        command_name=config.root_command_name,
-    )
-    if utils.is_group_disabled(plugin_event):
+    if utils.is_group_disabled(plugin_event, bot_config=bot_config):
         if root_command.get('is_command'):
             subcommand, _sub_argument = parse_subcommand(root_command.get('command_argument', ''))
             if subcommand in ['plugin_status', 'plugin_on', 'plugin_off']:

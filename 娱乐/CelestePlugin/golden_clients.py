@@ -27,7 +27,13 @@ _RSC_LIMIT = 8 * 1024 * 1024
 _RSC_LOG_INTERVAL = 5 * _MINUTE
 
 _cache_lock = threading.Lock()
-_memory_cache = OrderedDict()
+# 7 份全量目录快照独立存放，永不被单图/玩家等短期查询的 LRU 淘汰。
+_bulk_cache = {}
+_ephemeral_cache = OrderedDict()
+# 保留 _memory_cache 别名供旧测试 patch；短期查询统一写入此处。
+_memory_cache = _ephemeral_cache
+_bulk_locks_guard = threading.Lock()
+_bulk_load_locks = {}
 _refresh_lock = threading.Lock()
 _refresh_retry_at = {}
 _next_refresh_check = 0.0
@@ -71,8 +77,38 @@ def _read_disk(key):
     return entry
 
 
-def _write_disk(key, data):
-    return utils.save_json_file(_cache_path(key), {'saved_at': time.time(), 'data': data})
+def _reset_cache():
+    """清空全量快照缓存与短期查询缓存（供测试与重载清理使用）。"""
+    global _next_refresh_check
+    with _cache_lock:
+        _bulk_cache.clear()
+        _ephemeral_cache.clear()
+        if _memory_cache is not _ephemeral_cache:
+            _memory_cache.clear()
+    _refresh_retry_at.clear()
+    _next_refresh_check = 0.0
+
+
+def _get_bulk_lock(key):
+    with _bulk_locks_guard:
+        lock = _bulk_load_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _bulk_load_locks[key] = lock
+        return lock
+
+
+def _disk_stamp(path):
+    norm_path = utils._normalize_lock_path(path)
+    stat_stamp = utils._file_stat_stamp(path)
+    if stat_stamp is None:
+        return (norm_path, None, None)
+    return (norm_path, stat_stamp[0], stat_stamp[1])
+
+
+def _write_disk(key, data, *, saved_at=None):
+    timestamp = time.time() if saved_at is None else saved_at
+    return utils.save_json_file(_cache_path(key), {'saved_at': timestamp, 'data': data}, compact=True)
 
 
 def _memory_get(key):
@@ -89,7 +125,7 @@ def _memory_put(key, saved_at, data):
 
 
 def _memory_store(key, entry):
-    # 调用者持有 _cache_lock。
+    # 调用者持有 _cache_lock；仅存放短期查询，与 _bulk_cache 完全隔离。
     _memory_cache[key] = entry
     _memory_cache.move_to_end(key)
     if key[0] in ('cnhist_map', 'cnhist_player', 'cnhist_user', 'hisy_map', 'hisy_player'):
@@ -267,9 +303,13 @@ def _cnhist_request(path, *, params=(), base=_CNHIST, attempts=1, matches=None):
     result = (0, None)
     url = _url(base, path, params)
     for _ in range(attempts):
+        if utils.is_stopping():
+            break
         if not _cnhist_lock.acquire(timeout=max(0, deadline - time.monotonic())):
             break
         try:
+            if utils.is_stopping():
+                break
             now = time.monotonic()
             ready_at = max(now, _cnhist_retry_at)
             if _last_cnhist_request is not None:
@@ -278,7 +318,7 @@ def _cnhist_request(path, *, params=(), base=_CNHIST, attempts=1, matches=None):
                 break
             if now < ready_at:
                 time.sleep(ready_at - now)
-            if time.monotonic() >= deadline:
+            if utils.is_stopping() or time.monotonic() >= deadline:
                 break
             result = _json(url, dict)
             _last_cnhist_request = time.monotonic()
@@ -367,6 +407,8 @@ def _complete_cnhist_pages(slug):
     runs = list(data['runs'])
     path = f'/maps/{_path_component(slug)}'
     for page in range(2, pages + 1):
+        if utils.is_stopping():
+            return
         _, response = _cnhist_request(path, params={'page': page})
         if response is None:
             return
@@ -390,7 +432,9 @@ def _cnhist_pages_worker():
     global _cnhist_pages_active
     while True:
         with _cnhist_pages_lock:
-            if not _cnhist_pages_pending:
+            if utils.is_stopping() or not _cnhist_pages_pending:
+                if utils.is_stopping():
+                    _cnhist_pages_pending.clear()
                 _cnhist_pages_active = False
                 return
             slug = next(iter(_cnhist_pages_pending))
@@ -400,7 +444,7 @@ def _cnhist_pages_worker():
             _log(f'CNHist 通关分页查询失败：{type(exc).__name__}')
         finally:
             with _cnhist_pages_lock:
-                del _cnhist_pages_pending[slug]
+                _cnhist_pages_pending.pop(slug, None)
 
 
 def _flight_models(content):
@@ -602,25 +646,46 @@ def _gist_snapshot(raw):
 
 
 def _bulk_entry(key):
-    cache_key = (key,)
-    entry = _memory_get(cache_key)
-    if entry is not None:
-        return entry
-    disk = _read_disk(key)
-    if disk is None:
-        return None
-    data = _gist_snapshot(disk['data']) if key == 'cngist_catalog' else disk['data']
-    if data is None:
-        return None
-    # 后台可能在磁盘读取/投影期间发布了更新；旧文件不能覆盖新快照。
+    path = _cache_path(key)
+    stamp = _disk_stamp(path)
     with _cache_lock:
-        entry = _memory_cache.get(cache_key)
-        if entry is None:
-            entry = (disk['saved_at'], data)
-            _memory_store(cache_key, entry)
-        else:
-            _memory_cache.move_to_end(cache_key)
-        return entry
+        cached = _bulk_cache.get(key)
+        if cached is not None:
+            cached_stamp, saved_at, data = cached
+            if cached_stamp == stamp:
+                return (saved_at, data)
+            # 上次后台落盘失败仅保留了内存快照，且磁盘仍无文件时继续复用。
+            if cached_stamp[0] == stamp[0] and cached_stamp[1] is None and stamp[1] is None:
+                return (saved_at, data)
+    if stamp[1] is None:
+        with _cache_lock:
+            cached = _bulk_cache.get(key)
+            if cached is not None and cached[0][1] is not None:
+                _bulk_cache.pop(key, None)
+        return None
+    # 同 key 单飞读盘与投影，避免多线程启动/并发查询同时解析 4~7MB JSON。
+    with _get_bulk_lock(key):
+        stamp = _disk_stamp(path)
+        with _cache_lock:
+            cached = _bulk_cache.get(key)
+            if cached is not None and cached[0] == stamp:
+                return (cached[1], cached[2])
+        if stamp[1] is None:
+            return None
+        disk = _read_disk(key)
+        if disk is None:
+            return None
+        data = _gist_snapshot(disk['data']) if key == 'cngist_catalog' else disk['data']
+        if data is None:
+            return None
+        final_stamp = _disk_stamp(path)
+        # 后台可能在磁盘读取/投影期间发布了更新；旧文件不能覆盖新快照。
+        with _cache_lock:
+            existing = _bulk_cache.get(key)
+            if existing is not None and existing[0] == final_stamp and existing[1] >= disk['saved_at']:
+                return (existing[1], existing[2])
+            _bulk_cache[key] = (final_stamp, disk['saved_at'], data)
+            return (disk['saved_at'], data)
 
 
 def _bulk_data(key, cache_only):
@@ -686,6 +751,8 @@ def _refresh_cnhist_maps():
 
 
 def _refresh_one(key, ttl, fetch):
+    if utils.is_stopping():
+        return
     entry = _bulk_entry(key)
     if _is_fresh(entry, ttl) or time.monotonic() < _refresh_retry_at.get(key, 0):
         return
@@ -694,9 +761,16 @@ def _refresh_one(key, ttl, fetch):
     if published is None:
         _refresh_retry_at[key] = time.monotonic() + 5 * _MINUTE
         return
-    if not _write_disk(key, data):
+    # cngist_catalog 落盘时直接写投影后的精简结构，兼容读取旧版全字段磁盘缓存。
+    disk_data = published.catalog if key == 'cngist_catalog' else data
+    saved_at = time.time()
+    path = _cache_path(key)
+    disk_ok = _write_disk(key, disk_data, saved_at=saved_at)
+    if not disk_ok:
         _log(f'金榜缓存 {key} 落盘失败；当前进程继续使用内存快照')
-    _memory_put((key,), time.time(), published)
+    stamp = _disk_stamp(path) if disk_ok else (utils._normalize_lock_path(path), None, None)
+    with _cache_lock:
+        _bulk_cache[key] = (stamp, saved_at, published)
     _refresh_retry_at.pop(key, None)
 
 
@@ -717,9 +791,12 @@ def _refresh_worker():
             ('cnhist_maps', 30 * _MINUTE, _refresh_cnhist_maps),
         )
         for key, ttl, fetch in jobs:
+            if utils.is_stopping():
+                return
             _refresh_one(key, ttl, fetch)
-        tier_colors()
-        goldenberry_icon_path()
+        if not utils.is_stopping():
+            tier_colors()
+            goldenberry_icon_path()
     finally:
         _next_refresh_check = time.monotonic() + _MINUTE
         _refresh_lock.release()
@@ -727,7 +804,7 @@ def _refresh_worker():
 
 def schedule_refresh():
     """在 init / 心跳启动一次过期快照刷新；并发心跳不会重复启动。"""
-    if time.monotonic() < _next_refresh_check:
+    if utils.is_stopping() or time.monotonic() < _next_refresh_check:
         return
     if not _refresh_lock.acquire(blocking=False):
         return
@@ -840,38 +917,56 @@ def _fetch_cngist_tier_colors():
     return colors
 
 
-def tier_colors(needed_keys=()):
-    """获取 Tier 难度色：已固定在本地的直接复用，缺失时才从网站在线补齐并固定。"""
+_FALLBACK_TIER_KEYS = frozenset(_FALLBACK_TIER_COLORS.keys())
+
+
+def tier_colors(needed_keys=(), *, allow_network=True):
+    """获取 Tier 难度色：已固定或属于内置兜底键（如 undetermined/trivial）时直接复用。
+
+    allow_network=False 时前台渲染绝不阻塞抓站，若有未知新 Tier 则转交后台异步补齐。
+    """
     global _tier_color_cache, _tier_color_retry_at
     required = {str(key).strip().lower() for key in needed_keys if str(key).strip()}
+    schedule_missing = None
     with _tier_color_lock:
         if _tier_color_cache is None:
             _tier_color_cache = _read_pinned_tier_colors()
         pinned = _tier_color_cache
-        missing = (not pinned) or bool(required - pinned.keys())
-        if missing and time.monotonic() >= _tier_color_retry_at:
-            fetched = _fetch_cngist_tier_colors()
-            added = False
-            for key, color in fetched.items():
-                if key not in pinned:
-                    pinned[key] = color
-                    added = True
-            if added:
-                _write_pinned_tier_colors(pinned)
-                _tier_color_retry_at = 0.0
+        # 内置兜底色已覆盖 undetermined/trivial 及 t1~t22，避免 cngist CSS 缺少特例键时陷入每 5 分钟抓站循环。
+        missing_keys = required - pinned.keys() - _FALLBACK_TIER_KEYS
+        needs_fetch = (not pinned) or bool(missing_keys)
+        if needs_fetch and time.monotonic() >= _tier_color_retry_at:
+            if allow_network:
+                fetched = _fetch_cngist_tier_colors()
+                added = False
+                for key, color in fetched.items():
+                    if key not in pinned:
+                        pinned[key] = color
+                        added = True
+                if added:
+                    _write_pinned_tier_colors(pinned)
+                    _tier_color_retry_at = 0.0
+                else:
+                    _tier_color_retry_at = time.monotonic() + 5 * _MINUTE
             else:
-                _tier_color_retry_at = time.monotonic() + 5 * _MINUTE
+                schedule_missing = tuple(sorted(missing_keys))
         result = dict(_FALLBACK_TIER_COLORS)
         result.update(pinned)
-        return result
+    if schedule_missing is not None:
+        _schedule_target(('tier_colors',), lambda: tier_colors(schedule_missing, allow_network=True))
+    return result
 
 
-def goldenberry_icon_path():
-    """在线获取金草莓像素图标并固定到插件数据目录。"""
+def goldenberry_icon_path(*, allow_network=True):
+    """在线获取金草莓像素图标并固定到插件数据目录；allow_network=False 时转后台异步拉取。"""
     global _berry_icon_retry_at
     path = os.path.join(config.plugin_data_dir, 'goldenberry.png')
     if os.path.isfile(path) and os.path.getsize(path) > 0:
         return path
+    if not allow_network:
+        if time.monotonic() >= _berry_icon_retry_at:
+            _schedule_target(('goldenberry_icon',), goldenberry_icon_path)
+        return ''
     with _berry_icon_lock:
         if os.path.isfile(path) and os.path.getsize(path) > 0:
             return path
@@ -880,9 +975,9 @@ def goldenberry_icon_path():
         response = _http('https://goldberries.net/icons/goldenberry-8x.png', timeout=_TIMEOUT)
         content = response.get('content', b'')
         if response.get('status') == 200 and response.get('ok') and isinstance(content, (bytes, bytearray)) and content.startswith(b'\x89PNG\r\n\x1a\n'):
+            temp = utils._make_temp_path(path)
             try:
                 utils.ensure_folder(os.path.dirname(path))
-                temp = path + '.tmp'
                 with open(temp, 'wb') as handle:
                     handle.write(content)
                 os.replace(temp, path)
@@ -890,5 +985,11 @@ def goldenberry_icon_path():
                 return path
             except OSError:
                 pass
+            finally:
+                if os.path.exists(temp):
+                    try:
+                        os.remove(temp)
+                    except OSError:
+                        pass
         _berry_icon_retry_at = time.monotonic() + 5 * _MINUTE
         return ''

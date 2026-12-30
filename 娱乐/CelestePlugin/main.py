@@ -10,6 +10,8 @@ class Event(object):
 
     def init(plugin_event, Proc):
         utils.set_runtime_proc(Proc)
+        # 先执行插件目录初始化与旧版数据迁移，避免 handle_init 提前建目录导致迁移被跳过。
+        utils.initialize_plugin(Proc)
         message.handle_init(plugin_event, Proc)
 
     def init_after(plugin_event, Proc):

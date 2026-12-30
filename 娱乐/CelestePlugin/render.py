@@ -1083,8 +1083,9 @@ def render_online_image(
         str(player.get('tier_key') or 'undetermined').strip().lower()
         for player in players
     }
-    colors = golden_clients.tier_colors(needed)
-    berry_path = golden_clients.goldenberry_icon_path()
+    # 前台渲染仅使用本地固定色/内置兜底色与已缓存图标，避免阻塞等待抓站。
+    colors = golden_clients.tier_colors(needed, allow_network=False)
+    berry_path = golden_clients.goldenberry_icon_path(allow_network=False)
     try:
         return online_image.render_online_png(
             players,

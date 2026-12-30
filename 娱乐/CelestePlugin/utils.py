@@ -11,9 +11,12 @@ import threading
 import time
 import traceback
 import urllib.request
+import uuid
+import weakref
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
 from functools import wraps
-from typing import Any, Iterable
+from typing import Any
 
 from . import config
 
@@ -27,17 +30,118 @@ except Exception:
     has_oliva_dice_core = False
 
 
+# 保留全局 file_lock 导出以兼容旧调用方；内部文件读写统一走按规范化路径细分的锁。
 file_lock = threading.RLock()
 runtime_proc = None
 reply_segment_pattern = re.compile(r'^\[(?:OP|CQ):reply(?:,[^\]]*)?\]', re.IGNORECASE)
 at_segment_pattern = re.compile(r'^\[(?:OP|CQ):at,(?P<params>[^\]]*)\]', re.IGNORECASE)
 
+
+class _PathLock:
+    """支持弱引用的可重入锁包装，便于按文件路径建锁且在空闲后自动回收。"""
+
+    __slots__ = ('_lock', '__weakref__')
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+
+    def __enter__(self):
+        return self._lock.__enter__()
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return self._lock.__exit__(exc_type, exc_val, exc_tb)
+
+    def acquire(self, *args, **kwargs):
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self) -> None:
+        self._lock.release()
+
+
+_path_locks_guard = threading.Lock()
+_path_locks: weakref.WeakValueDictionary[str, _PathLock] = weakref.WeakValueDictionary()
+
+_config_cache_lock = threading.Lock()
+_global_config_cache: dict[str, tuple[tuple[int, int] | None, dict[str, Any]]] = {}
+_bot_config_cache: dict[str, tuple[tuple[int, int] | None, dict[str, Any]]] = {}
+
+_init_dirs_lock = threading.Lock()
+_initialized_bot_dirs: set[tuple[str, str]] = set()
+
+_stop_event = threading.Event()
+
 _COVER_WORKERS = 3
 _COVER_TIMEOUT = 8
 _COVER_BATCH_TIMEOUT = 12
 _COVER_MAX_BYTES = 10 * 1024 * 1024
-_cover_pool = ThreadPoolExecutor(max_workers=_COVER_WORKERS, thread_name_prefix='CelesteCover')
+_cover_pool_lock = threading.Lock()
+_cover_pool: ThreadPoolExecutor | None = None
 _cover_write_lock = threading.Lock()
+
+
+def reset_stop_event() -> None:
+    """插件初始化时重置停止信号。"""
+    _stop_event.clear()
+
+
+def signal_stop_event() -> None:
+    """插件卸载/保存时广播停止信号，尽快唤醒后台等待线程。"""
+    _stop_event.set()
+
+
+def is_stopping() -> bool:
+    return _stop_event.is_set()
+
+
+def wait_stop_event(timeout: float) -> bool:
+    return _stop_event.wait(timeout)
+
+
+def _get_cover_pool() -> ThreadPoolExecutor:
+    """按需延迟创建封面下载线程池，支持 save() 关闭后重载重建。"""
+    global _cover_pool
+    with _cover_pool_lock:
+        if _cover_pool is None:
+            _cover_pool = ThreadPoolExecutor(max_workers=_COVER_WORKERS, thread_name_prefix='CelesteCover')
+        return _cover_pool
+
+
+def shutdown_cover_pool() -> None:
+    """关闭并清空封面下载线程池，防止重载时遗留后台工作线程。"""
+    global _cover_pool
+    with _cover_pool_lock:
+        pool = _cover_pool
+        _cover_pool = None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _normalize_lock_path(file_path: str) -> str:
+    return os.path.normcase(os.path.abspath(safe_str(file_path)))
+
+
+def _get_path_lock(file_path: str) -> _PathLock:
+    """按规范化路径获取独立可重入锁，避免不相关文件之间互相阻塞。"""
+    key = _normalize_lock_path(file_path)
+    with _path_locks_guard:
+        lock = _path_locks.get(key)
+        if lock is None:
+            lock = _PathLock()
+            _path_locks[key] = lock
+        return lock
+
+
+def _make_temp_path(file_path: str) -> str:
+    """构造进程/线程/随机串唯一的临时文件名，避免并发原子替换撞名。"""
+    return f'{file_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp'
+
+
+def _file_stat_stamp(file_path: str) -> tuple[int, int] | None:
+    try:
+        stat_result = os.stat(file_path)
+        return (stat_result.st_mtime_ns, stat_result.st_size)
+    except OSError:
+        return None
 
 
 def safe_str(value: Any, default_value: str = '') -> str:
@@ -69,7 +173,8 @@ def merge_dict_with_default(source: Any, default: dict[str, Any]) -> dict[str, A
 
 def ensure_folder(folder_path: str) -> str:
     """确保目录存在。"""
-    os.makedirs(folder_path, exist_ok=True)
+    if folder_path and not os.path.isdir(folder_path):
+        os.makedirs(folder_path, exist_ok=True)
     return folder_path
 
 
@@ -77,7 +182,7 @@ def read_json_file(file_path: str, default_value: Any) -> Any:
     """读取 JSON，失败时返回默认值。"""
     if not os.path.exists(file_path):
         return deep_copy_default(default_value)
-    with file_lock:
+    with _get_path_lock(file_path):
         try:
             with open(file_path, encoding='utf-8') as file_object:
                 return json.load(file_object)
@@ -85,25 +190,36 @@ def read_json_file(file_path: str, default_value: Any) -> Any:
             return deep_copy_default(default_value)
 
 
-def save_json_file(file_path: str, data: Any) -> bool:
-    """保存 JSON。"""
-    with file_lock:
+def save_json_file(file_path: str, data: Any, *, compact: bool = False) -> bool:
+    """原子保存 JSON；compact=True 时采用紧凑格式以减少大缓存体积与写盘耗时。"""
+    with _get_path_lock(file_path):
+        temporary_path = _make_temp_path(file_path)
         try:
-            ensure_folder(os.path.dirname(file_path))
-            temporary_path = f'{file_path}.tmp'
+            folder = os.path.dirname(file_path)
+            if folder:
+                ensure_folder(folder)
             with open(temporary_path, 'w', encoding='utf-8') as file_object:
-                json.dump(data, file_object, ensure_ascii=False, indent=2)
+                if compact:
+                    json.dump(data, file_object, ensure_ascii=False, separators=(',', ':'))
+                else:
+                    json.dump(data, file_object, ensure_ascii=False, indent=2)
             os.replace(temporary_path, file_path)
             return True
         except Exception:
             return False
+        finally:
+            if os.path.exists(temporary_path):
+                try:
+                    os.remove(temporary_path)
+                except OSError:
+                    pass
 
 
 def read_text_file(file_path: str, default_value: str = '') -> str:
     """读取 UTF-8 文本。"""
     if not os.path.exists(file_path):
         return default_value
-    with file_lock:
+    with _get_path_lock(file_path):
         try:
             with open(file_path, encoding='utf-8') as file_object:
                 return file_object.read()
@@ -112,17 +228,25 @@ def read_text_file(file_path: str, default_value: str = '') -> str:
 
 
 def save_text_file(file_path: str, content: str) -> bool:
-    """保存 UTF-8 文本。"""
-    with file_lock:
+    """原子保存 UTF-8 文本。"""
+    with _get_path_lock(file_path):
+        temporary_path = _make_temp_path(file_path)
         try:
-            ensure_folder(os.path.dirname(file_path))
-            temporary_path = f'{file_path}.tmp'
+            folder = os.path.dirname(file_path)
+            if folder:
+                ensure_folder(folder)
             with open(temporary_path, 'w', encoding='utf-8') as file_object:
                 file_object.write(content)
             os.replace(temporary_path, file_path)
             return True
         except Exception:
             return False
+        finally:
+            if os.path.exists(temporary_path):
+                try:
+                    os.remove(temporary_path)
+                except OSError:
+                    pass
 
 
 def set_runtime_proc(Proc) -> None:
@@ -338,35 +462,81 @@ def get_user_storage_dir(plugin_event) -> str:
 
 
 def load_global_config() -> dict[str, Any]:
-    data = read_json_file(get_global_config_file_path(), config.default_global_config)
-    return merge_dict_with_default(data, config.default_global_config)
+    file_path = get_global_config_file_path()
+    norm_path = _normalize_lock_path(file_path)
+    stamp = _file_stat_stamp(file_path)
+    with _config_cache_lock:
+        cached = _global_config_cache.get(norm_path)
+        if cached is not None and cached[0] == stamp:
+            return copy.deepcopy(cached[1])
+    raw_data = read_json_file(file_path, config.default_global_config) if stamp is not None else {}
+    merged = merge_dict_with_default(raw_data, config.default_global_config)
+    with _config_cache_lock:
+        _global_config_cache[norm_path] = (stamp, copy.deepcopy(merged))
+    return merged
 
 
 def save_global_config(data: dict[str, Any]) -> bool:
-    return save_json_file(
-        get_global_config_file_path(),
-        merge_dict_with_default(data, config.default_global_config),
-    )
+    file_path = get_global_config_file_path()
+    merged = merge_dict_with_default(data, config.default_global_config)
+    ok = save_json_file(file_path, merged)
+    norm_path = _normalize_lock_path(file_path)
+    with _config_cache_lock:
+        if ok:
+            _global_config_cache[norm_path] = (_file_stat_stamp(file_path), copy.deepcopy(merged))
+        else:
+            _global_config_cache.pop(norm_path, None)
+    return ok
 
 
 def load_bot_config(bot_hash: Any) -> dict[str, Any]:
-    data = read_json_file(get_bot_config_file_path(bot_hash), config.default_bot_config)
-    return merge_dict_with_default(data, config.default_bot_config)
+    file_path = get_bot_config_file_path(bot_hash)
+    norm_path = _normalize_lock_path(file_path)
+    stamp = _file_stat_stamp(file_path)
+    with _config_cache_lock:
+        cached = _bot_config_cache.get(norm_path)
+        if cached is not None and cached[0] == stamp:
+            return copy.deepcopy(cached[1])
+    raw_data = read_json_file(file_path, config.default_bot_config) if stamp is not None else {}
+    merged = merge_dict_with_default(raw_data, config.default_bot_config)
+    with _config_cache_lock:
+        _bot_config_cache[norm_path] = (stamp, copy.deepcopy(merged))
+    return merged
 
 
 def save_bot_config(bot_hash: Any, data: dict[str, Any]) -> bool:
-    return save_json_file(
-        get_bot_config_file_path(bot_hash),
-        merge_dict_with_default(data, config.default_bot_config),
-    )
+    file_path = get_bot_config_file_path(bot_hash)
+    merged = merge_dict_with_default(data, config.default_bot_config)
+    ok = save_json_file(file_path, merged)
+    norm_path = _normalize_lock_path(file_path)
+    with _config_cache_lock:
+        if ok:
+            _bot_config_cache[norm_path] = (_file_stat_stamp(file_path), copy.deepcopy(merged))
+        else:
+            _bot_config_cache.pop(norm_path, None)
+    return ok
 
 
 def initialize_bot_storage(bot_hash: Any) -> None:
-    """初始化原始 bot 配置和群链存储。"""
+    """初始化原始 bot 配置和群链存储；已初始化路径缓存在内存中，目录缺失时自动重建。"""
+    raw_hash = safe_str(bot_hash, 'default')
+    linked_hash = get_linked_bot_hash(bot_hash)
+    bot_root = os.path.join(config.plugin_data_dir, raw_hash)
+    storage_dir = os.path.join(config.plugin_data_dir, linked_hash, config.storage_folder_name)
+    cache_key = (_normalize_lock_path(bot_root), _normalize_lock_path(storage_dir))
+    with _init_dirs_lock:
+        already_init = cache_key in _initialized_bot_dirs
+    if already_init:
+        if os.path.isdir(bot_root) and os.path.isdir(storage_dir):
+            return
+        with _init_dirs_lock:
+            _initialized_bot_dirs.discard(cache_key)
     get_bot_root_dir(bot_hash)
     get_storage_dir(bot_hash)
     if not os.path.exists(get_bot_config_file_path(bot_hash)):
         save_bot_config(bot_hash, config.default_bot_config)
+    with _init_dirs_lock:
+        _initialized_bot_dirs.add(cache_key)
 
 
 def migrate_legacy_data_dir(Proc) -> None:
@@ -563,9 +733,10 @@ def get_group_switch_key(plugin_event) -> str:
     return get_hag_id_from_event(plugin_event) or get_group_id_from_event(plugin_event)
 
 
-def get_disabled_group_list(bot_hash: Any) -> list[str]:
+def get_disabled_group_list(bot_hash: Any, bot_config: dict[str, Any] | None = None) -> list[str]:
     """读取当前 Bot 的 CelestePlugin 群级禁用列表。"""
-    raw_list = load_bot_config(bot_hash).get('disabled_group_list', [])
+    config_data = bot_config if isinstance(bot_config, dict) else load_bot_config(bot_hash)
+    raw_list = config_data.get('disabled_group_list', [])
     if not isinstance(raw_list, list):
         return []
     result = []
@@ -588,13 +759,13 @@ def set_disabled_group_list(bot_hash: Any, group_key_list: Iterable[str]) -> boo
     return save_bot_config(bot_hash, bot_config)
 
 
-def is_group_disabled(plugin_event) -> bool:
+def is_group_disabled(plugin_event, bot_config: dict[str, Any] | None = None) -> bool:
     """检查当前群是否单独关闭了 CelestePlugin。"""
     group_key = get_group_switch_key(plugin_event)
     if not group_key:
         return False
     bot_hash = get_bot_hash_from_event(plugin_event)
-    return group_key in get_disabled_group_list(bot_hash)
+    return group_key in get_disabled_group_list(bot_hash, bot_config=bot_config)
 
 
 def set_group_disabled(plugin_event, disabled: bool) -> bool:
@@ -663,11 +834,12 @@ def save_online_image(image_bytes: bytes, max_files: int = 20) -> str:
     if not image_bytes:
         return ''
     folder = os.path.join('data', 'images', 'CelestePlugin', 'online')
+    temp_path = ''
     try:
         os.makedirs(folder, exist_ok=True)
-        filename = f'online_{int(time.time() * 1000)}_{threading.get_ident()}.png'
+        filename = f'online_{int(time.time() * 1000)}_{threading.get_ident()}_{uuid.uuid4().hex[:6]}.png'
         path = os.path.join(folder, filename)
-        temp_path = path + '.tmp'
+        temp_path = _make_temp_path(path)
         with open(temp_path, 'wb') as handle:
             handle.write(image_bytes)
         os.replace(temp_path, path)
@@ -690,6 +862,12 @@ def save_online_image(image_bytes: bytes, max_files: int = 20) -> str:
         return f'CelestePlugin/online/{filename}'
     except OSError:
         return ''
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 
 
 def build_reply_quote_segment(plugin_event) -> str:
@@ -859,14 +1037,17 @@ def _store_cover(folder: str, digest: str, data: bytes | bytearray) -> str:
     name = digest + ('.png' if data.startswith(b'\x89PNG\r\n\x1a\n') else '.jpg')
     path = os.path.join(folder, name)
     # 读缓存不加锁；原子替换确保别的消息只会读到完整的图。
-    temporary = path + '.tmp'
+    temporary = _make_temp_path(path)
     try:
         with open(temporary, 'wb') as handle:
             handle.write(data)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
-            os.remove(temporary)
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
     return 'CelestePlugin/covers/' + name
 
 
@@ -891,7 +1072,7 @@ def _prepare_local_images(images: dict[str, str]) -> dict[str, str]:
             if cached:
                 paths[url] = cached
             else:
-                pending[_cover_pool.submit(_download_cover, url)] = (url, digest)
+                pending[_get_cover_pool().submit(_download_cover, url)] = (url, digest)
         elif url and not os.path.isabs(url) and '..' not in url.replace('\\', '/').split('/'):
             local_file = os.path.join('data', 'images', url)
             if os.path.isfile(local_file) and os.path.getsize(local_file) > 0:

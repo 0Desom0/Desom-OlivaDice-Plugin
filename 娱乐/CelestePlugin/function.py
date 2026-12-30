@@ -27,15 +27,55 @@ import uuid
 from typing import Any
 from zoneinfo import ZoneInfo
 
+try:
+    import requests as _requests
+    from requests.adapters import HTTPAdapter as _HTTPAdapter
+except Exception:
+    _requests = None
+    _HTTPAdapter = None
+
 from . import config
 from . import utils
 
 
 cache_lock = threading.RLock()
 index_build_lock = threading.Lock()
+_index_load_lock = threading.Lock()
+_index_write_lock = threading.Lock()
 index_memory_cache: dict[str, Any] = {}
 search_memory_cache: dict[str, dict[str, Any]] = {}
 detail_memory_cache: dict[str, dict[str, Any]] = {}
+
+_http_session_lock = threading.Lock()
+_http_session = None
+
+
+def _get_http_session():
+    """延迟创建复用连接池的 requests.Session；无 requests 时返回 None 回退 urllib。"""
+    global _http_session
+    if _requests is None or _HTTPAdapter is None:
+        return None
+    with _http_session_lock:
+        if _http_session is None:
+            session = _requests.Session()
+            adapter = _HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            session.mount('https://', adapter)
+            session.mount('http://', adapter)
+            _http_session = session
+        return _http_session
+
+
+def close_http_session() -> None:
+    """插件保存/卸载时关闭 HTTP 连接池，释放底层 socket。"""
+    global _http_session
+    with _http_session_lock:
+        session = _http_session
+        _http_session = None
+    if session is not None:
+        try:
+            session.close()
+        except Exception:
+            pass
 
 
 GAMEBANANA_SECTION_TYPES = {
@@ -84,11 +124,60 @@ def http_get(
     no_redirect: bool = False,
     timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
-    """执行 GET，并统一返回状态、响应头和字节内容。"""
-    request = urllib.request.Request(url, headers=build_headers(extra_headers), method='GET')
+    """执行 GET，并统一返回状态、响应头和字节内容（优先复用 HTTP 连接池）。"""
+    headers = build_headers(extra_headers)
+    timeout = get_timeout_seconds() if timeout_seconds is None else max(1, int(timeout_seconds))
+    session = _get_http_session()
+    if session is not None:
+        try:
+            response = session.get(
+                url,
+                headers=headers,
+                allow_redirects=not no_redirect,
+                timeout=timeout,
+            )
+            status = int(response.status_code)
+            if 200 <= status < 300:
+                return {
+                    'ok': True,
+                    'status': status,
+                    'headers': dict(response.headers),
+                    'content': response.content,
+                    'url': response.url,
+                    'error': '',
+                }
+            return {
+                'ok': status in (301, 302, 303, 304, 307, 308),
+                'status': status,
+                'headers': dict(response.headers),
+                'content': response.content,
+                'url': url,
+                'error': f'HTTP {status}',
+            }
+        except _requests.exceptions.Timeout:
+            return {'ok': False, 'status': 0, 'headers': {}, 'content': b'', 'url': url, 'error': '请求超时'}
+        except _requests.exceptions.RequestException as exception_object:
+            return {
+                'ok': False,
+                'status': 0,
+                'headers': {},
+                'content': b'',
+                'url': url,
+                'error': utils.safe_str(exception_object, '网络连接失败'),
+            }
+        except Exception as exception_object:
+            return {
+                'ok': False,
+                'status': 0,
+                'headers': {},
+                'content': b'',
+                'url': url,
+                'error': f'{type(exception_object).__name__}: {exception_object}',
+            }
+
+    request = urllib.request.Request(url, headers=headers, method='GET')
     opener = urllib.request.build_opener(NoRedirectHandler()) if no_redirect else urllib.request.build_opener()
     try:
-        timeout = get_timeout_seconds() if timeout_seconds is None else max(1, int(timeout_seconds))
         with opener.open(request, timeout=timeout) as response:
             return {
                 'ok': True,
@@ -345,22 +434,52 @@ def get_index_cache_path() -> str:
     return os.path.join(utils.get_shared_cache_dir(), f'{config.wegfan_index_cache_name}.json')
 
 
+def _index_file_stamp(cache_path: str) -> tuple[str, int, int] | None:
+    stat_stamp = utils._file_stat_stamp(cache_path)
+    if stat_stamp is None:
+        return None
+    return (utils._normalize_lock_path(cache_path), stat_stamp[0], stat_stamp[1])
+
+
 def prepare_index(payload: Any) -> dict[str, Any]:
     raw_items = payload.get('items') if isinstance(payload, dict) else []
     items = []
+    by_gamebanana_id = {}
+    map_items = []
+    mod_items = []
+    folded_name = []
+    folded_author = []
+    folded_category = []
+    folded_subcategory = []
     for raw_item in raw_items if isinstance(raw_items, list) else []:
         if not isinstance(raw_item, dict):
             continue
-        if safe_int(raw_item.get('id')) <= 0:
+        item_id = safe_int(raw_item.get('id'))
+        if item_id <= 0:
             continue
         items.append(raw_item)
-    by_gamebanana_id = {}
-    for item in items:
-        item_type = utils.safe_str(item.get('item_type'), 'Mod').casefold() or 'mod'
-        by_gamebanana_id[f'{item_type}:{safe_int(item.get("id"))}'] = item
+        item_type = utils.safe_str(raw_item.get('item_type'), 'Mod').casefold() or 'mod'
+        by_gamebanana_id[f'{item_type}:{item_id}'] = raw_item
+        category_folded = utils.safe_str(raw_item.get('category', '')).casefold()
+        if item_type == 'mod':
+            mod_items.append(raw_item)
+            if category_folded == 'maps':
+                map_items.append(raw_item)
+        folded_name.append(utils.safe_str(raw_item.get('name', '')).casefold())
+        folded_author.append(utils.safe_str(raw_item.get('author', '')).casefold())
+        folded_category.append(category_folded)
+        folded_subcategory.append(utils.safe_str(raw_item.get('subcategory', '')).casefold())
     return {
         'items': items,
         'by_gamebanana_id': by_gamebanana_id,
+        'map_items': map_items,
+        'mod_items': mod_items,
+        '_folded_fields': {
+            'name': folded_name,
+            'author': folded_author,
+            'category': folded_category,
+            'subcategory': folded_subcategory,
+        },
         'fetched_at': safe_int(payload.get('fetched_at')) if isinstance(payload, dict) else 0,
         'complete': bool(payload.get('complete', True)) if isinstance(payload, dict) else True,
         'watermark': safe_int(payload.get('watermark')) if isinstance(payload, dict) else 0,
@@ -375,12 +494,18 @@ def fetch_full_index() -> dict[str, Any]:
     max_pages = max(1, int(config.wegfan_index_max_pages))
     index_timeout = max(30, get_timeout_seconds() * 3)
     for section in config.wegfan_index_sections:
+        if utils.is_stopping():
+            break
         page = 1
         consecutive_failures = 0
         while page <= max_pages:
+            if utils.is_stopping():
+                break
             page_data = None
             last_error = ''
             for _attempt in range(3):
+                if utils.is_stopping():
+                    break
                 try:
                     page_data = wegfan_get(
                         config.wegfan_search_path,
@@ -396,7 +521,11 @@ def fetch_full_index() -> dict[str, Any]:
                 except Exception as exception_object:
                     last_error = utils.safe_str(exception_object)
                     page_data = None
+                    if utils.is_stopping():
+                        break
                     time.sleep(1.5)
+            if utils.is_stopping():
+                break
             if page_data is None:
                 error_parts.append(f'{section} 第 {page} 页：{last_error}')
                 consecutive_failures += 1
@@ -434,39 +563,63 @@ def fetch_full_index() -> dict[str, Any]:
     }
 
 
-def load_index(force_refresh: bool = False) -> dict[str, Any]:
+def load_index(force_refresh: bool = False, allow_fetch: bool = True) -> dict[str, Any]:
     """读取 WEGFan 本地索引。
 
-    有索引就立刻返回，不等网络；到点后由后台线程做水位线增量（每天最多一次全量对账）。
-    只有首次启动、索引文件缺失或 force_refresh 才同步重建。
+    有索引就立刻返回，不等网络；通过 (mtime_ns, size) 校验磁盘变化，并用单飞锁防止并发重复解析 12MB JSON。
+    allow_fetch=False 时仅读取内存/磁盘缓存，不触发全量网络构建。
     """
     current_time = time.time()
-    with cache_lock:
-        memory_index = index_memory_cache.get('data')
-    if memory_index and not force_refresh:
-        return {'ok': True, 'data': memory_index, 'error': '', 'from_cache': True}
-
     cache_path = get_index_cache_path()
-    disk_payload = utils.read_json_file(cache_path, {})
-    if not isinstance(disk_payload, dict):
-        disk_payload = {}
-    disk_has_items = bool(disk_payload.get('items'))
-    if disk_has_items and not force_refresh:
-        prepared = prepare_index(disk_payload)
+    disk_stamp = _index_file_stamp(cache_path)
+    if not force_refresh:
         with cache_lock:
-            index_memory_cache.update({'data': prepared, 'loaded_at': current_time})
-        return {
-            'ok': True,
-            'data': prepared,
-            'error': utils.safe_str(disk_payload.get('error')),
-            'from_cache': True,
-        }
+            memory_index = index_memory_cache.get('data')
+            cached_stamp = index_memory_cache.get('stamp')
+        # 测试直接注入内存缓存时 stamp 为 None，保持兼容直接复用。
+        if memory_index and (cached_stamp is None or cached_stamp == disk_stamp):
+            return {'ok': True, 'data': memory_index, 'error': '', 'from_cache': True}
+
+    disk_payload: dict[str, Any] = {}
+    disk_has_items = False
+    if not force_refresh:
+        with _index_load_lock:
+            disk_stamp = _index_file_stamp(cache_path)
+            with cache_lock:
+                memory_index = index_memory_cache.get('data')
+                cached_stamp = index_memory_cache.get('stamp')
+            if memory_index and (cached_stamp is None or cached_stamp == disk_stamp):
+                return {'ok': True, 'data': memory_index, 'error': '', 'from_cache': True}
+            if disk_stamp is not None:
+                loaded_payload = utils.read_json_file(cache_path, {})
+                if isinstance(loaded_payload, dict):
+                    disk_payload = loaded_payload
+                disk_has_items = bool(disk_payload.get('items'))
+                if disk_has_items:
+                    prepared = prepare_index(disk_payload)
+                    with cache_lock:
+                        index_memory_cache.update(
+                            {'data': prepared, 'loaded_at': time.time(), 'stamp': _index_file_stamp(cache_path)}
+                        )
+                    return {
+                        'ok': True,
+                        'data': prepared,
+                        'error': utils.safe_str(disk_payload.get('error')),
+                        'from_cache': True,
+                    }
+        if not allow_fetch:
+            return {'ok': False, 'data': None, 'error': 'WEGFan 本地索引尚未就绪', 'from_cache': False}
+    elif disk_stamp is not None:
+        loaded_payload = utils.read_json_file(cache_path, {})
+        if isinstance(loaded_payload, dict):
+            disk_payload = loaded_payload
+            disk_has_items = bool(disk_payload.get('items'))
 
     if not index_build_lock.acquire(blocking=False):
         if disk_has_items:
             prepared = prepare_index(disk_payload)
             with cache_lock:
-                index_memory_cache.update({'data': prepared, 'loaded_at': current_time})
+                index_memory_cache.update({'data': prepared, 'loaded_at': current_time, 'stamp': disk_stamp})
             return {'ok': True, 'data': prepared, 'error': 'WEGFan 索引正在重建，本次使用旧索引', 'from_cache': True}
         return {'ok': False, 'data': None, 'error': 'WEGFan 本地索引正在建立，请稍后再试', 'from_cache': False}
 
@@ -476,16 +629,19 @@ def load_index(force_refresh: bool = False) -> dict[str, Any]:
         index_build_lock.release()
 
     if fetched.get('ok'):
-        utils.save_json_file(cache_path, fetched)
-        prepared = prepare_index(fetched)
-        with cache_lock:
-            index_memory_cache.update({'data': prepared, 'loaded_at': current_time})
+        with _index_write_lock:
+            utils.save_json_file(cache_path, fetched, compact=True)
+            prepared = prepare_index(fetched)
+            with cache_lock:
+                index_memory_cache.update(
+                    {'data': prepared, 'loaded_at': time.time(), 'stamp': _index_file_stamp(cache_path)}
+                )
         return {'ok': True, 'data': prepared, 'error': fetched.get('error', ''), 'from_cache': False}
 
     if disk_has_items:
         prepared = prepare_index(disk_payload)
         with cache_lock:
-            index_memory_cache.update({'data': prepared, 'loaded_at': current_time})
+            index_memory_cache.update({'data': prepared, 'loaded_at': current_time, 'stamp': disk_stamp})
         return {
             'ok': True,
             'data': prepared,
@@ -523,6 +679,9 @@ index_refresh_state = {'last_incremental_at': 0.0, 'running': False}
 index_rebuild_lock = threading.Lock()
 index_incremental_lock = threading.Lock()
 _incremental_interval_cache = {'value': 300, 'loaded_at': 0.0}
+_rebuild_state_lock = threading.Lock()
+_last_rebuild_started_at: float | None = None
+_REBUILD_COOLDOWN_SECONDS = 1800
 
 
 def get_index_meta_path() -> str:
@@ -535,7 +694,7 @@ def load_index_meta() -> dict[str, Any]:
 
 
 def save_index_meta(meta: dict[str, Any]) -> None:
-    utils.save_json_file(get_index_meta_path(), meta)
+    utils.save_json_file(get_index_meta_path(), meta, compact=True)
 
 
 def get_incremental_interval() -> int:
@@ -554,47 +713,90 @@ def get_incremental_interval() -> int:
 def merge_index_items(records: list[dict[str, Any]], watermark: int = 0) -> int:
     """把新抓到的条目合并进内存与磁盘索引，返回新增条数。
 
-    只有确实有新增/更新时才重写索引大文件，纯水位推进走 meta 小文件。
+    先与内存索引比对；若无任何新增或 updated_at 推进，则零读盘、零写盘、零重建索引。
     """
     if not records:
         return 0
-    cache_path = get_index_cache_path()
-    payload = utils.read_json_file(cache_path, {})
-    if not isinstance(payload, dict):
-        payload = {}
-    existing = {}
-    for item in payload.get('items') or []:
-        if not isinstance(item, dict) or safe_int(item.get('id')) <= 0:
-            continue
-        existing[f'{utils.safe_str(item.get("item_type"), "Mod").casefold()}:{safe_int(item.get("id"))}'] = item
-    added = 0
-    updated = 0
-    for record in records:
-        if safe_int(record.get('id')) <= 0:
-            continue
-        key = f'{utils.safe_str(record.get("item_type"), "Mod").casefold()}:{safe_int(record.get("id"))}'
-        old_record = existing.get(key)
-        if old_record is None:
-            added += 1
-        elif safe_int(record.get('updated_at')) > safe_int(old_record.get('updated_at')):
-            updated += 1
-        existing[key] = record
-    if not added and not updated:
-        return 0
-    payload['items'] = list(existing.values())
-    payload.setdefault('fetched_at', int(time.time()))
-    payload['complete'] = bool(payload.get('complete', False))
-    new_watermark = max(safe_int(payload.get('watermark')), safe_int(watermark))
-    if not new_watermark:
-        new_watermark = max((safe_int(record.get('updated_at')) for record in records), default=0)
-    payload['watermark'] = new_watermark
-    utils.save_json_file(cache_path, payload)
-    with cache_lock:
-        index_memory_cache.update({'data': prepare_index(payload), 'loaded_at': time.time()})
-    return added
+    with _index_write_lock:
+        cache_path = get_index_cache_path()
+        disk_stamp = _index_file_stamp(cache_path)
+        with cache_lock:
+            memory_index = index_memory_cache.get('data')
+            cached_stamp = index_memory_cache.get('stamp')
+        memory_matches_disk = (
+            isinstance(memory_index, dict)
+            and isinstance(memory_index.get('by_gamebanana_id'), dict)
+            and (cached_stamp is None or cached_stamp == disk_stamp)
+        )
+        if memory_matches_disk:
+            by_gb = memory_index['by_gamebanana_id']
+            has_change = False
+            for record in records:
+                rec_id = safe_int(record.get('id'))
+                if rec_id <= 0:
+                    continue
+                key = f'{utils.safe_str(record.get("item_type"), "Mod").casefold()}:{rec_id}'
+                old_record = by_gb.get(key)
+                if old_record is None or safe_int(record.get('updated_at')) > safe_int(old_record.get('updated_at')):
+                    has_change = True
+                    break
+            if not has_change:
+                return 0
+            # 直接基于已校验一致的内存索引构建新 payload，无需重复反序列化 12MB 磁盘大文件。
+            existing = dict(by_gb)
+            payload: dict[str, Any] = {
+                'ok': True,
+                'fetched_at': safe_int(memory_index.get('fetched_at')) or int(time.time()),
+                'complete': bool(memory_index.get('complete', False)),
+                'watermark': safe_int(memory_index.get('watermark')),
+            }
+        else:
+            raw_payload = utils.read_json_file(cache_path, {})
+            payload = raw_payload if isinstance(raw_payload, dict) else {}
+            existing = {}
+            for item in payload.get('items') or []:
+                if not isinstance(item, dict) or safe_int(item.get('id')) <= 0:
+                    continue
+                existing[f'{utils.safe_str(item.get("item_type"), "Mod").casefold()}:{safe_int(item.get("id"))}'] = item
+
+        added = 0
+        updated = 0
+        for record in records:
+            rec_id = safe_int(record.get('id'))
+            if rec_id <= 0:
+                continue
+            key = f'{utils.safe_str(record.get("item_type"), "Mod").casefold()}:{rec_id}'
+            old_record = existing.get(key)
+            if old_record is None:
+                added += 1
+            elif safe_int(record.get('updated_at')) > safe_int(old_record.get('updated_at')):
+                updated += 1
+            else:
+                continue
+            existing[key] = record
+        if not added and not updated:
+            return 0
+        payload['items'] = list(existing.values())
+        payload.setdefault('fetched_at', int(time.time()))
+        payload['complete'] = bool(payload.get('complete', False))
+        new_watermark = max(safe_int(payload.get('watermark')), safe_int(watermark))
+        if not new_watermark:
+            new_watermark = max((safe_int(record.get('updated_at')) for record in records), default=0)
+        payload['watermark'] = new_watermark
+        utils.save_json_file(cache_path, payload, compact=True)
+        prepared = prepare_index(payload)
+        with cache_lock:
+            index_memory_cache.update(
+                {'data': prepared, 'loaded_at': time.time(), 'stamp': _index_file_stamp(cache_path)}
+            )
+        return added
 
 
-def refresh_index_incremental(section: str = '', min_interval_seconds: int = 60) -> dict[str, Any]:
+def refresh_index_incremental(
+    section: str = '',
+    min_interval_seconds: int = 60,
+    max_pages: int | None = None,
+) -> dict[str, Any]:
     """按水位线补增量：只抓 updateAdded 前几页里比 watermark 新的条目。"""
     current_time = time.time()
     with cache_lock:
@@ -609,15 +811,21 @@ def refresh_index_incremental(section: str = '', min_interval_seconds: int = 60)
                 default=0,
             )
     meta = load_index_meta()
-    watermark = max(watermark, safe_int(meta.get('watermark')))
+    old_meta_watermark = safe_int(meta.get('watermark'))
+    watermark = max(watermark, old_meta_watermark)
     section_list = [section] if section else list(config.wegfan_index_sections)
     page_size = max(10, int(utils.load_global_config().get('incremental_page_size', 200)))
-    max_pages = 10
+    # 单分节未命中时前台仅同步补抓 1 页，避免在 ID 不存在时阻塞多页请求。
+    effective_max_pages = max(1, int(max_pages)) if max_pages is not None else (1 if section else 10)
     records: list[dict[str, Any]] = []
     new_watermark = watermark
     error_parts = []
     for section_name in section_list:
-        for page in range(1, max_pages + 1):
+        if utils.is_stopping():
+            break
+        for page in range(1, effective_max_pages + 1):
+            if utils.is_stopping():
+                break
             try:
                 data = wegfan_get(
                     config.wegfan_search_path,
@@ -657,23 +865,26 @@ def refresh_index_incremental(section: str = '', min_interval_seconds: int = 60)
         current_index = index_memory_cache.get('data')
         if isinstance(current_index, dict):
             current_index['watermark'] = max(safe_int(current_index.get('watermark')), new_watermark)
-    meta.update({'watermark': new_watermark, 'last_incremental_at': int(current_time)})
-    save_index_meta(meta)
+    if added > 0 or new_watermark > old_meta_watermark:
+        meta.update({'watermark': new_watermark, 'last_incremental_at': int(current_time)})
+        save_index_meta(meta)
     return {'ok': True, 'added': added, 'watermark': new_watermark, 'error': '；'.join(error_parts)}
 
 
 def maybe_schedule_incremental() -> bool:
     """心跳/命令入口调用：到点才起后台增量线程，立即返回，不阻塞正在进行的查询。"""
+    if utils.is_stopping():
+        return False
     prepared = index_memory_cache.get('data')
     if not prepared or index_refresh_state.get('running'):
         return False
-    if not index_incremental_lock.acquire(blocking=False):
-        return False
-    now = time.time()
-    if now - float(index_refresh_state.get('last_incremental_at') or 0) < get_incremental_interval():
-        index_incremental_lock.release()
-        return False
-    index_refresh_state['running'] = True
+    with index_incremental_lock:
+        if index_refresh_state.get('running'):
+            return False
+        now = time.time()
+        if now - float(index_refresh_state.get('last_incremental_at') or 0) < get_incremental_interval():
+            return False
+        index_refresh_state['running'] = True
 
     def worker():
         try:
@@ -681,17 +892,30 @@ def maybe_schedule_incremental() -> bool:
         except Exception:
             pass
         finally:
-            index_refresh_state['running'] = False
-            index_incremental_lock.release()
+            with index_incremental_lock:
+                index_refresh_state['running'] = False
 
-    threading.Thread(target=worker, name='CelestePluginIndexIncremental', daemon=True).start()
+    try:
+        threading.Thread(target=worker, name='CelestePluginIndexIncremental', daemon=True).start()
+    except RuntimeError:
+        with index_incremental_lock:
+            index_refresh_state['running'] = False
+        return False
     return True
 
 
 def start_background_index_rebuild() -> None:
-    """索引未命中且补抓也没找到时，后台整份重建一次，避免阻塞当前回复。"""
-    if not index_rebuild_lock.acquire(blocking=False):
+    """索引未命中且补抓也没找到时，后台整份重建一次，避免阻塞当前回复（带 30 分钟冷却）。"""
+    global _last_rebuild_started_at
+    if utils.is_stopping():
         return
+    now = time.monotonic()
+    with _rebuild_state_lock:
+        if _last_rebuild_started_at is not None and now - _last_rebuild_started_at < _REBUILD_COOLDOWN_SECONDS:
+            return
+        if not index_rebuild_lock.acquire(blocking=False):
+            return
+        _last_rebuild_started_at = now
 
     def worker():
         try:
@@ -701,7 +925,10 @@ def start_background_index_rebuild() -> None:
         finally:
             index_rebuild_lock.release()
 
-    threading.Thread(target=worker, name='CelestePluginIndexRebuild', daemon=True).start()
+    try:
+        threading.Thread(target=worker, name='CelestePluginIndexRebuild', daemon=True).start()
+    except RuntimeError:
+        index_rebuild_lock.release()
 
 
 def warm_index() -> dict[str, Any]:
@@ -741,28 +968,43 @@ def get_short_cache_path(cache_group: str, cache_key: str) -> str:
     return os.path.join(folder, f'{digest}.json')
 
 
+_short_cache_prune_lock = threading.Lock()
+_last_short_cache_prune_at = 0.0
+_SHORT_CACHE_PRUNE_INTERVAL = 1800
+_SHORT_CACHE_MAX_FILES = 200
+
+
 def load_short_cache(
     memory_cache: dict[str, dict[str, Any]],
     cache_group: str,
     cache_key: str,
     ttl_seconds: int,
 ) -> Any:
-    """读取短期内存/磁盘缓存；返回 None 表示未命中。"""
+    """读取短期内存/磁盘缓存；返回 None 表示未命中，过期文件顺带清理。"""
     if ttl_seconds <= 0:
         return None
     current_time = time.time()
     with cache_lock:
         memory_value = memory_cache.get(cache_key)
-        if memory_value and current_time - float(memory_value.get('cached_at', 0) or 0) < ttl_seconds:
-            return copy.deepcopy(memory_value.get('data'))
+        if memory_value:
+            if current_time - float(memory_value.get('cached_at', 0) or 0) < ttl_seconds:
+                return copy.deepcopy(memory_value.get('data'))
+            memory_cache.pop(cache_key, None)
     cache_path = get_short_cache_path(cache_group, cache_key)
+    if not os.path.exists(cache_path):
+        return None
     cached_value = utils.read_json_file(cache_path, {})
-    if not isinstance(cached_value, dict):
+    if not isinstance(cached_value, dict) or not cached_value:
         return None
     if current_time - float(cached_value.get('cached_at', 0) or 0) >= ttl_seconds:
+        try:
+            os.remove(cache_path)
+        except OSError:
+            pass
         return None
     with cache_lock:
         memory_cache[cache_key] = cached_value
+        trim_memory_cache(memory_cache)
     return copy.deepcopy(cached_value.get('data'))
 
 
@@ -807,7 +1049,74 @@ def save_short_cache(
     with cache_lock:
         memory_cache[cache_key] = cache_value
         trim_memory_cache(memory_cache)
-    utils.save_json_file(get_short_cache_path(cache_group, cache_key), cache_value)
+    utils.save_json_file(get_short_cache_path(cache_group, cache_key), cache_value, compact=True)
+
+
+def prune_short_cache_dir(
+    cache_group: str,
+    ttl_seconds: int,
+    max_files: int = _SHORT_CACHE_MAX_FILES,
+    *,
+    base_dir: str | None = None,
+) -> int:
+    """清理短期磁盘缓存目录中的过期文件，并按最新 mtime 保留至多 max_files 个文件。"""
+    safe_group = re.sub(r'[^A-Za-z0-9_-]', '', cache_group) or 'short'
+    base_root = base_dir if base_dir is not None else os.path.join(config.plugin_data_dir, 'cache')
+    folder = os.path.join(base_root, safe_group)
+    if not os.path.isdir(folder):
+        return 0
+    now = time.time()
+    max_age = max(60, int(ttl_seconds))
+    kept: list[tuple[float, str]] = []
+    removed = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        if now - mtime >= max_age:
+            try:
+                os.remove(path)
+                removed += 1
+            except OSError:
+                pass
+        else:
+            kept.append((mtime, path))
+    if len(kept) > max_files:
+        kept.sort()
+        for _mtime, old_path in kept[: len(kept) - max_files]:
+            try:
+                os.remove(old_path)
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def maybe_prune_short_caches() -> int:
+    """心跳定期清理 searches/details 磁盘短期缓存，防止小文件无限堆积。"""
+    global _last_short_cache_prune_at
+    if utils.is_stopping():
+        return 0
+    now = time.monotonic()
+    with _short_cache_prune_lock:
+        if _last_short_cache_prune_at and now - _last_short_cache_prune_at < _SHORT_CACHE_PRUNE_INTERVAL:
+            return 0
+        _last_short_cache_prune_at = now
+    global_config = utils.load_global_config()
+    search_ttl = max(60, int(global_config.get('search_cache_seconds', 300)))
+    detail_ttl = max(60, int(global_config.get('detail_cache_seconds', 600)))
+    return (
+        prune_short_cache_dir('searches', search_ttl)
+        + prune_short_cache_dir('details', detail_ttl)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -868,14 +1177,41 @@ def search_local(field_names: list[str], query: str, limit: int = 10000) -> dict
     if not index_result.get('ok'):
         return {'ok': False, 'results': [], 'count': 0, 'error': index_result.get('error', 'WEGFan 索引不可用')}
 
+    prepared = index_result['data']
+    items = prepared.get('items', [])
+    folded_fields = prepared.setdefault('_folded_fields', {})
+    field_lists = []
+    for field_name in field_names:
+        cached_values = folded_fields.get(field_name)
+        if cached_values is None or len(cached_values) != len(items):
+            cached_values = [utils.safe_str(item.get(field_name, '')).casefold() for item in items]
+            folded_fields[field_name] = cached_values
+        field_lists.append(cached_values)
+
     exact_matches = []
     contains_matches = []
-    for item in index_result['data'].get('items', []):
-        values = [utils.safe_str(item.get(field_name, '')).casefold() for field_name in field_names]
-        if query_text in values:
-            exact_matches.append(dict(item))
-        elif any(query_text in value for value in values):
-            contains_matches.append(dict(item))
+    if len(field_lists) == 1:
+        values = field_lists[0]
+        for item, value in zip(items, values):
+            if value == query_text:
+                exact_matches.append(dict(item))
+            elif query_text in value:
+                contains_matches.append(dict(item))
+    else:
+        for index, item in enumerate(items):
+            matched_exact = False
+            matched_contains = False
+            for values in field_lists:
+                value = values[index]
+                if value == query_text:
+                    matched_exact = True
+                    break
+                if not matched_contains and query_text in value:
+                    matched_contains = True
+            if matched_exact:
+                exact_matches.append(dict(item))
+            elif matched_contains:
+                contains_matches.append(dict(item))
     results = exact_matches + contains_matches
     results.sort(key=lambda item: (item.get('downloads', 0), item.get('likes', 0)), reverse=True)
     return {
@@ -999,18 +1335,27 @@ def hydrate_item(item: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def pick_random_index_item() -> dict[str, Any]:
-    index_result = load_index()
-    if not index_result.get('ok'):
-        return {}
-    items = index_result['data'].get('items', [])
+def _get_base_map_items(prepared: dict[str, Any]) -> list[dict[str, Any]]:
+    """优先复用 prepare_index 预切分好的 Maps/Mods 列表，兼容测试注入的精简字典。"""
+    if 'map_items' in prepared:
+        return prepared['map_items'] or prepared.get('mod_items', [])
+    items = prepared.get('items', [])
     map_items = [
         item
         for item in items
         if utils.safe_str(item.get('item_type'), '').casefold() == 'mod'
         and utils.safe_str(item.get('category'), '').casefold() == 'maps'
     ]
-    pool = map_items or [item for item in items if utils.safe_str(item.get('item_type'), '').casefold() == 'mod']
+    return map_items or [
+        item for item in items if utils.safe_str(item.get('item_type'), '').casefold() == 'mod'
+    ]
+
+
+def pick_random_index_item() -> dict[str, Any]:
+    index_result = load_index()
+    if not index_result.get('ok'):
+        return {}
+    pool = _get_base_map_items(index_result['data'])
     return random.choice(pool) if pool else {}
 
 
@@ -1143,6 +1488,22 @@ def get_hot_download_threshold() -> int:
     return int(get_pool_settings()['hot_min_downloads'])
 
 
+def _format_pool_result(pool_key: str, pool: list[dict[str, Any]], rule: str) -> dict[str, Any]:
+    label, short = POOL_META[pool_key]
+    heading = f'{label} · {rule} · 池内 {len(pool):,} 张'
+    return {
+        'ok': bool(pool),
+        'key': pool_key,
+        'label': label,
+        'short': short,
+        'pool': pool,
+        'pool_size': len(pool),
+        'rule': rule,
+        'heading': heading,
+        'error': '' if pool else f'{label}现在是空的（{rule}）',
+    }
+
+
 def build_pool(key: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """按池子口径过滤本地索引里的 Maps；只读索引，不发网络请求。"""
     pool_key = utils.safe_str(key).strip().lower()
@@ -1173,34 +1534,17 @@ def build_pool(key: str, settings: dict[str, Any] | None = None) -> dict[str, An
             'heading': '',
             'error': index_result.get('error') or 'WEGFan 本地索引不可用',
         }
-    items = index_result['data'].get('items', [])
-    map_items = [
-        item
-        for item in items
-        if utils.safe_str(item.get('item_type'), '').casefold() == 'mod'
-        and utils.safe_str(item.get('category'), '').casefold() == 'maps'
-    ]
-    base_items = map_items or [
-        item for item in items if utils.safe_str(item.get('item_type'), '').casefold() == 'mod'
-    ]
+    base_items = _get_base_map_items(index_result['data'])
     now = int(time.time())
     if pool_key == 'new':
         days = int(settings['new_days'])
-        pool = [
-            item
-            for item in base_items
-            if 0 < safe_int(item.get('created_at'))
-            and now - safe_int(item.get('created_at')) <= days * DAY_SECONDS
-        ]
+        cutoff = now - days * DAY_SECONDS
+        pool = [item for item in base_items if (created := safe_int(item.get('created_at'))) > 0 and created >= cutoff]
         rule = f'发布 < {days} 天'
     elif pool_key == 'old':
         days = int(settings['old_days'])
-        pool = [
-            item
-            for item in base_items
-            if 0 < safe_int(item.get('created_at'))
-            and now - safe_int(item.get('created_at')) >= days * DAY_SECONDS
-        ]
+        cutoff = now - days * DAY_SECONDS
+        pool = [item for item in base_items if 0 < (created := safe_int(item.get('created_at'))) <= cutoff]
         rule = f'发布 > {days} 天'
     elif pool_key == 'hot':
         limit = int(settings['hot_min_downloads'])
@@ -1215,54 +1559,111 @@ def build_pool(key: str, settings: dict[str, Any] | None = None) -> dict[str, An
         ratio_limit = float(
             settings['good_min_ratio'] if pool_key == 'good' else settings['bad_max_ratio']
         )
-        eligible = [
-            item for item in base_items if safe_int(item.get('downloads')) >= min_downloads
-        ]
-
-        def like_ratio(item: dict[str, Any]) -> float:
+        pool = []
+        is_good = pool_key == 'good'
+        for item in base_items:
             downloads = safe_int(item.get('downloads'))
-            return (safe_int(item.get('likes')) * 100.0 / downloads) if downloads > 0 else 0.0
-
-        if pool_key == 'good':
-            pool = [item for item in eligible if like_ratio(item) >= ratio_limit]
+            if downloads < min_downloads:
+                continue
+            ratio = (safe_int(item.get('likes')) * 100.0 / downloads) if downloads > 0 else 0.0
+            if (ratio >= ratio_limit) if is_good else (ratio <= ratio_limit):
+                pool.append(item)
+        if is_good:
             rule = f'赞/下载 ≥ {ratio_limit:g}% · 下载 ≥ {min_downloads:,}'
         else:
-            pool = [item for item in eligible if like_ratio(item) <= ratio_limit]
             rule = f'赞/下载 ≤ {ratio_limit:g}% · 下载 ≥ {min_downloads:,}'
-    heading = f'{label} · {rule} · 池内 {len(pool):,} 张'
-    return {
-        'ok': bool(pool),
-        'key': pool_key,
-        'label': label,
-        'short': short,
-        'pool': pool,
-        'pool_size': len(pool),
-        'rule': rule,
-        'heading': heading,
-        'error': '' if pool else f'{label}现在是空的（{rule}）',
-    }
+    return _format_pool_result(pool_key, pool, rule)
 
 
 def build_all_pools() -> list[dict[str, Any]]:
-    """发现页用：六个池子一次算完，共享同一份索引与配置。"""
+    """发现页用：单次遍历 Maps 列表同时计算全部六个池子，避免重复过滤六遍。"""
     settings = get_pool_settings()
-    return [build_pool(key, settings) for key in POOL_ORDER]
+    index_result = load_index()
+    if not index_result.get('ok'):
+        error_text = index_result.get('error') or 'WEGFan 本地索引不可用'
+        return [
+            {
+                'ok': False,
+                'key': key,
+                'label': POOL_META[key][0],
+                'short': POOL_META[key][1],
+                'pool': [],
+                'pool_size': 0,
+                'rule': '',
+                'heading': '',
+                'error': error_text,
+            }
+            for key in POOL_ORDER
+        ]
+    base_items = _get_base_map_items(index_result['data'])
+    now = int(time.time())
+    new_days = int(settings['new_days'])
+    old_days = int(settings['old_days'])
+    new_cutoff = now - new_days * DAY_SECONDS
+    old_cutoff = now - old_days * DAY_SECONDS
+    hot_limit = int(settings['hot_min_downloads'])
+    cold_limit = int(settings['cold_max_downloads'])
+    min_downloads = int(settings['ratio_min_downloads'])
+    good_min_ratio = float(settings['good_min_ratio'])
+    bad_max_ratio = float(settings['bad_max_ratio'])
+
+    buckets: dict[str, list[dict[str, Any]]] = {key: [] for key in POOL_ORDER}
+    new_bucket = buckets['new']
+    old_bucket = buckets['old']
+    hot_bucket = buckets['hot']
+    cold_bucket = buckets['cold']
+    good_bucket = buckets['good']
+    bad_bucket = buckets['bad']
+    for item in base_items:
+        created = item.get('created_at')
+        if type(created) is not int:
+            created = safe_int(created)
+        if created > 0:
+            if created >= new_cutoff:
+                new_bucket.append(item)
+            if created <= old_cutoff:
+                old_bucket.append(item)
+        downloads = item.get('downloads')
+        if type(downloads) is not int:
+            downloads = safe_int(downloads)
+        if downloads > hot_limit:
+            hot_bucket.append(item)
+        if downloads < cold_limit:
+            cold_bucket.append(item)
+        if downloads >= min_downloads:
+            likes = item.get('likes')
+            if type(likes) is not int:
+                likes = safe_int(likes)
+            ratio = (likes * 100.0 / downloads) if downloads > 0 else 0.0
+            if ratio >= good_min_ratio:
+                good_bucket.append(item)
+            if ratio <= bad_max_ratio:
+                bad_bucket.append(item)
+
+    rules = {
+        'new': f'发布 < {new_days} 天',
+        'old': f'发布 > {old_days} 天',
+        'hot': f'下载 > {hot_limit:,}',
+        'cold': f'下载 < {cold_limit:,}',
+        'good': f'赞/下载 ≥ {good_min_ratio:g}% · 下载 ≥ {min_downloads:,}',
+        'bad': f'赞/下载 ≤ {bad_max_ratio:g}% · 下载 ≥ {min_downloads:,}',
+    }
+    return [_format_pool_result(key, buckets[key], rules[key]) for key in POOL_ORDER]
 
 
 def _draw_from_pool(
     pool: list[dict[str, Any]], target_count: int
 ) -> tuple[list[dict[str, Any]], str]:
     """池内随机抽 count 张（不重复），逐条取详情；详情失败就换池内下一条。"""
-    random.shuffle(pool)
     wanted = min(target_count, len(pool))
+    max_attempts = max(3, wanted * 3)
+    sample_size = min(len(pool), max_attempts)
+    candidates = random.sample(pool, sample_size)
     results: list[dict[str, Any]] = []
     last_error = ''
-    attempts = 0
-    max_attempts = max(3, wanted * 3)
-    for item in pool:
-        if len(results) >= wanted or attempts >= max_attempts:
+    for item in candidates:
+        if len(results) >= wanted:
             break
-        attempts += 1
         detail_result = get_item_by_id(
             safe_int(item.get('id')),
             'Mod',
@@ -1586,8 +1987,14 @@ def format_list_item(item: dict[str, Any], index: int) -> str:
 
 
 def make_endless_snapshot(state: dict[str, Any]) -> dict[str, Any]:
-    snapshot = copy.deepcopy(state)
-    snapshot.pop('undo_stack', None)
+    """生成紧凑撤销快照：history 仅追加不改写，因此只记录长度，避免 undo_stack 呈 O(N²) 膨胀。"""
+    snapshot = {
+        key: copy.deepcopy(value)
+        for key, value in state.items()
+        if key not in ('undo_stack', 'history')
+    }
+    history = state.get('history')
+    snapshot['history_len'] = len(history) if isinstance(history, list) else 0
     return snapshot
 
 
@@ -1752,6 +2159,14 @@ def transition_endless(
         if not undo_stack:
             raise ValueError('没有可以撤销的操作')
         restored = undo_stack.pop()
+        # 兼容旧存档里含完整 history 的撤销帧，以及新版紧凑 history_len 增量帧。
+        if 'history' not in restored:
+            current_history = state.get('history')
+            history_list = copy.deepcopy(current_history) if isinstance(current_history, list) else []
+            target_len = safe_nonnegative_int(restored.pop('history_len', len(history_list)))
+            restored['history'] = history_list[:target_len]
+        else:
+            restored.pop('history_len', None)
         restored['undo_stack'] = undo_stack
         restored['updated_at'] = int(time.time())
         return restored
