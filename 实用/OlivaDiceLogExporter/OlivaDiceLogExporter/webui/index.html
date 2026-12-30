@@ -403,6 +403,12 @@
     .check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); flex: none; }
 
     /* 角色配色列表 */
+    .speaker-sec-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .speaker-sec-head h4 { margin: 0; }
+    .speaker-sec-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .speaker-list {
       display: flex; flex-direction: column; gap: 6px; max-height: 256px; overflow-y: auto;
       padding-right: 6px; scrollbar-gutter: stable;
@@ -411,6 +417,18 @@
       display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
       padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
     }
+    .speaker-name-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .speaker-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 11px; color: var(--muted-fg); line-height: 1.3;
+    }
+    .speaker-meta-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .speaker-unify-btn {
+      flex: none; padding: 1px 6px; font-size: 11px; line-height: 1.4;
+      border: 1px solid var(--border); border-radius: 4px; background: var(--muted); color: var(--fg);
+      cursor: pointer;
+    }
+    .speaker-unify-btn:hover { border-color: var(--primary); color: var(--primary); }
     .speaker-row .check-row { gap: 4px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
     .speaker-row input[type="color"] { width: 28px; height: 28px; padding: 1px; border: 1px solid var(--input); border-radius: 4px; background: transparent; cursor: pointer; }
 
@@ -967,7 +985,13 @@
               </div>
 
               <div class="opt-section" id="opt-sec-speakers">
-                <h4>出场角色微调（颜色 / 改名 / 隐藏）</h4>
+                <div class="speaker-sec-head">
+                  <h4>出场角色微调（颜色 / 改名 / 隐藏）</h4>
+                  <div class="speaker-sec-tools">
+                    <button type="button" class="chip" id="btn-wb-link-account" aria-pressed="false" title="开启后，修改某人姓名时会同步修改同一 QQ号/OpenID 下所有发言人（含合并转发虚拟角色）">同号改名联动</button>
+                    <button type="button" class="btn btn-sm" id="btn-wb-unify-all-names" title="将存在多个曾用名或合并转发同号分身的角色，按当前姓名一键统一">一键统一同号昵称</button>
+                  </div>
+                </div>
                 <div class="speaker-list" id="wb-speaker-list">
                   <div style="font-size:12px;color:var(--muted-fg);">加载日志后可逐角色调整颜色与昵称</div>
                 </div>
@@ -1314,6 +1338,7 @@
           previewReqSeq: 0,
           speakerClassColors: {},
           speakerOverrides: {},
+          linkSameAccountName: false,
           mobileTab: 'config',
         },
         docQueue: [],
@@ -2015,7 +2040,16 @@
           hide_log_control: $('opt-hide-control').checked,
           reorder_reply_pair: $('opt-reorder').checked,
           add_output_suffix: $('opt-add-suffix').checked,
+          link_same_account_name: Boolean(state.wb.linkSameAccountName),
         };
+      }
+
+      function syncLinkSameAccountButton() {
+        const btn = $('btn-wb-link-account');
+        if (!btn) return;
+        const on = Boolean(state.wb.linkSameAccountName);
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
 
       function applyOptionsToWorkbench(opts) {
@@ -2044,6 +2078,8 @@
         $('opt-hide-control').checked = Boolean(opts.hide_log_control);
         $('opt-reorder').checked = Boolean(opts.reorder_reply_pair);
         $('opt-add-suffix').checked = Boolean(opts.add_output_suffix);
+        state.wb.linkSameAccountName = Boolean(opts.link_same_account_name);
+        syncLinkSameAccountButton();
       }
 
       function setWorkbenchFormat(fmt) {
@@ -2293,6 +2329,98 @@
         await refreshWorkbenchPreview({ page: 1, includeSummary: true });
       }
 
+      function canonicalSpeakerAccountId(spk) {
+        if (!spk) return '';
+        if (spk.is_virtual && spk.source_id) return String(spk.source_id);
+        const sid = String(spk.id || '');
+        if (sid && !sid.endsWith('VIRTUALID')) return sid;
+        return '';
+      }
+
+      function applySpeakerNameUpdate(sourceSpk, newName, { syncSiblings = false } = {}) {
+        const finalName = (newName || '').trim() || sourceSpk.name;
+        const affectedKeys = new Set([sourceSpk.key]);
+        state.wb.speakerOverrides[sourceSpk.key] = Object.assign(
+          {},
+          state.wb.speakerOverrides[sourceSpk.key],
+          { name: finalName },
+        );
+
+        const acctId = canonicalSpeakerAccountId(sourceSpk);
+        if (syncSiblings && acctId && state.wb.summary && Array.isArray(state.wb.summary.speakers)) {
+          state.wb.summary.speakers.forEach((other) => {
+            if (other.key !== sourceSpk.key && canonicalSpeakerAccountId(other) === acctId) {
+              state.wb.speakerOverrides[other.key] = Object.assign(
+                {},
+                state.wb.speakerOverrides[other.key],
+                { name: finalName },
+              );
+              affectedKeys.add(other.key);
+            }
+          });
+        }
+
+        // 同步更新同账号关联行的输入框显示值
+        const box = $('wb-speaker-list');
+        if (box) {
+          box.querySelectorAll('.speaker-row').forEach((rowEl) => {
+            const k = rowEl.dataset.spkKey;
+            if (k && affectedKeys.has(k)) {
+              const nameInput = rowEl.querySelector('input[type="text"]');
+              if (nameInput && nameInput.value !== finalName) nameInput.value = finalName;
+            }
+          });
+        }
+        return affectedKeys.size;
+      }
+
+      function unifyAllSameAccountNames() {
+        const list = (state.wb.summary && state.wb.summary.speakers) || [];
+        if (!list.length) {
+          toast('请先加载日志', 'info');
+          return;
+        }
+        const groups = new Map();
+        list.forEach((spk) => {
+          const acctId = canonicalSpeakerAccountId(spk);
+          const gKey = acctId ? ('acct:' + acctId) : ('key:' + spk.key);
+          if (!groups.has(gKey)) groups.set(gKey, []);
+          groups.get(gKey).push(spk);
+        });
+
+        let unifiedGroups = 0;
+        groups.forEach((members) => {
+          const hasMultiNames = members.some((m) => Array.isArray(m.names) && m.names.length > 1);
+          const hasSiblings = members.length > 1;
+          if (!hasMultiNames && !hasSiblings) return;
+          // 优先选用已手动改名的条目，否则优先非虚拟主发言人
+          const primary =
+            members.find((m) => !m.is_virtual && state.wb.speakerOverrides[m.key] && state.wb.speakerOverrides[m.key].name) ||
+            members.find((m) => state.wb.speakerOverrides[m.key] && state.wb.speakerOverrides[m.key].name) ||
+            members.find((m) => !m.is_virtual) ||
+            members[0];
+          let primaryInput = null;
+          const spkBox = $('wb-speaker-list');
+          if (spkBox) {
+            spkBox.querySelectorAll('.speaker-row').forEach((rowEl) => {
+              if (rowEl.dataset.spkKey === primary.key) {
+                primaryInput = rowEl.querySelector('input[type="text"]');
+              }
+            });
+          }
+          const chosenName = ((primaryInput && primaryInput.value.trim()) || (state.wb.speakerOverrides[primary.key] && state.wb.speakerOverrides[primary.key].name) || primary.name);
+          applySpeakerNameUpdate(primary, chosenName, { syncSiblings: true });
+          unifiedGroups += 1;
+        });
+
+        if (unifiedGroups === 0) {
+          toast('当前日志没有多曾用名或同账号分身需要统一', 'info');
+          return;
+        }
+        toast('已按同 QQ号/OpenID 统一 ' + unifiedGroups + ' 组角色姓名', 'success');
+        refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
+      }
+
       function renderSpeakerOverrides(summary, colors) {
         const box = $('wb-speaker-list');
         box.innerHTML = '';
@@ -2301,31 +2429,77 @@
           box.innerHTML = '<div style="font-size:12px;color:var(--muted-fg);">暂无角色</div>';
           return;
         }
+        const acctCounts = new Map();
+        list.forEach((spk) => {
+          const acctId = canonicalSpeakerAccountId(spk);
+          if (acctId) acctCounts.set(acctId, (acctCounts.get(acctId) || 0) + 1);
+        });
+
         list.forEach((spk) => {
           const ov = state.wb.speakerOverrides[spk.key] || {};
           const curColor = ov.color || (colors && colors[spk.key]) || spk.color || '#0284C7';
+          const acctId = canonicalSpeakerAccountId(spk);
+          const siblingCount = acctId ? (acctCounts.get(acctId) || 1) : 1;
+          const aliasList = Array.isArray(spk.names) ? spk.names.filter(Boolean) : [];
+          const hasMultiAlias = aliasList.length > 1;
+          const titleParts = ['ID: ' + (spk.id || spk.key)];
+          if (spk.is_virtual && spk.source_id) titleParts.push('原ID: ' + spk.source_id);
+          titleParts.push('共 ' + spk.count + ' 条');
+          if (hasMultiAlias) titleParts.push('曾用名: ' + aliasList.join(' / '));
+
+          let metaHtml = '';
+          if (hasMultiAlias || siblingCount > 1 || (spk.is_virtual && spk.source_id)) {
+            const notes = [];
+            if (hasMultiAlias) notes.push('曾用名(' + aliasList.length + '): ' + aliasList.join(' / '));
+            if (spk.is_virtual && spk.source_id) notes.push('转发原号 ' + spk.source_id);
+            else if (siblingCount > 1) notes.push('含 ' + (siblingCount - 1) + ' 个同号转发分身');
+            metaHtml =
+              '<div class="speaker-meta">' +
+                '<span class="speaker-meta-text" title="' + escHtml(notes.join(' · ')) + '">' + escHtml(notes.join(' · ')) + '</span>' +
+                '<button type="button" class="speaker-unify-btn" title="将该 QQ号/OpenID 下的全部发言统一为当前输入框姓名">统一</button>' +
+              '</div>';
+          }
+
           const row = document.createElement('div');
           row.className = 'speaker-row';
+          row.dataset.spkKey = spk.key;
           row.innerHTML =
             '<input type="color" value="' + escHtml(curColor.startsWith('#') ? curColor : '#0284C7') + '" title="角色颜色">' +
-            '<input type="text" class="input" style="padding:4px 7px;font-size:12.5px;" value="' + escHtml(ov.name || spk.name) + '" title="ID: ' + escHtml(spk.id || spk.key) + ' · 共 ' + spk.count + ' 条">' +
+            '<div class="speaker-name-wrap">' +
+              '<input type="text" class="input" style="padding:4px 7px;font-size:12.5px;" value="' + escHtml(ov.name || spk.name) + '" title="' + escHtml(titleParts.join(' · ')) + '">' +
+              metaHtml +
+            '</div>' +
             '<label class="check-row" title="标记为骰娘/系统消息"><input type="checkbox"' + ((ov.is_bot !== undefined ? ov.is_bot : spk.is_bot) ? ' checked' : '') + '>骰</label>' +
             '<label class="check-row" title="导出时隐藏该角色"><input type="checkbox"' + (ov.hidden ? ' checked' : '') + '>隐</label>';
-          const inputs = row.querySelectorAll('input');
-          inputs[0].addEventListener('change', () => {
-            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { color: inputs[0].value });
+          const colorInput = row.querySelector('input[type="color"]');
+          const nameInput = row.querySelector('input[type="text"]');
+          const checkboxes = row.querySelectorAll('input[type="checkbox"]');
+          const unifyBtn = row.querySelector('.speaker-unify-btn');
+
+          colorInput.addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { color: colorInput.value });
             refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
           });
-          inputs[1].addEventListener('change', () => {
-            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { name: inputs[1].value.trim() || spk.name });
+          nameInput.addEventListener('change', () => {
+            const count = applySpeakerNameUpdate(spk, nameInput.value, { syncSiblings: Boolean(state.wb.linkSameAccountName) });
+            if (state.wb.linkSameAccountName && count > 1) {
+              toast('已同步修改同一账号下 ' + count + ' 个发言角色姓名', 'info');
+            }
             refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
           });
-          inputs[2].addEventListener('change', () => {
-            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { is_bot: inputs[2].checked });
+          if (unifyBtn) {
+            unifyBtn.addEventListener('click', () => {
+              const count = applySpeakerNameUpdate(spk, nameInput.value, { syncSiblings: true });
+              toast(count > 1 ? ('已统一同一账号下 ' + count + ' 个发言角色与全部曾用名') : '已统一该账号下全部曾用名为当前姓名', 'success');
+              refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
+            });
+          }
+          checkboxes[0].addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { is_bot: checkboxes[0].checked });
             refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
           });
-          inputs[3].addEventListener('change', () => {
-            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { hidden: inputs[3].checked });
+          checkboxes[1].addEventListener('change', () => {
+            state.wb.speakerOverrides[spk.key] = Object.assign({}, state.wb.speakerOverrides[spk.key], { hidden: checkboxes[1].checked });
             refreshWorkbenchPreview({ page: 1, includeSummary: false });
           });
           box.appendChild(row);
@@ -3117,6 +3291,28 @@
       });
       $('btn-wb-refresh-preview').addEventListener('click', () => {
         refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: true, forceRefresh: true });
+      });
+      $('btn-wb-link-account').addEventListener('click', () => {
+        state.wb.linkSameAccountName = !state.wb.linkSameAccountName;
+        syncLinkSameAccountButton();
+        if (state.wb.linkSameAccountName && state.wb.summary && Array.isArray(state.wb.summary.speakers)) {
+          // 开启联动时，把已手工改过的姓名立刻同步到同账号的其他角色
+          state.wb.summary.speakers.forEach((spk) => {
+            const ov = state.wb.speakerOverrides[spk.key];
+            if (ov && ov.name) {
+              applySpeakerNameUpdate(spk, ov.name, { syncSiblings: true });
+            }
+          });
+          toast('已开启「同号改名联动」：修改姓名时自动同步同 QQ号/OpenID 下所有发言人', 'success');
+        } else {
+          toast('已关闭「同号改名联动」', 'info');
+        }
+        if (state.wb.summary) {
+          refreshWorkbenchPreview({ page: state.wb.previewPage, includeSummary: false });
+        }
+      });
+      $('btn-wb-unify-all-names').addEventListener('click', () => {
+        unifyAllSameAccountNames();
       });
 
       $('btn-wb-tab-cfg').addEventListener('click', () => {

@@ -527,7 +527,7 @@ def test_bridge_chunked_upload_download_and_menu_set_block(tmp_path: Path):
     assert replies[0][0] == 'webui'
     assert replies[0][1] == 'r-async'
     assert replies[0][2]['ok'] is True
-    assert replies[0][2]['result']['version'] == '1.0.0'
+    assert replies[0][2]['result']['version'] == '1.0.1'
 
 
 def test_real_user_samples_if_present():
@@ -1115,3 +1115,101 @@ def test_index_keeps_all_speakers_and_upgrades_legacy_truncated_cache(tmp_path: 
     assert [it['uuid'] for it in hit_after_upgrade['items']] == [uid_pretty]
     assert len(hit_after_upgrade['items'][0]['speaker_names']) == 25
     mgr_upgraded.close()
+
+
+def test_same_account_multi_nicknames_index_and_virtual_rename_sync(tmp_path: Path):
+    """验证同 QQ/OpenID 多曾用名在索引中全部保留，且导出启用同号改名联动时同步改名至合并转发虚拟角色。"""
+    log_dir = tmp_path / 'logs'
+    log_dir.mkdir()
+    uid = 'aaaaaaaa-1111-4111-8111-111111111111'
+    log_file = log_dir / f'log_{uid}_同号多曾用名.olivadicelog'
+    raw_lines = [
+        json.dumps(
+            {
+                'time': 1768718001,
+                'type': 'recv',
+                'message_id': 'm1',
+                'deleted': False,
+                'dect': {'host_id': 'h1', 'group_id': '10086', 'user_id': '20260001'},
+                'sender': {'id': '20260001', 'name': '旧名片_张三'},
+                'message': '第一句发言',
+            },
+            ensure_ascii=False,
+        ),
+        json.dumps(
+            {
+                'time': 1768718010,
+                'type': 'recv',
+                'message_id': 'm2',
+                'deleted': False,
+                'dect': {'host_id': 'h1', 'group_id': '10086', 'user_id': '20260001'},
+                'sender': {'id': '20260001', 'name': '新名片_李四'},
+                'message': '改名片后的发言',
+            },
+            ensure_ascii=False,
+        ),
+        json.dumps(
+            {
+                'time': 1768718020,
+                'type': 'recv',
+                'message_id': 'm3',
+                'deleted': False,
+                'dect': {'host_id': 'h1', 'group_id': '10086', 'user_id': '20260001'},
+                'sender': {
+                    'id': 'fwd001VIRTUALID',
+                    'name': '转发里的张三',
+                    'id_type': 'forward_virtual',
+                    'source_id': '20260001',
+                },
+                'message': '合并转发里的同账号消息',
+            },
+            ensure_ascii=False,
+        ),
+    ]
+    log_file.write_text('\n'.join(raw_lines) + '\n', encoding='utf-8')
+
+    # 1. 列表索引：同 QQ 号的旧名片与新名片均应保留，且均可搜索命中
+    mgr = log_index.LogIndexManager(cache_db_path=tmp_path / 'data' / 'idx.sqlite3')
+    hit_old = mgr.search(log_dir, name_query='旧名片_张三')
+    hit_new = mgr.search(log_dir, name_query='新名片_李四')
+    assert [it['uuid'] for it in hit_old['items']] == [uid]
+    assert [it['uuid'] for it in hit_new['items']] == [uid]
+    names = hit_old['items'][0]['speaker_names']
+    assert '旧名片_张三' in names
+    assert '新名片_李四' in names
+    assert '转发里的张三' in names
+    mgr.close()
+
+    # 2. 导出引擎：关闭联动时虚拟角色保留原名；开启联动时同一账号（含 source_id）统一改名
+    parsed = log_parser.parse_olivadicelog_text(log_file.read_text(encoding='utf-8'), filename=log_file.name)
+    overrides = {'20260001': {'name': '统一角色名_王五'}}
+
+    md_unlinked, _ = exporter.render_markdown(
+        parsed,
+        options={'md_color_mode': 'plain', 'link_same_account_name': False},
+        speaker_overrides=overrides,
+    )
+    assert '统一角色名_王五' in md_unlinked
+    assert '旧名片_张三' not in md_unlinked
+    assert '新名片_李四' not in md_unlinked
+    assert '转发里的张三' in md_unlinked
+
+    md_linked, _ = exporter.render_markdown(
+        parsed,
+        options={'md_color_mode': 'plain', 'link_same_account_name': True},
+        speaker_overrides=overrides,
+    )
+    assert '统一角色名_王五' in md_linked
+    assert '旧名片_张三' not in md_linked
+    assert '新名片_李四' not in md_linked
+    assert '转发里的张三' not in md_linked
+
+    # 分页预览计划同样生效
+    plan = exporter.build_export_plan(
+        parsed,
+        options={'format': 'txt', 'link_same_account_name': True},
+        speaker_overrides=overrides,
+    )
+    page_text, _, _ = exporter.render_export_page(plan, page=1, page_size=50)
+    assert '统一角色名_王五' in page_text
+    assert '转发里的张三' not in page_text

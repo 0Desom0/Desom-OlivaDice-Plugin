@@ -181,6 +181,79 @@ def _resolve_display_id(sender: dict[str, Any], virtual_id_mode: str) -> str:
     return sid
 
 
+def _canonical_account_id(sid: str, source_id: str, is_virtual: bool) -> str:
+    """提取发言人对应的真实账号 ID（合并转发虚拟角色优先回落到 source_id）。"""
+    if is_virtual and source_id:
+        return source_id
+    if sid and not sid.endswith('VIRTUALID'):
+        return sid
+    return ''
+
+
+def _expand_speaker_overrides(
+    parsed_log: dict[str, Any],
+    opts: dict[str, Any],
+    overrides: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """启用同号改名联动时，将同一 QQ号/OpenID（含合并转发 source_id）下的改名自动同步到全部关联角色。"""
+    if not overrides or not opts.get('link_same_account_name'):
+        return overrides
+
+    merged: dict[str, dict[str, Any]] = {
+        str(k): dict(v) for k, v in overrides.items() if isinstance(v, dict)
+    }
+    account_names: dict[str, str] = {}
+
+    speakers = parsed_log.get('speakers') or []
+    # 优先采用非虚拟主发言人的显式改名
+    for spk in speakers:
+        if spk.get('is_virtual'):
+            continue
+        sid = str(spk.get('id') or '')
+        spk_key = str(spk.get('key') or sid)
+        ov = merged.get(spk_key) or (merged.get(sid) if sid else None) or {}
+        name_val = str(ov.get('name') or '').strip()
+        if sid and name_val:
+            account_names[sid] = name_val
+
+    # 若仅虚拟角色设置了改名，则反向回填给对应 source_id
+    for spk in speakers:
+        if not spk.get('is_virtual'):
+            continue
+        sid = str(spk.get('id') or '')
+        source_id = str(spk.get('source_id') or '')
+        spk_key = str(spk.get('key') or sid)
+        ov = merged.get(spk_key) or (merged.get(sid) if sid else None) or {}
+        name_val = str(ov.get('name') or '').strip()
+        if source_id and name_val:
+            account_names.setdefault(source_id, name_val)
+
+    # 兼容队列批量导出：当前日志无主发言人但 overrides 里带了该账号 ID 的改名
+    for k, ov in merged.items():
+        name_val = str(ov.get('name') or '').strip()
+        if name_val and not k.endswith('VIRTUALID') and not k.startswith('name:'):
+            account_names.setdefault(k, name_val)
+
+    if not account_names:
+        return merged
+
+    for spk in speakers:
+        sid = str(spk.get('id') or '')
+        source_id = str(spk.get('source_id') or '')
+        is_virtual = bool(spk.get('is_virtual'))
+        acct_id = _canonical_account_id(sid, source_id, is_virtual)
+        if not acct_id or acct_id not in account_names:
+            continue
+        spk_key = str(spk.get('key') or sid)
+        if not spk_key:
+            continue
+        cur = merged.setdefault(spk_key, {})
+        if not str(cur.get('name') or '').strip():
+            cur['name'] = account_names[acct_id]
+
+    return merged
+
+
 def _build_speaker_tables(
     parsed_log: dict[str, Any],
     opts: dict[str, Any],
@@ -396,7 +469,7 @@ def _prepare_entries(
 ) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
     """按过滤条件、时间切片、纠序与角色微调预处理待导出条目（供全量导出复用）。"""
     opts = config_store.normalize_export_options(options)
-    overrides = speaker_overrides or {}
+    overrides = _expand_speaker_overrides(parsed_log, opts, speaker_overrides or {})
     name_map, speaker_default_colors, assigned_colors, hidden_keys = _build_speaker_tables(
         parsed_log, opts, overrides
     )
@@ -1106,7 +1179,7 @@ def build_export_plan(
 ) -> dict[str, Any]:
     """预处理并缓存轻量导出计划（仅保留引用切片，延迟格式化到单页），适配 50w+ 条日志毫秒级翻页。"""
     opts = config_store.normalize_export_options(options)
-    overrides = speaker_overrides or {}
+    overrides = _expand_speaker_overrides(parsed_log, opts, speaker_overrides or {})
     fmt = opts['format']
     filename = suggest_export_filename(parsed_log, opts)
     is_sliced = bool(time_slice and (time_slice[0] is not None or time_slice[1] is not None))

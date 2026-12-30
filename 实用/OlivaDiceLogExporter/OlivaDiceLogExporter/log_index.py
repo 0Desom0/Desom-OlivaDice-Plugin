@@ -21,8 +21,8 @@ DEFAULT_INDEX_CACHE_DB = config_store.DEFAULT_DATA_DIR / 'index_cache.sqlite3'
 
 # 目录快照短缓存（秒）：正常翻页/筛选/排序免重复系统调用；点击刷新或写盘后自动失效
 DIR_SNAPSHOT_TTL_SEC = 3.0
-# SQLite 索引条目版本号：v2 起全量保留全部发言人姓名（不再截断前 12 位）
-INDEX_SCHEMA_VERSION = 2
+# SQLite 索引条目版本号：v3 起全量保留全部发言人及同 ID 下的全部曾用名
+INDEX_SCHEMA_VERSION = 3
 # 当单次冷扫描未命中缓存文件超过阈值时，先对最新若干份做首尾 8KB 秒开摘要，其余用 stat 占位并后台异步补全
 PROVISIONAL_FILE_THRESHOLD = 24
 PROVISIONAL_BYTES_THRESHOLD = 6 * 1024 * 1024
@@ -319,8 +319,15 @@ def _scan_single_olivadicelog(
     groups: set[str] = set()
     hosts: set[str] = set()
     speakers: dict[str, str] = {}
+    speaker_names_seen: dict[str, None] = {}
     seen_dect_raw: set[bytes] = set()
     seen_sender_raw: set[bytes] = set()
+
+    def _record_speaker(sid_val: str, sname_val: str) -> None:
+        if sid_val or sname_val:
+            speakers[sid_val or f'name:{sname_val}'] = sname_val
+        if sname_val:
+            speaker_names_seen[sname_val] = None
 
     raw_bytes = log_parser.safe_read_olivadicelog_bytes(file_path)
     has_virtual_id = b'VIRTUALID' in raw_bytes or b'forward_virtual' in raw_bytes
@@ -394,8 +401,7 @@ def _scan_single_olivadicelog(
             if isinstance(sender, dict):
                 sid = '' if sender.get('id') is None else str(sender['id'])
                 sname = str(sender.get('name', 'N/A'))
-                if sid or sname:
-                    speakers[sid or f'name:{sname}'] = sname
+                _record_speaker(sid, sname)
             continue
 
         total_lines += 1
@@ -492,8 +498,7 @@ def _scan_single_olivadicelog(
                     if isinstance(sobj, dict):
                         sid = '' if sobj.get('id') is None else str(sobj['id'])
                         sname = str(sobj.get('name', 'N/A'))
-                        if sid or sname:
-                            speakers[sid or f'name:{sname}'] = sname
+                        _record_speaker(sid, sname)
         else:
             ms = _RE_SENDER_B.search(b, 0, mpos)
             if ms:
@@ -513,8 +518,7 @@ def _scan_single_olivadicelog(
                             sname = raw_nm.decode('utf-8', 'replace')
                     else:
                         sname = 'N/A'
-                    if sid or sname:
-                        speakers[sid or f'name:{sname}'] = sname
+                    _record_speaker(sid, sname)
 
     effective_duration = recorded_duration
     if effective_duration <= 0 and first_time is not None and last_time is not None and last_time >= first_time:
@@ -550,7 +554,7 @@ def _scan_single_olivadicelog(
         'group_ids': sorted(groups),
         'host_ids': sorted(hosts),
         'speaker_count': len(speakers),
-        'speaker_names': list(dict.fromkeys(speakers.values())),
+        'speaker_names': list(speaker_names_seen.keys()),
         'index_version': INDEX_SCHEMA_VERSION,
         'has_trpglog': bool(has_trpglog),
         'trpglog_size': int(trpglog_size or 0),
@@ -665,10 +669,7 @@ class _PersistentIndexDB:
                     try:
                         data = json.loads(payload)
                         if isinstance(data, dict):
-                            if int(data.get('index_version', 1) or 1) < INDEX_SCHEMA_VERSION and (
-                                int(data.get('speaker_count', 0) or 0) > len(data.get('speaker_names') or [])
-                                or int(data.get('speaker_count', 0) or 0) >= 20
-                            ):
+                            if int(data.get('index_version', 1) or 1) < INDEX_SCHEMA_VERSION:
                                 continue
                             out[str(norm_path)] = (int(mtime_ns), int(size), data)
                     except (ValueError, TypeError):

@@ -90,6 +90,7 @@ def default_export_options() -> dict[str, Any]:
         'txt_style': 'qq',
         'custom_template': '{sender.name}({sender.id}) {formatted_time}\\n{message}\\n',
         'add_output_suffix': False,
+        'link_same_account_name': False,
         'palette': list(DEFAULT_PALETTE),
     }
 
@@ -226,6 +227,7 @@ def normalize_export_options(raw: Any) -> dict[str, Any]:
         'hide_log_control',
         'reorder_reply_pair',
         'add_output_suffix',
+        'link_same_account_name',
     ):
         if bool_key in raw:
             base[bool_key] = bool(raw[bool_key])

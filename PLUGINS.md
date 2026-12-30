@@ -34,7 +34,7 @@
 | `QQGroupForward` QQ 群消息转发 | v1.2.0（svn 3，兼容 100） | QQ群多群链接转发（单向/双向，支持一对多/多对一） | 详情请查看论坛发布链接：https://forum.olivos.run/d/884-qqqqgroupforward | qq、消息转发、多群、实用工具 | [下载](https://github.com/0Desom0/Desom-OlivaDice-Plugin/releases/tag/QQGroupForward-v1.2.0-svn3) |
 | `BiliBiliNotify` B站订阅推送 | v1.0.0（svn 1，兼容 190） | B站直播/动态/视频订阅推送：分群开关、分主播开关、用户订阅@、@全体配额、qqGuildv2 Markdown | B站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、三链条风控兜底、扫码登录、动态长图卡片、下播战报与弹幕词云。 | bilibili、订阅推送、直播统计、webui、实用工具 | [下载](https://github.com/0Desom0/Desom-OlivaDice-Plugin/releases/tag/BiliBiliNotify-v1.0.0-svn1) |
 | `QQOfficialLookup` QQ 官方机器人反查 | v1.0.0（svn 1，兼容 190） | 面向 QQ 官方机器人的纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像比对及只读生成引继码 | 面向 QQ 官方机器人的纯 WebUI 只读反查工具：支持人物卡多维反查 OpenID、union_openid 双向核对、QQ 头像 MD5 比对及只读生成引继码。 | qq官方机器人、qqguildv2、反查、人物卡、webui | [下载](https://github.com/0Desom0/Desom-OlivaDice-Plugin/releases/tag/QQOfficialLookup-v1.0.0-svn1) |
-| `OlivaDiceLogExporter` 青果日志导出器 | v1.0.0（svn 1，兼容 190） | 面向骰主的纯 WebUI 青果日志检索、合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换工具 | 面向骰主的纯 WebUI 青果日志管理工具：支持 SQLite 秒开多维检索、工作台队列与双模式合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换。 | olivadice、跑团日志、日志导出、webui、实用工具 | [下载](https://github.com/0Desom0/Desom-OlivaDice-Plugin/releases/tag/OlivaDiceLogExporter-v1.0.0-svn1) |
+| `OlivaDiceLogExporter` 青果日志导出器 | v1.0.1（svn 2，兼容 190） | 面向骰主的纯 WebUI 青果日志检索、合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换工具 | 面向骰主的纯 WebUI 青果日志管理工具：支持 SQLite 秒开多维检索、工作台队列与双模式合并、原生 Markdown/TXT/TRPGLOG 导出、多站上传与历史 DOC 转换。 | olivadice、跑团日志、日志导出、webui、实用工具 | [下载](https://github.com/0Desom0/Desom-OlivaDice-Plugin/releases/tag/OlivaDiceLogExporter-v1.0.1-svn2) |
 
 ## 娱乐插件（10）
 
