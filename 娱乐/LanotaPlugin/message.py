@@ -1714,13 +1714,17 @@ def handle_notes(plugin_event) -> None:
     pages.send(plugin_event, 'notes', 'Lanota 谱面物量 Top 50', [page])
 
 
-def _consume_b30_cooldown(plugin_event, region: str) -> int:
-    cooldown_seconds = max(1, int(config.b30_cooldown_seconds))
-    user_key = '|'.join([
+def _b30_cooldown_key(plugin_event, region: str) -> str:
+    return '|'.join([
         utils.get_bot_hash_from_event(plugin_event, use_linked=True),
         utils.get_sender_id_from_event(plugin_event),
         portal.normalize_region(region),
     ])
+
+
+def _consume_b30_cooldown(plugin_event, region: str) -> int:
+    cooldown_seconds = max(1, int(config.b30_cooldown_seconds))
+    user_key = _b30_cooldown_key(plugin_event, region)
     now_time = time.monotonic()
     with b30_cooldown_lock:
         expired_keys = [
@@ -1734,6 +1738,13 @@ def _consume_b30_cooldown(plugin_event, region: str) -> int:
             return max(1, math.ceil(cooldown_seconds - (now_time - last_used)))
         b30_last_used[user_key] = now_time
     return 0
+
+
+def _clear_b30_cooldown(plugin_event, region: str) -> None:
+    """B30 生成失败时撤销本次预扣的冷却；只影响当前区域键，不影响另一区域或他人。"""
+    user_key = _b30_cooldown_key(plugin_event, region)
+    with b30_cooldown_lock:
+        b30_last_used.pop(user_key, None)
 
 
 def _append_b30_notice(card_data: dict[str, Any], notice: str) -> None:
@@ -1868,9 +1879,11 @@ def handle_b30(plugin_event, argument: str) -> None:
         if image_path:
             _reply_card(plugin_event, utils.get_reply_mode(plugin_event), [], image_path, fallback_text)
             return
+        _clear_b30_cooldown(plugin_event, selected_region)
         reply_text(plugin_event, f'{fallback_text}\n\nHTML 截图失败。\n{portal.render_status_text()}')
     except Exception as exception_object:
         selected_region = selected_region or portal.get_bound_region(plugin_event)
+        _clear_b30_cooldown(plugin_event, selected_region)
         error_text = f'B30 查询失败：{portal.format_error(exception_object)}'
         credential_hint = portal.credential_error_hint(exception_object, selected_region)
         if credential_hint:
