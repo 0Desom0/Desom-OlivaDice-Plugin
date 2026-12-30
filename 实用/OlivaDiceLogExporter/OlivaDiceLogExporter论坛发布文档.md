@@ -59,7 +59,7 @@
 
 | 筛选项 | 说明 |
 | --- | --- |
-| 日志名 / 角色名 | 支持空格分隔多关键词（AND 匹配），同时检索日志名、文件名与索引中的前 12 位发言人 |
+| 日志名 / 角色名 | 支持空格分隔多关键词（AND 匹配），同时检索日志名、文件名与索引中的全部发言人姓名 |
 | UUID | 支持完整或片段匹配，自动去除前导 `log_` |
 | 群号 / 频道 ID | 匹配 `group_ids` 与 `host_ids` |
 | 自由粒度时间 | 支持单框区间（`~` / `～` / `to` / `到` / `至`）或双框起止；兼容年（`2026`）、月（`2026-01`）、日（`2026-01-18`）、时/分/秒（`2026-01-18 14:30:25`）以及 10/13 位 Unix 时间戳；内置「今天 / 近 7 天 / 本月 / 近 3 个月 / 今年」快捷筛选 |
@@ -123,7 +123,7 @@
 
 - **默认预置目标**：青果官方日志站（`http://api.dice.center/dicelogger/`，POST，`file` / `name` 字段，超时 60 秒，重试 3 次，跟随系统代理），默认同时绑定两条跳转链接：
   - **青果在线日志渲染器**：`https://logrender.dice.center/#2-{encoded_name}`
-  - **Freecell Log Studio**：`https://freecellraid.github.io/Freecell-log-studio/#source=oliva&id={encoded_name}`
+  - **Freecell Log Studio**：`https://freecellraid.github.io/Freecell-log-studio/#source=oliva&id={encoded_name}`（项目仓库：[FreecellRaid/Freecell-log-studio](https://github.com/FreecellRaid/Freecell-log-studio)，论坛发布帖：<https://forum.olivos.run/d/934-log/>）
 - **自定义上传目标**（最多 30 个）：支持配置 `http://` / `https://` 地址、`POST` / `PUT`、自定义文件与日志名字段、额外表单字段 JSON（≤ 32 项）、自定义 Header JSON（≤ 32 项）、超时（3–600s）、重试（1–10 次，指数退避上限 4s）、是否跟随系统代理（复用 `OlivaDiceCore.webTool.get_system_proxy()`）以及响应 JSON 点分路径提取动态 URL（如 `data.url`）。
 - **跳转链接模板**：支持为单个目标或全局附加最多 30 条跳转链接，弹窗内置 `+ 青果渲染器`、`+ Freecell（青果）`、`+ Freecell（直链）` 快捷预设。可用占位符：`{encoded_name}`、`{raw_name}`、`{uuid}`、`{log_name}`、`{encoded_log_name}`、`{response_url}`、`{encoded_response_url}`。
 - **多站顺序推送与历史**：单站失败不中断其余站点；页面记录最近 **100 条**上传历史与全部生成的跳转链接，支持一键清空及「恢复青果默认」。
@@ -160,7 +160,6 @@ plugin/data/OlivaDiceLogExporter/
 | --- | --- |
 | 访问权限 | 无独立鉴权，直接复用 OlivOS WebUI 登录会话；请勿暴露公网 |
 | 文件传输上限 | 单次上传 / 下载分块上限 **100 MiB**（512 KiB/块）；单会话最多 12 个活跃传输、32 个已上传临时文件 |
-| 角色名检索上限 | 列表索引每份日志仅保存前 **12 位**发言人姓名，超 12 人的日志在列表搜索框中搜不到第 13 位及之后的角色名 |
 | 合并模式行为 | 合并日志时后端固定执行一次回复纠序（不跟随工作台单文件「纠序回复对」勾选状态） |
 | 上传 `.trpglog` 范围 | 上传到日志站的是标准 `.trpglog`，不应用角色改名/隐藏、OOC 过滤、CQ 码渲染或时间切片 |
 | 时间切片边界 | 缺少时间戳的消息在启用时间切片时会被保留，不会被误裁掉 |
@@ -194,6 +193,15 @@ plugin/data/OlivaDiceLogExporter/
 ### 索引缓存异常或想重新扫描怎么办？
 
 直接点击顶栏刷新按钮即可增量更新；若遇异常掉电导致索引库异常，可安全删除 `plugin/data/OlivaDiceLogExporter/index_cache.sqlite3`（含 `-wal`/`-shm`）后刷新，插件会自动重建，不会损失任何日志与配置。
+
+---
+
+## 特别感谢与相关项目
+
+本插件默认内置了 **Freecell Log Studio** 的在线日志渲染跳转预设，感谢作者提供的优秀跑团日志渲染工具：
+
+- 项目仓库：[FreecellRaid/Freecell-log-studio](https://github.com/FreecellRaid/Freecell-log-studio)
+- 论坛发布帖：<https://forum.olivos.run/d/934-log/>
 
 ---
 

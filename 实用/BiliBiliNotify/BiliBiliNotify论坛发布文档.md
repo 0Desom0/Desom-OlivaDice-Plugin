@@ -200,6 +200,17 @@ QQ 官方机器人没有群列表接口，需要让该群先发一条消息给�
 
 ---
 
+## 特别感谢
+
+本插件在实现过程中参考了以下项目的架构与功能设计思路，在此表示特别感谢：
+
+- [Starlwr/StarBotCore: StarBot 3.0 核心](https://github.com/Starlwr/StarBotCore)
+- [Starlwr/StarBot: 一个极速，多功能的哔哩哔哩推送机器人](https://github.com/Starlwr/StarBot)
+
+> 说明：本插件仅借鉴上述项目的实现思路，并非代码移植或复用，因此采用 **MIT** 协议开源。
+
+---
+
 ## 更新日志
 
 ### v1.0.0

@@ -45,6 +45,8 @@ PYTHON_PACKAGES = {
     "psutil": ("psutil", "psutil"),
     "yaml": ("PyYAML", "yaml"),
     "websocket": ("websocket-client", "websocket"),
+    "brotli": ("brotli", "brotli"),
+    "jieba": ("jieba", "jieba"),
 }
 PLUGIN_DEP_NAMES = {"OlivaDiceCore", "OlivaDiceNativeGUI"}
 # 已登记进 OlivOSPluginHub 的插件依赖可以写入 dependencies.plugins（必需）；未登记的仍暂放 optional_plugins。

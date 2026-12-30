@@ -1028,3 +1028,90 @@ def test_persistent_sqlite_index_and_single_rtt_bootstrap(tmp_path: Path):
     assert boot['initial_search']['total'] == 2
     assert {it['uuid'] for it in boot['initial_search']['items']} == {uid1, uid_edge}
     mgr2.close()
+
+
+def test_index_keeps_all_speakers_and_upgrades_legacy_truncated_cache(tmp_path: Path):
+    """验证列表索引保留全部发言人姓名（不截断前 12 位），且旧版截断缓存升级后会自动补全重扫。"""
+    import sqlite3
+
+    log_dir = tmp_path / 'logs'
+    log_dir.mkdir()
+    uid_pretty = '99999999-1111-4111-8111-111111111111'
+    uid_compact = '99999999-2222-4222-8222-222222222222'
+    f_pretty = log_dir / f'log_{uid_pretty}_大型多人团.olivadicelog'
+    f_compact = log_dir / f'log_{uid_compact}_紧凑JSON多人团.olivadicelog'
+
+    lines_pretty = [
+        json.dumps(
+            {
+                'time': 1768716600 + i,
+                'type': 'recv',
+                'message_id': f'mp-{i}',
+                'deleted': False,
+                'dect': {'host_id': 'h1', 'group_id': '90001', 'user_id': str(1000 + i)},
+                'sender': {'id': str(1000 + i), 'name': f'角色甲{i:02d}'},
+                'message': f'发言 {i}',
+            },
+            ensure_ascii=False,
+        )
+        for i in range(1, 26)
+    ]
+    f_pretty.write_text('\n'.join(lines_pretty) + '\n', encoding='utf-8')
+
+    lines_compact = [
+        json.dumps(
+            {
+                'time': 1768717600 + i,
+                'type': 'recv',
+                'message_id': f'mc-{i}',
+                'deleted': False,
+                'dect': {'host_id': 'h2', 'group_id': '90002', 'user_id': str(2000 + i)},
+                'sender': {'id': str(2000 + i), 'name': f'紧凑角色{i:02d}'},
+                'message': f'紧凑发言 {i}',
+            },
+            ensure_ascii=False,
+            separators=(',', ':'),
+        )
+        for i in range(1, 26)
+    ]
+    f_compact.write_text('\n'.join(lines_compact) + '\n', encoding='utf-8')
+
+    db_path = tmp_path / 'data' / 'index_cache.sqlite3'
+    mgr = log_index.LogIndexManager(cache_db_path=db_path)
+    res_all = mgr.search(log_dir, page=1, page_size=30)
+    by_uid = {it['uuid']: it for it in res_all['items']}
+    assert by_uid[uid_pretty]['speaker_count'] == 25
+    assert len(by_uid[uid_pretty]['speaker_names']) == 25
+    assert '角色甲13' in by_uid[uid_pretty]['speaker_names']
+    assert '角色甲25' in by_uid[uid_pretty]['speaker_names']
+    assert by_uid[uid_compact]['speaker_count'] == 25
+    assert len(by_uid[uid_compact]['speaker_names']) == 25
+    assert '紧凑角色25' in by_uid[uid_compact]['speaker_names']
+
+    # 第 13 位与第 25 位角色均可直接通过列表搜索命中
+    hit_pretty = mgr.search(log_dir, name_query='角色甲25')
+    assert [it['uuid'] for it in hit_pretty['items']] == [uid_pretty]
+    hit_compact = mgr.search(log_dir, name_query='紧凑角色25')
+    assert [it['uuid'] for it in hit_compact['items']] == [uid_compact]
+    mgr.close()
+
+    # 模拟旧版 SQLite 缓存：无 index_version 且 speaker_names 被截断为 12 位
+    conn = sqlite3.connect(str(db_path))
+    rows = conn.execute('SELECT norm_path, payload FROM file_index').fetchall()
+    for norm_path, payload in rows:
+        data = json.loads(payload)
+        data.pop('index_version', None)
+        data['speaker_names'] = data['speaker_names'][:12]
+        conn.execute(
+            'UPDATE file_index SET payload = ? WHERE norm_path = ?',
+            (json.dumps(data, ensure_ascii=False, separators=(',', ':')), norm_path),
+        )
+    conn.commit()
+    conn.close()
+
+    # 重新加载后应自动识别旧版截断记录并补全全部 25 位角色
+    mgr_upgraded = log_index.LogIndexManager(cache_db_path=db_path)
+    hit_after_upgrade = mgr_upgraded.search(log_dir, name_query='角色甲25')
+    assert [it['uuid'] for it in hit_after_upgrade['items']] == [uid_pretty]
+    assert len(hit_after_upgrade['items'][0]['speaker_names']) == 25
+    mgr_upgraded.close()

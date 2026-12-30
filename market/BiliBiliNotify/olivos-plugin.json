@@ -1,0 +1,64 @@
+{
+  "$schema": "https://olivos-team.github.io/OlivOSPluginHub/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "BiliBiliNotify",
+  "summary": "B站直播/动态/视频订阅推送：分群开关、分主播开关、用户订阅@、@全体配额、qqGuildv2 Markdown",
+  "description": "B站直播/动态/视频订阅推送与直播间实时统计插件：支持多群多主播三层路由、三链条风控兜底、扫码登录、动态长图卡片、下播战报与弹幕词云。",
+  "category": "utility",
+  "tags": [
+    "bilibili",
+    "订阅推送",
+    "直播统计",
+    "webui",
+    "实用工具"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "repository": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "docs": "https://github.com/0Desom0/Desom-OlivaDice-Plugin",
+  "issues": "https://github.com/0Desom0/Desom-OlivaDice-Plugin/issues",
+  "maintainers": [
+    {
+      "name": "Desom-fu",
+      "github": "Desom-fu"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "requests",
+        "import_name": "requests"
+      },
+      {
+        "package": "Pillow",
+        "import_name": "PIL",
+        "optional": true
+      },
+      {
+        "package": "brotli",
+        "import_name": "brotli",
+        "optional": true
+      },
+      {
+        "package": "jieba",
+        "import_name": "jieba",
+        "optional": true
+      },
+      {
+        "package": "websocket-client",
+        "import_name": "websocket",
+        "optional": true
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "BiliBiliNotify.opk",
+    "tag_pattern": "^BiliBiliNotify-v[0-9]+(?:\\.[0-9]+)*-svn[0-9]+$"
+  }
+}

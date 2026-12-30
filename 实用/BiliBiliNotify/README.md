@@ -123,3 +123,12 @@ JSON 写入采用「临时文件 → fsync → 备份 → 原子替换」；读�
 - OneBot / QQ：普通图文（OP 段）
 - QQ 官方机器人（qqGuildv2）**群聊**：Markdown 卡片
 - qqGuildv2 频道：不支持（不订阅、不推送、不响应命令）
+
+## 特别感谢
+
+本插件在功能与实现思路上参考了以下开源项目，特此致谢：
+
+- [Starlwr/StarBotCore: StarBot 3.0 核心](https://github.com/Starlwr/StarBotCore)
+- [Starlwr/StarBot: 一个极速，多功能的哔哩哔哩推送机器人](https://github.com/Starlwr/StarBot)
+
+因仅为思路参考而非代码复用，本项目以 **MIT** 协议开源。

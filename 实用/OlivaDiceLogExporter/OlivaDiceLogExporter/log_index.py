@@ -21,6 +21,8 @@ DEFAULT_INDEX_CACHE_DB = config_store.DEFAULT_DATA_DIR / 'index_cache.sqlite3'
 
 # 目录快照短缓存（秒）：正常翻页/筛选/排序免重复系统调用；点击刷新或写盘后自动失效
 DIR_SNAPSHOT_TTL_SEC = 3.0
+# SQLite 索引条目版本号：v2 起全量保留全部发言人姓名（不再截断前 12 位）
+INDEX_SCHEMA_VERSION = 2
 # 当单次冷扫描未命中缓存文件超过阈值时，先对最新若干份做首尾 8KB 秒开摘要，其余用 stat 占位并后台异步补全
 PROVISIONAL_FILE_THRESHOLD = 24
 PROVISIONAL_BYTES_THRESHOLD = 6 * 1024 * 1024
@@ -466,8 +468,12 @@ def _scan_single_olivadicelog(
 
         # sender 去重快路径：同样对完全相同的 sender 字节片 O(1) 跳过，新角色用精确 json.loads 解析
         spos = b.find(b'"sender": {', 0, mpos)
+        s_off = 10
+        if spos == -1:
+            spos = b.find(b'"sender":{', 0, mpos)
+            s_off = 9
         if spos != -1:
-            sstart = spos + 10
+            sstart = spos + s_off
             send_end = b.rfind(b'}', sstart, mpos)
             if send_end != -1:
                 sb = b[sstart : send_end + 1]
@@ -488,25 +494,27 @@ def _scan_single_olivadicelog(
                         sname = str(sobj.get('name', 'N/A'))
                         if sid or sname:
                             speakers[sid or f'name:{sname}'] = sname
-        elif len(speakers) < 20:
+        else:
             ms = _RE_SENDER_B.search(b, 0, mpos)
             if ms:
                 sb = ms.group(1)
-                sid = _extract_regex_str(_RE_SID_B.search(sb))
-                mnm = _RE_SNAME_B.search(sb)
-                if mnm:
-                    raw_nm = mnm.group(1)
-                    if b'\\' in raw_nm:
-                        try:
-                            sname = loads(b'"' + raw_nm + b'"')
-                        except ValueError:
+                if sb not in seen_sender_raw:
+                    seen_sender_raw.add(sb)
+                    sid = _extract_regex_str(_RE_SID_B.search(sb))
+                    mnm = _RE_SNAME_B.search(sb)
+                    if mnm:
+                        raw_nm = mnm.group(1)
+                        if b'\\' in raw_nm:
+                            try:
+                                sname = loads(b'"' + raw_nm + b'"')
+                            except ValueError:
+                                sname = raw_nm.decode('utf-8', 'replace')
+                        else:
                             sname = raw_nm.decode('utf-8', 'replace')
                     else:
-                        sname = raw_nm.decode('utf-8', 'replace')
-                else:
-                    sname = 'N/A'
-                if sid or sname:
-                    speakers[sid or f'name:{sname}'] = sname
+                        sname = 'N/A'
+                    if sid or sname:
+                        speakers[sid or f'name:{sname}'] = sname
 
     effective_duration = recorded_duration
     if effective_duration <= 0 and first_time is not None and last_time is not None and last_time >= first_time:
@@ -542,7 +550,8 @@ def _scan_single_olivadicelog(
         'group_ids': sorted(groups),
         'host_ids': sorted(hosts),
         'speaker_count': len(speakers),
-        'speaker_names': list(speakers.values())[:12],
+        'speaker_names': list(dict.fromkeys(speakers.values())),
+        'index_version': INDEX_SCHEMA_VERSION,
         'has_trpglog': bool(has_trpglog),
         'trpglog_size': int(trpglog_size or 0),
         'has_status': bool(has_status),
@@ -656,8 +665,13 @@ class _PersistentIndexDB:
                     try:
                         data = json.loads(payload)
                         if isinstance(data, dict):
+                            if int(data.get('index_version', 1) or 1) < INDEX_SCHEMA_VERSION and (
+                                int(data.get('speaker_count', 0) or 0) > len(data.get('speaker_names') or [])
+                                or int(data.get('speaker_count', 0) or 0) >= 20
+                            ):
+                                continue
                             out[str(norm_path)] = (int(mtime_ns), int(size), data)
-                    except ValueError:
+                    except (ValueError, TypeError):
                         continue
             except sqlite3.Error:
                 return {}
