@@ -199,3 +199,71 @@ def test_vacuum_and_shutdown_still_close_connections(database, backup):
         pass
     database.close()
     assert_sidecars(path, False)
+
+
+@pytest.fixture
+def atomic_tmp(tmp_path):
+    # 对齐 OlivaDiceMaster NamedTemporaryFile(suffix='.tmp') 的命名形态
+    path = tmp_path / 'plugin' / 'backup' / 'tmp9a8b7c6d.tmp'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    return path
+
+
+def test_atomic_tmp_backup_keeps_connections_and_sidecars(database, atomic_tmp):
+    database._BACKUP_CACHE_SECONDS = 0
+    database.idle_seconds = 0
+    for key in ('a', 'b', 'c'):
+        with database.session('bot', 'qq_group', key):
+            pass
+        with database.meta(key):
+            pass
+
+    assert database._backup_window_active() is True
+    database.close_idle()
+    assert len(database._sessions) == 3 > database.max_open
+    assert len(database._meta) == 3 > database.max_open
+    for key in ('a', 'b', 'c'):
+        assert_sidecars(database._chat_path('bot', 'qq_group', key), True)
+        assert_sidecars(database._meta_path(key), True)
+
+    # 原子替换落地成正式 zip 后窗口仍保持；删掉 zip 模拟无活动备份后窗口结束并恢复回收。
+    target = atomic_tmp.parent / 'data_2026-12-21_04-00-00.zip'
+    os.replace(atomic_tmp, target)
+    assert database._backup_window_active() is True
+
+    target.unlink()
+    database.close_idle()
+    assert not database._sessions and not database._meta
+    for key in ('a', 'b', 'c'):
+        assert_sidecars(database._chat_path('bot', 'qq_group', key), False)
+
+
+def test_atomic_tmp_backup_pauses_scans_and_releases_after_failure(database, atomic_tmp):
+    database._BACKUP_CACHE_SECONDS = 0
+    database.upsert_chat('bot', 'qq_group', 'g', display_name='跑团日常')
+    database.add_message(
+        'bot', 'qq_group', 'g', {'direction': 'in', 'content_text': '今晚跑团'},
+        member={'member_openid': 'p', 'name': '小白'},
+    )
+    with patch.object(database, '_open', wraps=database._open) as opened:
+        assert database.member_names('bot') == {}
+        assert database.search_global('bot', '跑团')['messages'] == []
+    opened.assert_not_called()
+
+    # 模拟打包失败由 finally 删除临时文件后，窗口关闭并恢复正常查询。
+    atomic_tmp.unlink()
+    assert database._backup_window_active() is False
+    assert database.member_names('bot') == {'p': '小白'}
+    assert [row['content_text'] for row in database.search_global('bot', '跑团')['messages']] == ['今晚跑团']
+
+
+def test_stale_atomic_tmp_does_not_block_eviction(database, atomic_tmp):
+    old = time.time() - 3600
+    os.utime(atomic_tmp, (old, old))
+    database._BACKUP_CACHE_SECONDS = 0
+    for key in ('a', 'b', 'c'):
+        with database.session('bot', 'qq_group', key):
+            pass
+    assert database._backup_window_active() is False
+    assert len(database._sessions) == database.max_open

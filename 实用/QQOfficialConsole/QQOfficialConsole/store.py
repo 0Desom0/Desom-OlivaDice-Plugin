@@ -162,6 +162,8 @@ class Store:
     def _backup_window_active(self, now=None):
         # OlivaDiceMaster 枚举文件后才逐个打包。关掉最后一个连接会删掉 -wal 和 -shm，
         # 所以备份期间暂停自动回收和临时跨库查询，不影响手动 VACUUM 和关闭 Store。
+        # archiveData 先写 backup 下的 *.tmp 再 os.replace 成 data_*.zip（失败删 .tmp），
+        # 打包途中目录里只有 .tmp，因此 .tmp 和已落盘的 data_*.zip 都算备份活动信号。
         now = time.monotonic() if now is None else now
         if self._backup_cache is not None:
             checked, active = self._backup_cache
@@ -172,7 +174,10 @@ class Store:
         try:
             directory = self.root.absolute().parent.parent / 'backup'
             for path in directory.iterdir():
-                if not re.fullmatch(r'data_\d{4}-\d{2}-\d{2}_.*\.zip', path.name) or not path.is_file():
+                is_backup_file = (
+                    re.fullmatch(r'data_\d{4}-\d{2}-\d{2}_.*\.zip', path.name) or path.name.endswith('.tmp')
+                )
+                if not is_backup_file or not path.is_file():
                     continue
                 # Windows 上同一时刻的两个浮点时间戳可能舍入不同，导致新建的 zip 看似来自未来。
                 mtime_ns = path.stat().st_mtime_ns
